@@ -40,6 +40,12 @@ import { ThrowArcView } from '../vfx/ThrowArcView';
 import { buttProgress, knifeProgress, startMelee, updateMelee } from '../combat/Melee';
 import { WeaponDrops } from '../combat/WeaponDrops';
 import { heldOf } from '../combat/Slots';
+import { detectDevice, enterMobileFullscreen, resolveMobile } from '../core/Device';
+import { TouchControls, type TouchOpts } from '../core/Touch';
+import { installAppIcon } from '../ui/appIcon';
+import { Gyro } from '../core/Gyro';
+import { VoiceCapture } from '../audio/VoiceCapture';
+import { assistApply, assistPick } from './aimAssist';
 import type { TriggerInput } from '../combat/WeaponSystem';
 import { Vfx } from '../vfx/Vfx';
 import { DeathFx } from '../vfx/DeathFx';
@@ -173,6 +179,15 @@ export class Game {
   /** Layar tidak mati / laptop tidak tidur selama match atau room online (Screen Wake Lock). */
   private wakeLock: WakeLockSentinel | null = null;
   private wakeBusy = false;
+  // ── mode HP (permintaan pengguna 2026-11-30): kontrol sentuh, gyroscope, aim assist khusus bot, getar
+  private readonly dev = detectDevice();
+  private touch: TouchControls | null = null;
+  readonly gyro = new Gyro();
+  private readonly gyroOut = { yaw: 0, pitch: 0 };
+  /** Id entitas bot/dummy match ini — aim assist sentuh HANYA terhadap mereka (keputusan pengguna). */
+  private readonly botIds = new Set<number>();
+  private readonly assistPts: THREE.Vector3[] = [];
+  private hapticAt = 0;
   mode: GameMode = 'tdm';
   /** Room main bareng (tahap 1: lokal) + id pemain ini; roster = susunan match yang sedang/terakhir dimainkan dari room. */
   private room: Lobby | null = null;
@@ -293,6 +308,10 @@ export class Game {
     this.chat = new ChatUI(ctx.hud.root);
     this.chat.onSend = (scope, text) => this.sendChat(scope, text);
     this.chat.onClose = (esc) => { this.input.clearAll(); if (esc) this.chatEscAt = performance.now(); };
+    this.chat.onQuick = (i) => { this.chat.closeQuick(); this.sendQuick(i); };   // mode HP: pesan cepat diketuk
+    this.chat.onTypeRequest = () => this.openChat('team');
+    const SLOT_ACT = ['primary', 'pistol', 'knife', 'grenade', 'flash', 'bomb'] as const;
+    ctx.hud.onSlotTap = (i) => { const a = SLOT_ACT[i]; if (a) this.touch?.press(a); };
     this.voice = new VoiceSystem({
       isHost: () => !!this.host && !this.client,
       me: () => this.roomMe,
@@ -362,6 +381,14 @@ export class Game {
       myTeam: () => this.localTeam(),
       setPlayerName: (n) => { this.settings.playerName = account.profile?.username ?? cleanName(n); saveSettings(this.settings); },
       selectMap: (c) => void this.selectMap(c), mapId: () => currentMap().id, mapChoice: () => this.urlMap ?? this.settings.map,
+      quickPlay: () => this.play('tdm'),
+      mobile: () => this.input.touchMode,
+      device: () => ({ ios: this.dev.ios, android: this.dev.android, standalone: this.dev.standalone, vibrate: this.dev.canVibrate }),
+      gyroInfo: () => ({ state: this.gyro.state, available: this.gyro.available, yaw: this.gyro.rate.yaw, pitch: this.gyro.rate.pitch,
+        needsPermission: this.gyro.needsPermission }),
+      gyroStart: async () => { await this.gyro.start(); },
+      gyroCalibrate: () => this.gyro.calibrate(),
+      editTouchLayout: (done) => this.editTouchLayout(done),
       handoverTargets: () => this.handoverTargets(), handover: (pid) => this.handover(pid),
       mergeBackCode: () => this.mergeBackCode(), mergeBack: () => void this.mergeBack(),
       ticket: () => (this.ticket && !this.room ? { code: this.ticket.code, match: this.ticket.match } : null),
@@ -380,7 +407,7 @@ export class Game {
     };
     this.input.onKey = (code) => this.onKey(code);
     this.input.onPadButton = (i) => this.onPadButton(i);
-    canvas.addEventListener('click', () => { if (this.inMatch && !this.input.locked && !this.paused && ctx.match.state !== 'RESULTS') void this.input.requestLock(); });
+    canvas.addEventListener('click', () => { if (this.inMatch && !this.input.locked && !this.input.touchMode && !this.paused && ctx.match.state !== 'RESULTS') void this.input.requestLock(); });
     document.addEventListener('visibilitychange', () => { if (document.hidden && this.inMatch && !this.paused) this.pause(); });
     // pindah ke aplikasi lain (alt-tab, klik jendela lain) → selalu pause, juga saat main pakai controller
     window.addEventListener('blur', () => { if (this.inMatch && !this.paused && ctx.match.state !== 'RESULTS') this.pause(); });
@@ -419,6 +446,14 @@ export class Game {
       if (!e.land || !ctx.player || e.entityId !== ctx.player.id) return;
       ctx.camRig.landKick(ctx.player.ctrl.lastLandH); ctx.viewmodel.land(ctx.player.ctrl.lastLandH);
     });
+    // getar (mode HP, Android): kena musuh / terkena damage / kill
+    bus.on('hit', (e) => {
+      const p = ctx.player;
+      if (!p) return;
+      if (e.attackerId === p.id && e.victimId !== p.id) this.buzz(XCFG.touch.haptic.hit);
+      else if (e.victimId === p.id) this.buzz(XCFG.touch.haptic.hurt);
+    });
+    bus.on('kill', (e) => { const p = ctx.player; if (p && e.killerId === p.id && e.victimId !== p.id) this.buzz(XCFG.touch.haptic.kill, true); });
     ctx.match.onResults = () => this.onResults();
     ctx.match.onRoundStart = (r) => this.onRoundStart(r);
     this.loop = new GameLoop({
@@ -698,6 +733,7 @@ export class Game {
    * Map berbeda: offline → layar "Memuat map…" lalu mulai; online → dimuat sinkron (urutan pesan host tetap terjaga).
    */
   play(mode: GameMode = this.settings.mode, roster: MatchRoster | null = null, net: NetStart | null = null, mapId?: MapId) {
+    if (!net) this.mobileGesture();
     const want0 = mapId ?? (net ? this.loadedId ?? currentMap().id : this.defaultMapId(mode));
     // Bomb Mission hanya di map yang punya zona bom (Meridian Vault, Candi Arunika, Lembah Lonceng); map lain → map bom pertama
     const want: MapId = mode === 'bomb' && !MAPS[want0].bombSites ? BOMB_MAP_IDS[0] : want0;
@@ -717,7 +753,7 @@ export class Game {
     if (this.inMatch) this.endMatch();
     this.menus.hide();
     this.showMapLoading(id);
-    const lock = this.input.padActive || this.autoTest ? null : this.input.requestLock();
+    const lock = this.input.padActive || this.autoTest || this.input.touchMode ? null : this.input.requestLock();
     afterPaint(() => {
       if (token !== this.loadToken) return;
       try { this.loadMap(id); } catch (err) {
@@ -746,6 +782,7 @@ export class Game {
     this.stopSpectate();
     this.stress = null;
     this.createEntities(mode, this.roster, net);
+    this.collectBots(net);
     this.inMatch = true; this.paused = false; this.loop.timeScale = 1; this.slowmoEnd = 0;
     this.crouchToggled = false; this.padSprint = false;
     const s = this.settings;
@@ -776,7 +813,8 @@ export class Game {
     ctx.hud.setVisible(true);
     this.applyVisual();
     void this.syncWakeLock();
-    if (!this.input.padActive) void (lock ?? this.input.requestLock()).then((ok) => {
+    if (this.input.touchMode && !this.settings.touchHintSeen && !this.autoTest) this.showTouchHint();
+    if (!this.input.padActive && !this.input.touchMode) void (lock ?? this.input.requestLock()).then((ok) => {
       // Chrome menolak mengunci mouse → jangan biarkan game jalan dengan kursor bebas: tunggu satu klik lagi
       if (!ok && !this.autoTest && this.inMatch && !this.paused) { this.paused = true; this.input.clearAll(); this.menus.showClickToResume(); }
     });
@@ -787,14 +825,15 @@ export class Game {
     this.paused = true;
     this.input.clearAll();
     if (this.settings.fullPause && ctx.net.role === 'offline') this.loop.timeScale = 0;   // online: dunia tetap berjalan
-    this.menus.showPause(this.input.padActive ? 0 : this.input.lockCooldown);
+    this.menus.showPause(this.input.padActive || this.input.touchMode ? 0 : this.input.lockCooldown);
   }
 
   /** Lanjut dari pause: game baru berjalan lagi setelah mouse BENAR-BENAR terkunci (atau mode controller). */
   resume() {
     this.menus.hide();
     this.input.disarmPad();
-    if (this.input.padActive || this.input.locked) { this.unpause(); return; }
+    this.mobileGesture();
+    if (this.input.padActive || this.input.locked || this.input.touchMode) { this.unpause(); return; }
     void this.input.requestLock().then((ok) => {
       if (!this.inMatch) return;
       if (ok) this.unpause();
@@ -865,8 +904,9 @@ export class Game {
     const s = this.settings;
     this.room = new Lobby(makeRoomCode(Math.random),
       { mode: s.mode, scoreLimit: s.scoreLimit, timeLimit: s.timeLimit, roundsToWin: s.roundsToWin, difficulty: s.difficulty, fillBots: true, map: s.map, allTalk: true });
+    this.mobileGesture();
     const me = this.room.join(name, { local: true })!;
-    me.variant = s.charVariant; Object.assign(me, loadoutOf(s));
+    me.variant = s.charVariant; Object.assign(me, loadoutOf(s)); me.mobile = this.input.touchMode;
     this.roomMe = me.id;
     this.nextCode = makeRoomCode(Math.random);
     this.dropTicket();
@@ -915,6 +955,7 @@ export class Game {
   /** Gabung room teman: kode → host menjawab → WebRTC → cermin room. */
   private async joinRoom(code: string, name: string, rejoin: string | null = null, trySec = 0): Promise<{ ok: true } | { ok: false; reason: JoinFail }> {
     this.leaveRoom();
+    this.mobileGesture();
     const s = this.settings;
     // bergabung lagi ke room hasil serah-terima host → ambil kembali slot lama
     if (!rejoin && this.rejoinHint && this.rejoinHint.code === code) rejoin = this.rejoinHint.pid;
@@ -949,7 +990,7 @@ export class Game {
     }, iceServers(XCFG.net.ice));
     this.client = client; this.netState = 'connecting';
     const total = trySec > 0 ? trySec + XCFG.net.joinConnect : XCFG.net.connectTimeout, hello = trySec > 0 ? trySec : XCFG.net.helloTimeout;
-    const r = await client.join(code, { name, variant: s.charVariant, ...loadoutOf(s) }, total, hello, rejoin);
+    const r = await client.join(code, { name, variant: s.charVariant, ...loadoutOf(s), mobile: this.input.touchMode }, total, hello, rejoin);
     if (this.client !== client) return { ok: false, reason: 'failed' };   // dibatalkan (keluar / gabung lagi)
     if (!r.ok) { this.client = null; return r; }
     this.netState = 'online';
@@ -1018,6 +1059,7 @@ export class Game {
   private async startRoom(fromResults = false) {
     const r = this.room;
     if (!r || this.client) return;
+    this.mobileGesture();
     this.host?.prune();   // teman yang terputus di match sebelumnya tidak menahan Mulai
     const chk = r.canStart(this.roomMe);
     if (!chk.ok) { if (fromResults) this.menus.showRoom(chk.reason); return; }
@@ -1030,12 +1072,12 @@ export class Game {
       difficulty: L.difficulty, map: L.map });
     saveSettings(this.settings);
     const me = r.find(this.roomMe);
-    if (me) { me.variant = this.settings.charVariant; Object.assign(me, loadoutOf(this.settings)); }
+    if (me) { me.variant = this.settings.charVariant; Object.assign(me, loadoutOf(this.settings)); me.mobile = this.input.touchMode; }
     const tok = ++this.roomStartTok;
     if (!this.host || this.host.connected === 0) { this.startRoomLocal(r, map); return; }
     if (map !== this.mapId) {
       // map lain: muat di host dulu (kunci mouse diminta sekarang, selagi masih dalam gestur klik Mulai)
-      if (!this.input.padActive && !this.autoTest) void this.input.requestLock();
+      if (!this.input.padActive && !this.autoTest && !this.input.touchMode) void this.input.requestLock();
       await this.prepareMap(map);
       if (tok !== this.roomStartTok || this.inMatch) return;                        // digantikan permintaan Mulai lain
       const again = this.room === r && !this.client ? r.canStart(this.roomMe) : null;   // room bisa berubah selama memuat
@@ -1536,7 +1578,7 @@ export class Game {
   private async syncWakeLock() {
     const wl = (navigator as Navigator & { wakeLock?: { request(type: 'screen'): Promise<WakeLockSentinel> } }).wakeLock;
     if (!wl || this.wakeBusy) return;
-    const want = (this.inMatch && ctx.net.role !== 'offline') || this.onlineRoom();
+    const want = (this.inMatch && (ctx.net.role !== 'offline' || this.input.touchMode)) || this.onlineRoom();
     if (want && !this.wakeLock && document.visibilityState === 'visible') {
       this.wakeBusy = true;
       try {
@@ -1883,8 +1925,145 @@ export class Game {
     pm.dispose(); crt.dispose();
   }
 
+  // ───────────────────────────────── mode HP (kontrol sentuh, gyroscope, aim assist khusus bot, getar)
+  /** Pasang/lepas kontrol sentuh sesuai setelan (Otomatis/HP/PC), kelas CSS body.mobile, gyro (Android langsung; iPhone menunggu
+   *  ketukan karena izin — mobileGesture). */
+  private applyMobile() {
+    const s = this.settings, on = resolveMobile(s.mobileMode, this.dev);
+    document.body.classList.toggle('mobile', on);
+    document.body.classList.toggle('ios', this.dev.ios);
+    document.body.classList.toggle('ios-browser', this.dev.ios && !this.dev.standalone && !this.dev.canFullscreen);
+    document.body.classList.toggle('no-fs', on && !this.dev.canFullscreen);
+    if (this.dev.ios) installAppIcon();
+    if (on && !this.touch) {
+      this.touch = new TouchControls({
+        onPause: () => { if (this.inMatch && !this.paused && ctx.match.state !== 'RESULTS') this.pause(); },
+        onChat: () => this.touchChat(),
+      }, this.touchOpts());
+      document.body.appendChild(this.touch.root);
+    }
+    this.touch?.setOptions(this.touchOpts());
+    if (this.input.touchMode !== on) this.input.clearAll();
+    this.input.touch = on ? this.touch : null;
+    if (!on) this.touch?.setVisible(false);
+    if (on && s.gyroMode !== 'off') { if (!this.gyro.needsPermission && this.gyro.state !== 'on') void this.gyro.start(); }
+    else if (this.gyro.state === 'on') this.gyro.stop();
+  }
+
+  private touchOpts(): TouchOpts {
+    const s = this.settings;
+    return { layout: s.touchLayout, opacity: s.touchOpacity, scale: s.touchScale, fireLeft: s.fireLeft, tapAds: s.tapAds,
+      doubleTapSwitch: s.doubleTapSwitch, sprintLock: s.sprintLock };
+  }
+
+  /** Dari ketukan pemain (Main / Latihan / room / Lanjut): layar penuh + landscape (Android) & izin gyro (iPhone hanya dari gestur). */
+  private mobileGesture() {
+    if (!this.input.touchMode) return;
+    void enterMobileFullscreen(this.dev);
+    if (this.settings.gyroMode !== 'off' && this.gyro.state !== 'on' && this.gyro.state !== 'requesting') void this.gyro.start();
+  }
+
+  /** Editor tata letak tombol sentuh (Pengaturan → Sentuh & Gyro). */
+  editTouchLayout(done: () => void) {
+    if (!this.touch) { done(); return; }
+    this.touch.editLayout((layout) => {
+      if (layout) { this.settings.touchLayout = layout; this.settings.touchOpacity = this.touch!.opacity; saveSettings(this.settings); }
+      this.touch!.setOptions(this.touchOpts());
+      done();
+    });
+  }
+
+  /** Per frame: tombol sentuh aktif hanya saat match berjalan; tombol kontekstual mengikuti keadaan pemain. */
+  private syncTouch(p: Entity | null) {
+    const t = this.touch!;
+    const on = this.input.touchMode && this.inMatch && !this.paused && !this.menus.open && ctx.match.state !== 'RESULTS'
+      && !this.chat.typing && !!p && !t.isEditing;
+    t.active = on;
+    t.setVisible(on);
+    if (!on || !p) return;
+    const held = heldOf(p.weapon.slot, p.weapon.hasPrimary, p.grenadeState);
+    const kind = held === 'ar' || held === 'pistol' ? 'gun' : held === 'grenade' || held === 'flash' ? 'throw' : held === 'knife' ? 'knife' : 'other';
+    let use: string | null = null;
+    if (p.alive) {
+      const bomb = ctx.match.mode === 'bomb' && ctx.match.state === 'PLAYING';
+      if (bomb && ctx.bomb.canPlant(p)) use = 'TANAM';
+      else if (bomb && ctx.bomb.canDefuse(p)) use = 'JINAK';
+      else if (ctx.hud.pickup) use = 'AMBIL';
+    }
+    t.setView({ alive: p.alive, gun: kind === 'gun', held: kind, nade: p.grenades > 0, flash: p.flashes > 0, use,
+      voice: this.settings.voice && ctx.net.role !== 'offline' && VoiceCapture.supported() });
+  }
+
+  /** Mode HP: geser layar + gyroscope (+ aim assist khusus bot) → gerak bidik frame ini (rad, konvensi rig.addLook). */
+  private touchLook(p: Entity, sm: number, inv: number, dt: number): { yaw: number; pitch: number } {
+    const s = this.settings, inp = this.input, kt = s.touchSens * XCFG.touch.lookRadPerPx * sm;
+    let yaw = -inp.tdx * kt, pitch = -inp.tdy * kt * inv;
+    const g = this.gyro.take(this.gyroOut), ads = p.weapon.adsActive;
+    if (p.alive && (s.gyroMode === 'always' || (s.gyroMode === 'ads' && ads))) {
+      const gk = s.gyroSens * (ads ? sm * s.gyroAdsSens : 1);
+      yaw += g.yaw * gk * (s.gyroInvertX ? -1 : 1);
+      pitch += g.pitch * gk * (s.gyroInvertY ? -1 : 1);
+    }
+    if (s.aimAssist && p.alive && !p.bot) return this.assist(p, yaw, pitch, dt);
+    return { yaw, pitch };
+  }
+
+  /** Aim assist sentuh: target = bot/dummy musuh hidup terdekat ke crosshair (kerucut ikut zoom optik), harus terlihat (LOS). */
+  private assist(p: Entity, yaw: number, pitch: number, dt: number): { yaw: number; pitch: number } {
+    const A = XCFG.touch.assist, cam = this.engine.camera, rig = ctx.camRig, pts = this.assistPts;
+    let n = 0;
+    for (const e of ctx.entities) {
+      if (!e.alive || e.team === p.team || !this.botIds.has(e.id)) continue;
+      const v = pts[n] ?? (pts[n] = new THREE.Vector3());
+      e.partCenter('upper', v); n++;
+    }
+    if (!n) return { yaw, pitch };
+    const cone = D2R(A.coneDeg) * (cam.fov / this.settings.fov);
+    const pick = assistPick(cam.position.x, cam.position.y, cam.position.z, rig.yaw, rig.pitch, pts, cone, A.maxDist, n);
+    if (!pick) return { yaw, pitch };
+    const t = pts[pick.i];
+    if (physics.losBlocked(cam.position.x, cam.position.y, cam.position.z, t.x, t.y, t.z)) return { yaw, pitch };
+    const aiming = Math.abs(yaw) + Math.abs(pitch) > 1e-5 || Math.hypot(this.input.moveX, this.input.moveZ) > 0.1;
+    return assistApply(yaw, pitch, pick, cone, A.slow, D2R(A.pullDegPerSec), dt, aiming);
+  }
+
+  /** Bot/dummy match ini: offline = semua lawan ber-AI, host = AI bukan pemain jarak jauh, klien = susunan match host (ent.bot). */
+  private collectBots(net: NetStart | null) {
+    this.botIds.clear();
+    for (const e of ctx.entities) {
+      if (e === ctx.player) continue;
+      const ne = net?.ents.find(x => x.id === e.id);
+      if (ne ? ne.bot : (!!e.bot && !e.remote) || !!e.dummyAt) this.botIds.add(e.id);
+    }
+  }
+
+  /** Tombol CHAT sentuh: buka/tutup menu pesan cepat (diketuk; ada baris "Ketik pesan"). */
+  private touchChat() {
+    if (!this.inMatch || this.paused) return;
+    if (this.chat.quickOpen) this.chat.closeQuick(); else this.chat.toggleQuick(performance.now() / 1000);
+  }
+
+  /** Petunjuk kontrol sentuh pertama kali main (setelan touchHintSeen). */
+  private showTouchHint() {
+    this.paused = true;
+    this.menus.showTouchHint(() => {
+      this.settings.touchHintSeen = true; saveSettings(this.settings);
+      this.menus.hide(); this.unpause();
+    });
+  }
+
+  /** Getar (Android; iPhone Safari tidak mendukung navigator.vibrate). */
+  private buzz(pattern: number | readonly number[], force = false) {
+    if (!this.input.touchMode || !this.settings.haptics || !this.dev.canVibrate) return;
+    const now = performance.now();
+    if (!force && now - this.hapticAt < XCFG.touch.haptic.minGapMs) return;
+    this.hapticAt = now;
+    try { navigator.vibrate(pattern as number | number[]); } catch { /* diblokir browser */ }
+  }
+
   private applyVisual() {
     const s = this.settings;
+    this.applyMobile();
     ctx.hud.applyCrosshair(s);
     // efek grafik (tersedia sesuai preset; saklar di Pengaturan → Grafik)
     const gfx = this.engine.gfx, sc = this.engine.scene;
@@ -2045,6 +2224,7 @@ export class Game {
       e.char.root.rotation.y = e.yaw;
       e.char.root.updateMatrixWorld(true);
     }
+    if (this.touch) this.syncTouch(p);
     const looking = this.inMatch && !this.paused && inp.captured && ctx.match.state !== 'RESULTS';
     let kcCam = false;
     // 1. kamera: mouse-look (yaw −= dx·k, pitch −= dy·k) + stik kanan gamepad, recoil, FOV
@@ -2061,9 +2241,10 @@ export class Game {
             dYaw -= rx * curve * rate; dPitch -= ry * curve * rate * inv;
           }
         }
+        if (inp.touchMode) { const t = this.touchLook(p, sm, inv, rawDt); dYaw += t.yaw; dPitch += t.pitch; }
         if (ctx.debug.noclip) rig.addLook(dYaw, dPitch);
         else if (p.alive) { p.recoil.onMouseLook(R2D(dPitch)); rig.addLook(dYaw, dPitch); }
-      }
+      } else this.gyro.discard();
       if (p.alive && p.bot) { rig.yaw = p.yaw; rig.pitch = p.pitch; }   // AFK: bot yang membidik, kamera mengikutinya
       else if (p.alive) {
         const rec = p.recoil.update(dt, ctx.time, p.weapon.def); // pemulihan sadar-kompensasi

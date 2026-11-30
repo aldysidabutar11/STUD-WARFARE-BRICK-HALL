@@ -44,6 +44,17 @@ export interface NetInfo { role: 'host' | 'client'; state: 'connecting' | 'onlin
 
 export interface MenuApi {
   play(practice?: boolean): void; resume(): void; quitToMenu(): void; replay(): void; fullscreen(): void;
+  /** Main Cepat: Team Deathmatch lawan bot di map pilihan (setelan sekarang). */
+  quickPlay(): void;
+  /** Mode HP aktif (kontrol sentuh) & info perangkat. */
+  mobile(): boolean;
+  device(): { ios: boolean; android: boolean; standalone: boolean; vibrate: boolean };
+  /** Gyroscope: keadaan (izin/sensor) + laju terakhir (rad/s); mulai/minta izin (dari ketukan); kalibrasi (HP diam ±1 s). */
+  gyroInfo(): { state: string; available: boolean; yaw: number; pitch: number; needsPermission: boolean };
+  gyroStart(): Promise<void>;
+  gyroCalibrate(): Promise<boolean>;
+  /** Editor tata letak tombol sentuh; done() setelah disimpan / dibatalkan. */
+  editTouchLayout(done: () => void): void;
   settings(): Settings; applySettings(s: Settings): void; setLoadout(lo: Loadout, v: Variant): void; click(): void;
   inMatch(): boolean;
   /** Taksiran refresh layar (Hz) — label pilihan batas FPS. */
@@ -167,10 +178,12 @@ export class Menus {
       <div class="bb-btns"><button class="primary" data-a="tkgo">Kembali ke ${tk.match ? 'match' : 'room'}</button><button data-a="tkno">Abaikan</button></div>
       <div class="bb-why" data-tkmsg></div></div>` : '';
     const m = this.mount('main', `<div class="main-wrap"><div class="card main"><h1>STUD WARFARE</h1><div class="sub">BRICK HALL</div>${tkHtml}${issueHtml}
-      <div class="btns"><button class="primary" data-a="play">▶ Main</button><button data-a="room">👥 Main Bareng (Room)</button>
+      <div class="ios-hint">📱 Layar penuh di iPhone: ketuk <b>Bagikan ⬆</b> → <b>Tambahkan ke Layar Utama</b>, lalu buka game dari ikonnya.</div>
+      <div class="btns"><button class="primary quick m-only" data-a="quick">⚡ Main Cepat <small class="bsub">· TDM lawan bot</small></button>
+      <button class="primary" data-a="play">▶ Main</button><button data-a="room">👥 Main Bareng (Room)</button>
       <button data-a="practice">◎ Latihan Menembak <small class="bsub">· ${esc(mc === 'random' ? 'map acak' : MAPS[mc].name)}</small></button>
       <button data-a="loadout">Loadout</button><button data-a="settings">Pengaturan</button><button data-a="controls">Kontrol</button>
-      <button data-a="fs">Layar Penuh</button></div>
+      <button data-a="fs" class="fs-btn">Layar Penuh</button></div>
       <div class="note">Biru di Selatan menghadap Utara. Mode: Team Deathmatch atau Eliminasi melawan bot, atau Main Bareng di room (5 lawan 5, slot kosong diisi bot).
         ${MAP_IDS.length} map: ${listNames(MAP_IDS.map(id => MAPS[id].name))} — pilih di ▶ Main (Latihan memakai map yang sama). Gamepad didukung.</div>
       <button class="bb-link" data-a="bbreport" title="Catatan kejadian teknis (koneksi, grafis, error) untuk dikirim ke pengembang">Salin laporan teknis</button></div>
@@ -189,12 +202,13 @@ export class Menus {
         btn.disabled = false; btn.textContent = 'Coba lagi'; msg.textContent = err;
       });
     });
+    this.on(m, 'quick', () => this.api.quickPlay());
     this.on(m, 'play', () => this.showMatchSetup(() => this.showMain()));
     this.on(m, 'room', () => (this.api.room() ? this.showRoom() : this.showLobbyHome(() => this.showMain())));
     this.on(m, 'practice', () => this.api.play(true));
     this.on(m, 'loadout', () => this.showLoadout(() => this.showMain()));
     this.on(m, 'settings', () => this.showSettings(() => this.showMain()));
-    this.on(m, 'controls', () => this.showControls(() => this.showMain()));
+    this.on(m, 'controls', () => (this.api.mobile() ? this.showTouchHint(() => this.showMain()) : this.showControls(() => this.showMain())));
     this.on(m, 'fs', () => this.api.fullscreen());
   }
 
@@ -527,7 +541,7 @@ export class Menus {
         const mute = p.id !== me && !p.sim ? this.muteBtn(p.id, '') : '';
         const talk = p.sim ? '' : `<span class="talk" data-talk="${esc(p.id)}" title="Sedang bicara">🎙</span>`;
         const ping = !p.host && !p.sim ? `<span class="ping" data-ping="${p.id}"></span>` : '';
-        return `<div class="slot ${p.id === me ? 'me' : ''}"><span class="nm">${p.host ? '👑 ' : ''}${esc(p.name)}${tag}</span>${talk}${ping}${state}${mute}${kick}</div>`;
+        return `<div class="slot ${p.id === me ? 'me' : ''}"><span class="nm">${p.host ? '👑 ' : ''}${esc(p.name)}${p.mobile ? ' <span class="dev-ic" title="Main dari HP">📱</span>' : ''}${tag}</span>${talk}${ping}${state}${mute}${kick}</div>`;
       }
       if (sv.bot) return `<div class="slot bot"><span class="nm">🤖 ${sv.bot}</span><span class="st">BOT · ${diff}</span></div>`;
       return '<div class="slot empty"><span class="nm">— slot kosong —</span></div>';
@@ -758,6 +772,8 @@ export class Menus {
       shake: v => Math.round(v) + '%', brightness: v => Math.round(v * 100) + '%', xhLen: px, xhThick: px,
       xhGap: v => Math.max(0, XCFG.hud.crosshairBaseGap + v) + ' px', xhAlpha: pct, xhDotSize: px, xhDotAlpha: pct, xhCircleR: px,
       xhCircleThick: px, xhOutlineThick: px, xhOutlineAlpha: pct, xhDynMult: v => '×' + v.toFixed(1),
+      touchSens: v => '×' + v.toFixed(2), gyroSens: v => '×' + v.toFixed(2), gyroAdsSens: v => '×' + v.toFixed(2),
+      touchOpacity: pct, touchScale: v => '×' + v.toFixed(2),
     };
     const rng = (k: keyof Settings, label: string, min: number, max: number, step: number) =>
       `<div class="set-row"><span>${label}</span><input type="range" data-k="${k}" min="${min}" max="${max}" step="${step}" value="${s[k]}"><span data-v="${k}">${(fmtOf[k] ?? ((v: number) => v.toFixed(2)))(s[k] as number)}</span></div>`;
@@ -765,7 +781,9 @@ export class Menus {
       `<div class="set-row"><span>${label}</span><select data-k="${k}">${opts.map(([v, t]) => `<option value="${v}" ${String(s[k]) === v ? 'selected' : ''}>${t}</option>`).join('')}</select><span></span></div>`;
     const onOff = (k: keyof Settings, label: string) => sel(k, label, [['true', 'On'], ['false', 'Off']]);
     const grp = (f: string, html: string) => `<div data-for="${f}">${html}</div>`;
-    const tabs: [string, string][] = [['mouse', 'Mouse & Kontrol'], ['xh', 'Crosshair'], ['gfx', 'Grafik'], ['audio', 'Audio'], ['hud', 'HUD & Gameplay']];
+    const tabs: [string, string][] = [['mouse', 'Mouse & Kontrol'], ['touch', 'Sentuh & Gyro'], ['xh', 'Crosshair'], ['gfx', 'Grafik'], ['audio', 'Audio'],
+      ['hud', 'HUD & Gameplay']];
+    const dev = this.api.device();
     const m = this.mount('settings', `<div class="card settings"><h2>Pengaturan</h2>
       <div class="tabs">${tabs.map(([id, t]) => `<button data-tab="${id}">${t}</button>`).join('')}</div>
       <div class="tab" data-t="mouse">
@@ -777,6 +795,30 @@ export class Menus {
         ${sel('crouchToggle', 'Mode jongkok', [['true', 'Toggle'], ['false', 'Tahan']])}
         ${rng('padSens', 'Sensitivitas stik gamepad', 0.3, 3, 0.05)}
         <div class="note">Ubah tombol keyboard/mouse di menu <b>Kontrol</b>.</div>
+      </div>
+      <div class="tab" data-t="touch">
+        ${sel('mobileMode', 'Mode tampilan', [['auto', 'Otomatis (HP terdeteksi)'], ['on', 'HP (kontrol sentuh)'], ['off', 'PC (mouse & keyboard)']])}
+        ${rng('touchSens', 'Sensitivitas geser layar', 0.2, 3, 0.05)}
+        ${sel('gyroMode', 'Gyroscope — putar/miringkan HP untuk membidik', [['off', 'Mati'], ['ads', 'Hanya saat ADS'], ['always', 'Selalu']])}
+        ${rng('gyroSens', 'Sensitivitas gyro (tanpa optik, ×1 = HP diputar 10° → pandangan 10°)', 0.2, 4, 0.05)}
+        ${rng('gyroAdsSens', 'Sensitivitas gyro saat ADS (ikut zoom optik)', 0.2, 4, 0.05)}
+        ${onOff('gyroInvertX', 'Balik arah gyro kiri/kanan')}
+        ${onOff('gyroInvertY', 'Balik arah gyro atas/bawah')}
+        <div class="set-row gyro-row"><span>Status gyro</span><span class="gyro-wrap"><span class="gyro-st" data-gyro-st>—</span>
+          <button data-a="gstart">Aktifkan gyro</button><button data-a="gcal">Kalibrasi</button></span><span></span></div>
+        <div class="gyro-meter" data-gyro-meter><i></i></div>
+        ${onOff('aimAssist', 'Aim assist — HANYA terhadap bot (tidak pernah terhadap pemain)')}
+        ${onOff('fireLeft', 'Tombol TEMBAK kedua di kiri')}
+        ${onOff('tapAds', 'Ketuk dekat crosshair = ADS')}
+        ${onOff('doubleTapSwitch', 'Ketuk ganda layar kanan = senjata sebelumnya')}
+        ${onOff('sprintLock', 'Kunci lari (dorong joystick terus melewati atas)')}
+        ${dev.vibrate ? onOff('haptics', 'Getar saat kena / kill / terkena tembakan') : ''}
+        ${rng('touchOpacity', 'Kepekatan tombol', 0.2, 1, 0.05)}
+        ${rng('touchScale', 'Ukuran tombol', 0.7, 1.4, 0.05)}
+        <div class="row"><button data-a="tlayout">Atur tata letak tombol…</button><button data-a="thint">Lihat petunjuk kontrol</button></div>
+        <div class="note">Kontrol sentuh aktif otomatis bila game dibuka dari HP/tablet. Kiri: joystick (dorong jauh ke atas = lari,
+          terus ke atas = kunci lari). Kanan: geser untuk membidik; tahan TEMBAK sambil digeser untuk menembak sambil membidik.
+          Gyro di iPhone butuh izin — ketuk <b>Aktifkan gyro</b>${dev.ios ? '' : ' (Android langsung aktif)'}. Kalibrasi: letakkan HP diam ±1 detik.</div>
       </div>
       <div class="tab" data-t="xh">
         <div class="xh-prev"><span class="lbl a">latar gelap</span><span class="lbl b">latar terang</span></div>
@@ -841,6 +883,7 @@ export class Menus {
     const preview = this.crosshairPreview(m, s, back);
     this.bindInputs(m, s, fmtOf, preview);
     preview();
+    this.bindTouchTab(m, s, back);
     this.on(m, 'ok', () => { this.api.applySettings(s); back(); });
     this.on(m, 'reset', () => {
       const keep = this.api.settings();
@@ -918,6 +961,64 @@ export class Menus {
     }));
   }
 
+  /** Tab Sentuh & Gyro: status gyro langsung (izin, sensor, laju), tombol aktifkan/kalibrasi, editor tata letak, petunjuk. */
+  private bindTouchTab(m: HTMLElement, s: Settings, back: () => void) {
+    const st = m.querySelector<HTMLElement>('[data-gyro-st]'), meter = m.querySelector<HTMLElement>('[data-gyro-meter] i');
+    const bStart = m.querySelector<HTMLElement>('[data-a="gstart"]'), bCal = m.querySelector<HTMLElement>('[data-a="gcal"]');
+    const NAME: Record<string, string> = { off: 'Mati', 'needs-permission': 'Perlu izin — ketuk Aktifkan gyro', requesting: 'Meminta izin…',
+      denied: 'Izin ditolak — izinkan "Gerakan & Orientasi" di pengaturan browser', unsupported: 'HP / browser tidak mendukung' };
+    let calib = false;
+    const paint = () => {
+      if (!st || !document.body.contains(m)) return false;
+      const g = this.api.gyroInfo();
+      // tombol hanya yang berguna: Aktifkan saat belum jalan (& bisa), Kalibrasi saat jalan
+      if (bStart) bStart.style.display = g.state === 'on' || g.state === 'unsupported' || g.state === 'requesting' ? 'none' : '';
+      if (bCal) bCal.style.display = g.state === 'on' ? '' : 'none';
+      if (calib) return true;
+      st.textContent = g.state === 'on' ? (g.available ? 'Aktif ✔' : 'Menunggu sensor… (HP tanpa gyro?)') : (NAME[g.state] ?? g.state);
+      if (meter) meter.style.transform = `translate(${Math.max(-40, Math.min(40, -g.yaw * 25)).toFixed(1)}px, ${Math.max(-12, Math.min(12, -g.pitch * 25)).toFixed(1)}px)`;
+      return true;
+    };
+    paint();
+    const iv = window.setInterval(() => { if (!paint()) clearInterval(iv); }, 100);
+    this.on(m, 'gstart', () => { void this.api.gyroStart().then(paint); });
+    this.on(m, 'gcal', () => {
+      if (calib) return;
+      calib = true;
+      if (st) st.textContent = 'Kalibrasi… letakkan HP diam';
+      void this.api.gyroCalibrate().then((ok) => {
+        if (st) st.textContent = ok ? 'Kalibrasi selesai ✔' : 'Gagal — aktifkan gyro dulu';
+        window.setTimeout(() => { calib = false; }, 1500);   // pesan hasil tampil sebentar sebelum status langsung lagi
+      });
+    });
+    this.on(m, 'tlayout', () => {
+      clearInterval(iv);
+      this.root.replaceChildren();
+      this.api.editTouchLayout(() => {
+        const cur = this.api.settings();
+        s.touchLayout = cur.touchLayout; s.touchOpacity = cur.touchOpacity;   // draf ikut tata letak yang baru disimpan
+        this.showSettings(back, s);
+      });
+    });
+    this.on(m, 'thint', () => { clearInterval(iv); this.showTouchHint(() => this.showSettings(back, s)); });
+  }
+
+  /** Petunjuk kontrol sentuh (pertama kali main di HP, atau dari Pengaturan). */
+  showTouchHint(done: () => void) {
+    const m = this.mount('touchhint', `<div class="card touch-hint"><h2>Kontrol Sentuh</h2>
+      <div class="th-grid">
+        <div><b>🕹 Kiri — jalan</b>Sentuh & geser di setengah layar kiri. Dorong jauh ke atas = lari; terus melewati atas = <i>kunci lari</i>
+          (sentuh joystick lagi untuk berhenti).</div>
+        <div><b>👆 Kanan — bidik</b>Geser di setengah layar kanan untuk melihat sekeliling. Ketuk ganda = senjata sebelumnya.</div>
+        <div><b>🎯 TEMBAK</b>Tahan untuk menembak — sambil ditahan, geser jempol untuk membidik. Tombol TEMBAK kiri untuk gaya 3 jari.</div>
+        <div><b>🔍 ADS</b>Ketuk = bidik dengan optik (ketuk lagi untuk lepas), atau tahan selama membidik. Granat: ADS = lempar bawah.</div>
+        <div><b>📱 Gyro</b>Putar / miringkan HP untuk membidik (bawaan: saat ADS). Atur di Pengaturan → Sentuh & Gyro.</div>
+        <div><b>🔫 Senjata</b>Ketuk slot senjata di bawah tengah. Tombol AMBIL / TANAM / JINAK muncul saat bisa dipakai.</div>
+      </div>
+      <div class="row"><button class="primary" data-a="ok">Mengerti</button></div></div>`);
+    this.on(m, 'ok', done);
+  }
+
   /** Kontrol: tabel ubah-tombol (klik → tekan tombol baru; Esc batal; bentrok → ditukar) + tata letak gamepad. */
   showControls(back: () => void) {
     const s = this.api.settings();
@@ -992,7 +1093,7 @@ export class Menus {
     m.addEventListener('click', (e) => { if (e.target === m && !btn.disabled) this.api.resume(); }); // klik area gelap = lanjut
     this.on(m, 'loadout', () => this.showLoadout(() => this.showPause(0), true));
     this.on(m, 'settings', () => this.showSettings(() => this.showPause(0)));
-    this.on(m, 'controls', () => this.showControls(() => this.showPause(0)));
+    this.on(m, 'controls', () => (this.api.mobile() ? this.showTouchHint(() => this.showPause(0)) : this.showControls(() => this.showPause(0))));
     this.on(m, 'restart', () => this.api.replay());
     this.on(m, 'quit', () => this.api.quitToMenu());
   }

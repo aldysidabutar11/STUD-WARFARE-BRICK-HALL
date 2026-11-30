@@ -393,6 +393,58 @@
     ab_target.js (± neg), perf_prof.js (GPU per pass), perf_parts.js (atribusi + profil CPU), perf_ab.js, pass_time.js, overdraw.js,
     fps_real.js, opt_robust.js, kc_ab.js, post_neg.js. Dijaga tests/renderOpt.test.ts.
 
+- Mode HP (permintaan pengguna 2026-11-30: "dibuka dari browser HP → tampilan & kontrol langsung versi HP" + ide gyroscope; keputusan
+  pengguna: aim assist HANYA terhadap bot, room bebas campur PC + HP; "gas kerjakan semua"). Angka di `XCFG.touch`, tata letak tombol di
+  `core/touchLayout.ts`, setelan di Settings (localStorage settings yang sama).
+  - Deteksi `core/Device.ts`: KEMAMPUAN (`(pointer: coarse)` + maxTouchPoints), bukan nama browser — laptop layar sentuh tetap PC, iPad
+    ikut HP; setelan `mobileMode` Otomatis/HP/PC; `?mobile=1|0` untuk uji. `body.mobile` (+ `ios`, `ios-browser`, `no-fs`); markup memakai
+    `.m-only` / `.pc-only`. Mode PC tidak berubah (TouchControls tidak dibuat).
+  - Kontrol `core/Touch.ts` (TouchControls; Pointer Events multi-sentuh dengan pointer capture; `touchstart/touchend` preventDefault → tanpa
+    klik sintetis — dulu tombol pause langsung "Lanjut" karena klik tiruan mengenai area gelap menu): joystick MENGAMBANG di zona kiri
+    (x < 0.42, y > 0.16; matematika murni `core/touchMath.ts`: zona mati direntang ulang, lari = dorong ≥ 0.9 r dalam ±38° ke depan,
+    kunci lari = lewati tepi atas + 44 px, sentuh joystick lagi = lepas), geser di sisi lain = bidik (lookRadPerPx × touchSens × skala
+    optik), ketuk ganda = senjata sebelumnya (opsional: ketuk dekat crosshair = ADS), TEMBAK (tahan; sambil ditahan geser = bidik) +
+    TEMBAK kiri opsional (gaya 3 jari), ADS ketuk = kunci / tahan, LOMPAT, JONGKOK, RELOAD, K-400, FLASH, PUKUL, tombol kontekstual
+    AMBIL / TANAM / JINAK (`hud.pickup`, `bomb.canPlant/canDefuse`), FPS/TPS, SKOR, pause, CHAT (menu pesan cepat diketuk + baris "Ketik
+    pesan tim"), MIC (voice online). Slot senjata HUD bisa diketuk (`Hud.onSlotTap`). Mati: ketuk = lompat (lanjut menonton); tombol sistem
+    tetap. Input: `Input.touch` → actDown/actPressed/moveX/moveZ + tombol mouse virtual (TEMBAK = kiri, ADS = kanan); `captured` =
+    touch.active (tanpa pointer lock; alur kunci mouse dilewati di touchMode).
+  - Gyro `core/Gyro.ts`: devicemotion.rotationRate (W3C: alpha Z, beta X, gamma Y, °/s) → sumbu layar menurut `screen.orientation.angle`
+    (`gyroToLook`: putar pada sumbu atas layar = yaw, sumbu kanan layar = pitch, tanda = konvensi game), zona mati lembut 0.03 rad/s,
+    penghalus 12 ms, langkah ≤ 50 ms (tab kembali dari latar tidak melompat), kalibrasi bias ±1 s; mode Mati / Saat ADS (bawaan) / Selalu,
+    sensitivitas tanpa optik & saat ADS (ikut zoom), balik X/Y, indikator langsung. iPhone: izin `DeviceMotionEvent.requestPermission`
+    diminta dari ketukan (Main Cepat / Main / room / Lanjut → `Game.mobileGesture`) & hanya HTTPS; Android langsung jalan.
+  - Aim assist `game/aimAssist.ts` (murni): sasaran HANYA bot/dummy musuh (`Game.collectBots`: offline = AI non-remote + dummy Latihan,
+    online = `NetStart.ents[].bot` — pemain manusia tidak pernah jadi sasaran, juga di room campur; pemain yang AFK dimainkan bot tetap
+    bukan sasaran), kerucut 4.5° × (FOV kamera / FOV setelan), ≤ 75 u, harus terlihat (LOS); bidikan diperlambat sampai × 0.62 di tengah
+    target + tarikan ≤ 6°/s HANYA saat pemain sedang membidik / bergerak, tidak pernah melewati target. Setelan `aimAssist` (bawaan ON),
+    hanya pemain sentuh (PC & gamepad tanpa assist).
+  - HUD/menu HP (hud.css "Mode HP"): radar 108 px kiri atas, killfeed tengah atas, chat di bawah radar (maks 4 baris), amunisi + slot
+    (diketuk) + HP tengah bawah; lapisan sentuh di BAWAH #hud (z-index 1) tetapi di atas kanvas; menu bisa digulir & 2 kolom; "⚡ Main Cepat"
+    (TDM lawan bot, khusus HP); petunjuk kontrol saat pertama main (`touchHintSeen`) & dari "Kontrol"; overlay "putar HP" saat potret;
+    Pengaturan → tab "Sentuh & Gyro" (semua setelan + status gyro langsung + Aktifkan / Kalibrasi (hanya yang relevan tampil) + editor
+    tata letak + petunjuk).
+  - Editor tata letak (`TouchControls.editLayout`): seret tombol, ukuran, transparansi, Reset / Batal / Simpan → `settings.touchLayout`
+    (`cleanTouchLayout`: hanya tombol dikenal, posisi 0..1 dari AREA AMAN layar, ukuran 24..160 px). Bawaan diuji tidak bertumpuk (≥ 4 px)
+    & di dalam layar untuk 667×375 … 915×412.
+  - Layar & sistem: viewport `viewport-fit=cover` + safe-area; Android: layar penuh + kunci landscape dari ketukan (`enterMobileFullscreen`);
+    iPhone (tanpa Fullscreen API elemen): petunjuk "Bagikan → Tambahkan ke Layar Utama", `apple-mobile-web-app-capable`, manifest
+    (`public/manifest.webmanifest`: fullscreen, landscape, tanpa file ikon) + ikon Layar Utama dilukis PROSEDURAL di kanvas
+    (`ui/appIcon.ts`, data URL; hanya iOS); wake lock di semua match mode HP; getar Android (kena / kill / terkena, `haptics`; iPhone tidak
+    punya vibrate); pause sentuh tanpa jeda kunci mouse. vercel.json Permissions-Policy + accelerometer / gyroscope / screen-wake-lock (self).
+  - Room: `LobbyPlayer.mobile` / `Profile.mobile` (hello/join; host & fromState hanya menerima boolean true) → ikon 📱 di daftar room;
+    tidak memengaruhi aturan.
+  - Terukur (Playwright, Chromium emulasi HP + sentuhan CDP): Android 844×390 21/21 (deteksi, joystick jalan / lari / kunci / lepas, geser
+    bidik, tembak + geser, ADS, lompat, slot diketuk, ketuk ganda ganti senjata, gyro, pause / lanjut, pesan cepat); iPhone 9/9 (petunjuk
+    Layar Utama, tanpa tombol layar penuh, izin gyro diminta DI DALAM gestur ketuk Main Cepat, gyro menengadah, editor tata letak
+    tersimpan); 667×375 / 740×360 / 932×430 tombol tidak menabrak HUD; online campur host PC + teman HP 12/12 (📱 di room host, joystick /
+    bidik / tembak sampai host, posisi sama 0.000 u, 0 koreksi prediksi, aim assist teman hanya 8 bot — host manusia tidak); PC tidak
+    berubah 8/8; regresi TDM bot (0 macet) & Bomb online 8/8; 0 error konsol. Skrip lokal (scratchpad, bisa hilang): pw/mobile_check.js
+    [android|ios] [map], mobile_ios.js, mobile_small.js, mobile_online.js, mobile_pc.js. Dijaga tests/mobile.test.ts.
+  - Belum diuji di HP sungguhan (pengguna punya Android + iPhone): arah / tanda gyro per platform (kode mengikuti spesifikasi W3C; ada
+    saklar balik X/Y + indikator), gyro iPhone butuh HTTPS (situs live / preview Vercel, bukan dev server LAN), performa GPU & panas HP,
+    memori tab Safari, data seluler (NAT) butuh TURN (belum dipasang) → HP sebaiknya jadi teman, bukan host.
+
 - Main Bareng / room (permintaan pengguna: kumpul teman dalam 1 lobby, 5v5, slot kosong diisi bot) + ONLINE (disetujui pengguna: stack
   100% gratis — WebRTC host–client P2P, signaling Supabase Realtime, frontend Vercel, TURN opsional; GDD §1 menyebut WebSocket —
   menyimpang karena syarat gratis tanpa server game). Akun Supabase/Vercel milik pengguna: JANGAN membuat/menyambung akun sendiri.
@@ -1095,7 +1147,7 @@
 
 ## Status
 - Fase selesai: 0–8 (MVP lengkap) + fitur pasca-MVP di atas.
-- Verifikasi otomatis: 619 test Vitest / 39 file (test vector §16.1, validator map/nav v2 + spawn 2 lantai + atap ruang bawah, rebind/settings/
+- Verifikasi otomatis: 643 test Vitest / 40 file (test vector §16.1, validator map/nav v2 + spawn 2 lantai + atap ruang bawah, rebind/settings/
   Eliminasi/medali, garis bidik ADS, tempo gerak/pegas/arah langkah, slot senjata/migrasi tombol/pisau/buang-ambil, keyframe pisau, kunci mouse/alt-tab/controller, crosshair kustom, bake cahaya,
   kehalusan frame/interpolasi fisika/material viewmodel, resolusi dinamis sadar refresh/batas FPS, room/lobby, codec jaringan/antrean
   perintah/interpolasi/validasi pesan host, multi-map (tests/maps.test.ts: tiap MapDef), Steel Yard (tests/steelyard.test.ts, Rapier:
@@ -1126,7 +1178,9 @@
   zona (A beratap), jarak tempuh, nav (es di bawah geladak dipisah lantai), garis pandang spawn = 0, pohon Natal memotong garis tengah,
   tiap pita sungai terhalang, permukaan salju/es (tests/lonceng.test.ts), Bomb Mission di 3 map + "Acak" bom (tests/bombMission.test.ts), optimasi render identik piksel: kotak
   kotor peta bayangan, culling pelempar konservatif (1500 posisi acak vs kebenaran kasar), proksi depth prepass & kunci program,
-  pola shader ekor pasca-proses gabungan (tests/renderOpt.test.ts)) hijau;
+  pola shader ekor pasca-proses gabungan (tests/renderOpt.test.ts), mode HP: joystick / lari / kunci lari, gyro → arah bidik di semua
+  orientasi layar, Gyro tiruan (izin iPhone / integrasi / jeda / kalibrasi), tata letak tombol, deteksi perangkat, aim assist, setelan,
+  tanda 📱 room (tests/mobile.test.ts)) hijau;
   typecheck & build hijau;
   di browser (slot senjata): 1/2/3/Q/scroll, tebas 45 & tusuk belakang membunuh dummy, lari pisau 8.91/12.62 u/s (×1.10), buang → jatuh &
   diam di lantai, ambil/tukar menjaga isi magazine, musuh tidak bisa mengambil, respawn kembali ke loadout pilihan, bot granat tetap normal;
@@ -1134,7 +1188,8 @@
   map v2 (TDM, Iris Xe): frame median 11.1 ms (p95 13.1), draw call rata-rata 106 / maks 121, tris maks ±45k;
   Steel Yard: TDM/Eliminasi/Latihan, semua preset, ganti map tanpa reload, room online 2 jendela — lihat "Multi-map & Steel Yard".
 - Belum diverifikasi di perangkat acuan: prosedur 16.3 (Stress Test, panel ` → "Stress Test") di laptop Iris Xe; rasa mouse/gamepad asli.
-- Uji otomatis tanpa pointer lock: http://localhost:5173/?autostart=1 (atau =elim / =practice) + `&map=steelyard|brickhall`;
+- Uji otomatis tanpa pointer lock: http://localhost:5173/?autostart=1 (atau =elim / =practice) + `&map=steelyard|brickhall`
+  (+ `&mobile=1` = paksa mode HP; sentuhan lewat CDP Input.dispatchTouchEvent, konteks Playwright isMobile + hasTouch);
   window.__ctx / window.__game tersedia (`__game.prepareMap(id)` ganti map di menu, `__game.mapId`). Catatan: Mulai room menyimpan aturan
   room (termasuk map) ke settings → setelah uji room, `?autostart` tanpa `&map=` bisa memuat map lain.
 - Uji online 2 jendela (Playwright, same context): host `?signal=local` → `window.open(url + '&popup=1')` untuk klien (tab terpisah tidak

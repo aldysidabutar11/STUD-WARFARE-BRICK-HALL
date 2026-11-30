@@ -110,13 +110,15 @@ export class Hud {
   private dot = h('div', 'dot-ret');
   private gw: HTMLDivElement[] = [];
   private killer = h('div', 'killer');
-  private kc = h('div', 'kc', '<div class="bar top"></div><div class="bar bot"></div><div class="kc-t"><b>KILLCAM</b><span>Klik / Spasi untuk lewati</span></div>');
+  private kc = h('div', 'kc', '<div class="bar top"></div><div class="bar bot"></div><div class="kc-t"><b>KILLCAM</b><span class="pc-only">Klik / Spasi untuk lewati</span><span class="m-only">Ketuk untuk lewati</span></div>');
   private spec = h('div', 'spec');
   /** Online: peringatan ping tinggi pemain ini. */
   private pingWarn = h('div', 'ping-warn');
   private last: Record<string, string | number | boolean> = {};
   /** Rekan yang sedang ditonton (Eliminasi), diisi Game. */
   spectating: Entity | null = null;
+  /** Mode HP: slot senjata ke-i diketuk (0 utama · 1 pistol · 2 pisau · 3 K-400 · 4 flash · 5 C4). */
+  onSlotTap: ((i: number) => void) | null = null;
   visible = false;
 
   constructor() {
@@ -132,6 +134,8 @@ export class Hud {
     }
     for (let i = 0; i < 4; i++) { const g = h('div', 'gw', '<i></i><b>!</b>'); g.style.display = 'none'; this.gw.push(g); }
     this.hp.appendChild(this.killStars.el);
+    // mode HP: slot senjata bisa diketuk (CSS body.mobile membuat .slots .s menerima sentuhan)
+    [...this.slots.children].forEach((el, i) => el.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); this.onSlotTap?.(i); }));
     this.flashImg.className = 'flash-img';
     this.root.append(this.flashImg, this.flashEl);   // paling bawah di HUD: widget HUD tetap terlihat di atas layar putih
     this.root.append(this.lens, this.dot, this.hurt, this.vign, this.xh, this.hm, this.ring, this.rbar, this.dmgWrap, this.hp, this.ammo, this.slots,
@@ -374,7 +378,7 @@ export class Hud {
     const sp = !p.alive && this.spectating ? this.spectating.name : '';
     this.set('spec', sp, () => {
       this.spec.style.display = sp ? 'block' : 'none';
-      this.spec.innerHTML = sp ? `MENONTON <b>${sp}</b><span>Klik kiri / Spasi: ganti rekan</span>` : '';
+      this.spec.innerHTML = sp ? `MENONTON <b>${sp}</b><span class="pc-only">Klik kiri / Spasi: ganti rekan</span><span class="m-only">Ketuk: ganti rekan</span>` : '';
     });
     document.body.classList.toggle('dead', !p.alive && !replay && ctx.match.state !== 'RESULTS' && !this.spectating);
     this.grenadeWarnings(p);

@@ -1,0 +1,11 @@
+{
+  "name": "Stud Warfare: Brick Hall",
+  "short_name": "Stud Warfare",
+  "start_url": "/",
+  "scope": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#120b06",
+  "theme_color": "#120b06",
+  "description": "FPS blok 5 lawan 5 di browser — main di PC atau HP."
+}

@@ -40,6 +40,8 @@ export interface LobbyPlayer {
   sim: boolean;
   /** Tampilan & senjata pilihan pemain (dikirim saat masuk room online; dipakai saat match dimulai). */
   variant?: Variant; weapon?: string; scope?: string; pistol?: string; pscope?: string; melee?: string;
+  /** Main dari HP (kontrol sentuh) — ikon 📱 di room. Room bebas campur HP & PC (keputusan pengguna). */
+  mobile?: boolean;
 }
 
 export interface RoomSettings {
@@ -236,7 +238,7 @@ export class Lobby {
       if (!p || typeof p !== 'object' || typeof p.id !== 'string' || !/^p\d{1,6}$/.test(p.id) || L.find(p.id)) continue;
       L.players.push({ id: p.id, name: cleanName(String(p.name ?? '')) || 'Pemain', team: p.team === 'red' ? 'red' : 'blue',
         ready: !!p.ready, host: !!p.host, local: p.id === meId, sim: !!p.sim, variant: cleanVariant(p.variant),
-        weapon: str(p.weapon), scope: str(p.scope), pistol: str(p.pistol), pscope: str(p.pscope), melee: str(p.melee) });
+        weapon: str(p.weapon), scope: str(p.scope), pistol: str(p.pistol), pscope: str(p.pscope), melee: str(p.melee), mobile: p.mobile === true });
     }
     return L;
   }

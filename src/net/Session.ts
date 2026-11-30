@@ -11,7 +11,7 @@ import type { Team } from '../entities/BlockyCharacter';
 import { XCFG } from '../config/extraConfig';
 import { parsePlan, type Plan } from './Migration';
 
-export interface Profile { name: string; variant: Variant; weapon: string; scope: string; pistol: string; pscope: string; melee: string }
+export interface Profile { name: string; variant: Variant; weapon: string; scope: string; pistol: string; pscope: string; melee: string; mobile?: boolean }
 export type JoinFail = 'notfound' | 'full' | 'started' | 'timeout' | 'failed';
 
 export { cleanLoadout };
@@ -156,7 +156,7 @@ export class NetHost {
         // koneksi lama pid ini masih dianggap hidup (ICE baru menyatakan putus ±30 s) → basi: dibuang tanpa "teman keluar"
         for (const [id2, e2] of this.peers) if (e2 !== e && e2.pid === rj) { this.peers.delete(id2); e2.peer.onClose = null; e2.peer.close(); }
         const p = L.find(rj)!, lo = cleanLoadout(msg.weapon, msg.scope, msg.pistol, msg.pscope, msg.melee);
-        p.variant = cleanVariant(msg.variant); Object.assign(p, lo); p.host = false;
+        p.variant = cleanVariant(msg.variant); Object.assign(p, lo); p.host = false; p.mobile = msg.mobile === true;
         e.pid = rj;
         e.peer.sendRel({ t: 'you', pid: rj });
         this.broadcastLobby(); this.hooks.onLobbyChanged();
@@ -167,7 +167,7 @@ export class NetHost {
       const p = L.join(String(msg.name ?? 'Teman'));
       if (!p) { e.peer.sendRel({ t: 'deny', reason: 'full' }); return; }
       const lo = cleanLoadout(msg.weapon, msg.scope, msg.pistol, msg.pscope, msg.melee);
-      p.variant = cleanVariant(msg.variant); Object.assign(p, lo);
+      p.variant = cleanVariant(msg.variant); Object.assign(p, lo); p.mobile = msg.mobile === true;
       e.pid = p.id;
       e.peer.sendRel({ t: 'you', pid: p.id });
       this.broadcastLobby(); this.hooks.onLobbyChanged();

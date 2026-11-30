@@ -24,6 +24,9 @@ export class ChatUI {
   onSend: ((scope: ChatScope, text: string) => void) | null = null;
   /** Kotak ketik HUD tertutup; esc = dibatalkan dengan Esc (Chrome sekaligus melepas kunci mouse). */
   onClose: ((esc: boolean) => void) | null = null;
+  /** Mode HP: pesan cepat ke-i diketuk / baris "Ketik pesan" diketuk. */
+  onQuick: ((i: number) => void) | null = null;
+  onTypeRequest: (() => void) | null = null;
 
   private readonly feed = el('div', 'chat-feed');
   private readonly bar = el('div', 'chat-bar');
@@ -44,9 +47,16 @@ export class ChatUI {
     this.bar.append(this.barTag, this.input, el('small', '', 'Enter kirim · Tab tim/semua · Esc batal'));
     this.bar.style.display = 'none';
     this.quick.style.display = 'none';
+    const typeRow = el('div', 'cq-i cq-type m-only');
+    typeRow.append(el('b', '', '⌨'), ' Ketik pesan tim…');
+    typeRow.addEventListener('pointerup', (e) => { e.preventDefault(); this.closeQuick(); this.onTypeRequest?.(); });
     this.quick.append(el('div', 'cq-h', 'PESAN CEPAT → TIM'),
-      ...QUICK.map((q, i) => { const r = el('div', 'cq-i'); r.append(el('b', '', String(i + 1)), ' ', q.label); return r; }),
-      el('small', '', 'Tekan 1–6 · H tutup'));
+      ...QUICK.map((q, i) => {
+        const r = el('div', 'cq-i'); r.append(el('b', '', String(i + 1)), ' ', q.label);
+        r.addEventListener('pointerup', (e) => { e.preventDefault(); this.onQuick?.(i); });   // mode HP: diketuk
+        return r;
+      }),
+      typeRow, el('small', 'pc-only', 'Tekan 1–6 · H tutup'), el('small', 'm-only', 'Ketuk pesan · CHAT tutup'));
     hudRoot.append(this.feed, this.bar, this.quick);
     this.input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') { e.preventDefault(); const v = this.input.value; this.close(false); if (v.trim()) this.onSend?.(this.scope, v); }

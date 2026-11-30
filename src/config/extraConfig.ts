@@ -299,6 +299,23 @@ export const XCFG = {
   // abaikan gerak mouse sesaat setelah terkunci + lonjakan absurd, klik baru wajib setelah jeda aman, trigger controller harus
   // kembali < padRearm dulu, controller aktif hanya lewat tombol (bukan stik/derau), tunggu kunci terkonfirmasi ≤ lockWaitMs.
   input: { lockSettleMs: 120, spikePx: 800, fireGuardMs: 150, padRearm: 0.2, padTriggerActivate: 0.6, lockWaitMs: 400 },
+  // Mode HP (permintaan pengguna 2026-11-30, bukan GDD): kontrol sentuh, gyroscope, aim assist KHUSUS target bot, getar
+  touch: {
+    /** Geser layar: radian per px CSS pada sensitivitas 1.0 (setengah lebar layar HP ±420 px ≈ 85°). */
+    lookRadPerPx: 0.0035,
+    /** Joystick mengambang di zona kiri (pecahan lebar layar): radius px, zona mati, sprint saat didorong ≥ sprintAt ke depan
+     *  (±sprintHalfDeg), kunci sprint bila jari melewati tepi atas sejauh lockExtra px. */
+    stick: { radius: 58, dead: 0.12, sprintAt: 0.9, sprintHalfDeg: 38, lockExtra: 44, zone: 0.42, top: 0.16 },
+    /** Ketuk = sentuhan ≤ tapMs & bergeser ≤ tapMovePx; ketuk ganda dalam doubleTapMs. Ketuk crosshair = dalam tapAdsPx dari tengah. */
+    tapMs: 220, tapMovePx: 12, doubleTapMs: 300, tapAdsPx: 90,
+    /** Gyro: zona mati (rad/s, ±1.7°/s), penghalus (s), langkah integrasi maksimum (s). */
+    gyro: { deadRadPerSec: 0.03, smooth: 0.012, maxStep: 0.05 },
+    /** Aim assist (HANYA pemain sentuh & HANYA target bot/dummy — keputusan pengguna): kerucut (° pada FOV dasar, ikut zoom optik),
+     *  perlambatan bidik di dalam kerucut, tarikan pelan ke dada target saat pemain sedang membidik/bergerak, jarak maksimum (u). */
+    assist: { coneDeg: 4.5, slow: 0.62, pullDegPerSec: 6, maxDist: 75 },
+    /** Getar (Android): kena (ms), kill (pola), terkena damage (ms), jeda minimum antar getar (ms). */
+    haptic: { hit: 12, kill: [18, 40, 18] as readonly number[], hurt: 28, minGapMs: 70 },
+  },
   heartbeat: { hp: 30, interval: 0.85 },
   // hentakan kamera saat mendarat: pegas teredam (omega rad/s, zeta), puncak turun = base + perUnit·tinggi jatuh
   landKick: { min: 0.6, base: 0.10, perUnit: 0.03, max: 0.45, omega: 14, zeta: 0.6 },

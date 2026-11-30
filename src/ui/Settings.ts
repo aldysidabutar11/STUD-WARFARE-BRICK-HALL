@@ -9,7 +9,11 @@ import type { MeleeId } from '../config/weaponsExtra';
 import { BINDS_VERSION, DEFAULT_BINDS, migrateBinds, validateBinds, type Binds } from '../core/Bindings';
 import { XH_MODES, XH_SHAPES, type XhMode, type XhShape } from './Crosshair';
 import { cleanName, isMapChoice, type MapChoice } from '../game/Lobby';
+import type { MobileSetting } from '../core/Device';
+import { cleanTouchLayout, type TouchLayout } from '../core/touchLayout';
 export { XH_COLORS } from './Crosshair';
+
+export type GyroMode = 'off' | 'ads' | 'always';
 
 export type MatchMode = 'tdm' | 'elim' | 'bomb';
 export const RENDER_SCALES = [0, 1, 0.85, 0.7, 0.5] as const;   // 0 = otomatis (resolusi dinamis §2.3)
@@ -58,6 +62,21 @@ export interface Settings {
   chatBots: boolean;
   /** Voice chat (dengar & bicara) + volumenya (0–100). */
   voice: boolean; volVoice: number;
+  // ── mode HP (kontrol sentuh & gyroscope; permintaan pengguna 2026-11-30)
+  /** Otomatis (deteksi layar sentuh) / HP / PC. */
+  mobileMode: MobileSetting;
+  /** Sensitivitas geser layar (1.0 = XCFG.touch.lookRadPerPx). */
+  touchSens: number;
+  /** Gyro: mati / hanya saat ADS / selalu; sensitivitas tanpa optik & saat ADS (1.0 = HP diputar 10° → pandangan 10°). */
+  gyroMode: GyroMode; gyroSens: number; gyroAdsSens: number; gyroInvertX: boolean; gyroInvertY: boolean;
+  /** Aim assist pemain sentuh — HANYA terhadap bot/dummy (keputusan pengguna), tidak pernah terhadap pemain manusia. */
+  aimAssist: boolean;
+  /** Tombol TEMBAK kedua di kiri, ketuk crosshair = ADS, ketuk ganda = senjata sebelumnya, kunci sprint joystick, getar (Android). */
+  fireLeft: boolean; tapAds: boolean; doubleTapSwitch: boolean; sprintLock: boolean; haptics: boolean;
+  /** Tampilan tombol: kepekatan & skala ukuran; tata letak dari editor (posisi/ukuran per tombol). */
+  touchOpacity: number; touchScale: number; touchLayout: TouchLayout;
+  /** Petunjuk kontrol sentuh sudah pernah ditampilkan. */
+  touchHintSeen: boolean;
 }
 
 export const KEY = 'studwarfare.settings.v1';
@@ -74,6 +93,9 @@ export const DEFAULTS: Settings = {
   brightness: 1.0, shake: 100, renderScale: 0, fpsCap: 1,
   gfxBloom: true, gfxSsao: true, gfxReflect: true, gfxFog: true, gfxDust: true,
   minimap: true, nameplates: true, killcam: true, dmgNumbers: false, nadeArc: true, killStars: true, chatBots: true, voice: true, volVoice: 90,
+  mobileMode: 'auto', touchSens: 1.0, gyroMode: 'ads', gyroSens: 1.0, gyroAdsSens: 1.0, gyroInvertX: false, gyroInvertY: false,
+  aimAssist: true, fireLeft: true, tapAds: false, doubleTapSwitch: true, sprintLock: true, haptics: true,
+  touchOpacity: 0.55, touchScale: 1.0, touchLayout: {}, touchHintSeen: false,
 };
 
 const clamp = (v: unknown, a: number, b: number, d: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(b, Math.max(a, v)) : d);
@@ -119,6 +141,15 @@ export function validate(raw: Partial<Settings> | null): Settings {
     minimap: bool(r.minimap, D.minimap), nameplates: bool(r.nameplates, D.nameplates), killcam: bool(r.killcam, D.killcam),
     chatBots: bool(r.chatBots, D.chatBots), voice: bool(r.voice, D.voice), volVoice: clamp(r.volVoice, 0, 100, D.volVoice),
     dmgNumbers: bool(r.dmgNumbers, D.dmgNumbers), nadeArc: bool(r.nadeArc, D.nadeArc), killStars: bool(r.killStars, D.killStars),
+    mobileMode: oneOf(r.mobileMode, ['auto', 'on', 'off'] as const, D.mobileMode),
+    touchSens: clamp(r.touchSens, 0.2, 3, D.touchSens),
+    gyroMode: oneOf(r.gyroMode, ['off', 'ads', 'always'] as const, D.gyroMode),
+    gyroSens: clamp(r.gyroSens, 0.2, 4, D.gyroSens), gyroAdsSens: clamp(r.gyroAdsSens, 0.2, 4, D.gyroAdsSens),
+    gyroInvertX: bool(r.gyroInvertX, D.gyroInvertX), gyroInvertY: bool(r.gyroInvertY, D.gyroInvertY),
+    aimAssist: bool(r.aimAssist, D.aimAssist), fireLeft: bool(r.fireLeft, D.fireLeft), tapAds: bool(r.tapAds, D.tapAds),
+    doubleTapSwitch: bool(r.doubleTapSwitch, D.doubleTapSwitch), sprintLock: bool(r.sprintLock, D.sprintLock), haptics: bool(r.haptics, D.haptics),
+    touchOpacity: clamp(r.touchOpacity, 0.2, 1, D.touchOpacity), touchScale: clamp(r.touchScale, 0.7, 1.4, D.touchScale),
+    touchLayout: cleanTouchLayout(r.touchLayout), touchHintSeen: bool(r.touchHintSeen, D.touchHintSeen),
   };
 }
 

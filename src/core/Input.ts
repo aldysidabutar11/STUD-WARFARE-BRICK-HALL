@@ -3,6 +3,7 @@
 import { XCFG } from '../config/extraConfig';
 import { DEFAULT_BINDS, PAD_ACTION, type Action, type Binds } from './Bindings';
 import { blackbox } from './BlackBox';
+import type { TouchControls } from './Touch';
 
 const PREVENT = new Set(['Tab', 'Space', 'Backquote', 'F3']);
 /** Pintasan browser yang memuat ulang / berpindah halaman / membuka UI browser — DICEGAH selama bermain (mouse terkunci): F1 bantuan,
@@ -54,6 +55,11 @@ export class Input {
   readonly pad = new PadState();
   /** true setelah input gamepad terakhir dipakai (keyboard/mouse mengembalikan ke false). */
   padActive = false;
+  /** Mode HP: kontrol sentuh (null = tidak ada). Aksi/sumbu/tombol mouse virtual-nya digabung ke pembacaan di bawah. */
+  touch: TouchControls | null = null;
+  /** Geser bidik layar sentuh frame ini (px CSS). */
+  tdx = 0; tdy = 0;
+  private readonly tl = { x: 0, y: 0 };
   onLockChange: ((locked: boolean) => void) | null = null;
   onKey: ((code: string) => void) | null = null;
   onPadButton: ((index: number) => void) | null = null;
@@ -138,8 +144,11 @@ export class Input {
   /** Chrome memberi jeda ±1 s setelah Esc sebelum lock ulang diizinkan. */
   get lockCooldown() { return Math.max(0, 1100 - (performance.now() - this.lastUnlock)); }
 
-  /** Input game "tertangkap": pointer lock (mouse) atau gamepad sedang dipakai di tab yang fokus. */
-  get captured() { return this.locked || (this.padActive && this.pad.connected && document.hasFocus()); }
+  /** Input game "tertangkap": pointer lock (mouse), gamepad sedang dipakai di tab yang fokus, atau kontrol sentuh aktif (HP). */
+  get captured() { return this.locked || (this.padActive && this.pad.connected && document.hasFocus()) || (!!this.touch && this.touch.active); }
+
+  /** Mode HP aktif (kontrol sentuh terpasang) — tanpa kunci mouse. */
+  get touchMode() { return !!this.touch; }
 
   /** Minta kunci mouse; true hanya bila BENAR-BENAR terkunci (Chrome kadang menolak tanpa error → dicek ≤ lockWaitMs). */
   async requestLock(): Promise<boolean> {
@@ -181,12 +190,16 @@ export class Input {
     this.dx = this.accDx; this.dy = this.accDy; this.wheel = this.accWheel;
     this.accDx = 0; this.accDy = 0; this.accWheel = 0;
     this.pollPad();
+    const t = this.touch;
+    if (t) { t.takeLook(this.tl); this.tdx = this.tl.x; this.tdy = this.tl.y; } else { this.tdx = 0; this.tdy = 0; }
     const P = this.pad, padOn = this.padActive && P.connected;
     for (let i = 0; i < 3; i++) {
       const tv = i === 0 ? P.rt : i === 2 ? P.lt : 0;
       if (tv < XI.padRearm) this.padArmed[i] = true;          // trigger sudah kembali ke posisi lepas
       const virt = padOn && this.padArmed[i] && tv > XP.trigger;
-      const was = this.mouseDown[i], now = this.rawMouse[i] || virt;
+      // tombol TEMBAK sentuh = klik kiri, ADS sentuh = klik kanan
+      const tb = !!t && t.active && (i === 0 ? t.fire : i === 2 ? t.ads : false);
+      const was = this.mouseDown[i], now = this.rawMouse[i] || virt || tb;
       this.mousePressed[i] = this.rawPressed[i] || (now && !was);
       this.mouseReleased[i] = this.rawReleased[i] || (!now && was);
       this.mouseDown[i] = now;
@@ -194,7 +207,7 @@ export class Input {
     }
   }
 
-  endFrame() { this.pressed.clear(); this.released.clear(); }
+  endFrame() { this.pressed.clear(); this.released.clear(); this.touch?.endFrame(); }
 
   private pollPad() {
     const P = this.pad;
@@ -230,6 +243,7 @@ export class Input {
   actDown(a: Action) {
     const c = this.binds[a];
     if (c && this.down.has(c)) return true;
+    if (this.touch && this.touch.active && this.touch.held.has(a)) return true;
     const pi = PAD_ACTION[a];
     return pi !== undefined && this.padActive && this.pad.down[pi];
   }
@@ -237,12 +251,19 @@ export class Input {
   actPressed(a: Action) {
     const c = this.binds[a];
     if (c && this.pressed.has(c)) return true;
+    if (this.touch && this.touch.active && this.touch.pressed.has(a)) return true;
     const pi = PAD_ACTION[a];
     return pi !== undefined && this.padActive && this.pad.pressed(pi);
   }
-  /** Sumbu gerak −1..1 (keyboard digital diutamakan, lalu stik kiri). */
-  get moveX() { const k = (this.actDown('right') ? 1 : 0) - (this.actDown('left') ? 1 : 0); return k || (this.padActive ? this.pad.lx : 0); }
-  get moveZ() { const k = (this.actDown('forward') ? 1 : 0) - (this.actDown('back') ? 1 : 0); return k || (this.padActive ? -this.pad.ly : 0); }
+  /** Sumbu gerak −1..1 (keyboard digital diutamakan, lalu stik kiri gamepad, lalu joystick sentuh). */
+  get moveX() {
+    const k = (this.actDown('right') ? 1 : 0) - (this.actDown('left') ? 1 : 0);
+    return k || (this.padActive ? this.pad.lx : 0) || (this.touch && this.touch.active ? this.touch.moveX : 0);
+  }
+  get moveZ() {
+    const k = (this.actDown('forward') ? 1 : 0) - (this.actDown('back') ? 1 : 0);
+    return k || (this.padActive ? -this.pad.ly : 0) || (this.touch && this.touch.active ? this.touch.moveZ : 0);
+  }
 
   /** Ctrl untuk jongkok hanya aktif saat fullscreen + Keyboard Lock (E-15). */
   get ctrlAllowed() { return this.keyboardLocked && !!document.fullscreenElement; }
