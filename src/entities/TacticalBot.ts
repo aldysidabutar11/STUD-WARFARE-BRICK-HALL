@@ -14,6 +14,7 @@ import { QUERY } from '../physics/groups';
 import { bus } from '../core/EventBus';
 import { ctx } from '../game/ctx';
 import { laneRoute, type Lane } from '../game/BotDirector';
+import { routeEntry } from './routeEntry';
 import type { Entity } from './Entity';
 import type { TriggerInput } from '../combat/WeaponSystem';
 import type { GrenadeInput } from '../combat/GrenadeK400';
@@ -136,6 +137,8 @@ export class TacticalBot {
   private readonly nearBuf: [number, number][] = [];
   goal = -1;
   private stuckRef = new THREE.Vector3(); private stuckT = 0; private moving = false;
+  /** Macet jangka panjang: posisi awal jendela, waktu bergerak dalam jendela, jalur ulang berturut tanpa kemajuan. */
+  private progRef = new THREE.Vector3(); private progT = 0; private progFails = 0;
   private yieldT = 0; private sideT = 0; private sideDir = 1;
   readonly intentDir = new THREE.Vector3();
   private drop: Drop | null = null;
@@ -673,7 +676,7 @@ export class TacticalBot {
   private startRoute() {
     if (this.objective) { this.route = []; this.routeIdx = 0; this.exploreT = 0; this.goToNode(this.objective.node); return; }
     this.route = laneRoute(this.lane, this.e.team === 'blue' ? 'S' : 'N', this.e.pos.x);
-    this.routeIdx = 0; this.exploreT = 0;
+    this.routeIdx = routeEntry(this.route.map(id => ctx.nav.nodes[ctx.nav.id(id)]), this.e.pos); this.exploreT = 0;
     this.nextRouteNode();
   }
   private nextRouteNode() {
@@ -700,8 +703,10 @@ export class TacticalBot {
   }
   /** Garis lurus ke node bebas selebar badan (2 sinar lutut ±0.8) + sinar dada. */
   private direct(i: number): boolean {
-    const p = this.e.pos, n = ctx.nav.nodes[i];
-    if (Math.hypot(n.x - p.x, n.z - p.z) < 0.8) return true;
+    const p = this.e.pos, n = ctx.nav.nodes[i], dh = Math.hypot(n.x - p.x, n.z - p.z), dy = n.y - p.y;
+    // lebih curam dari tangga mana pun (mis. dari es sungai ke puncak tangga tepat di atasnya) → tak bisa didatangi lurus
+    if (dy > 0.6 && dy > dh * B.directSlope) return false;
+    if (dh < 0.8) return true;
     return !physics.losBlocked(p.x, p.y + 2.5, p.z, n.x, n.y + 2.5, n.z) && this.clearWidth(p, n);
   }
   /** Dari 6 node terdekat (beda tinggi ≤ 6 u — juga saat di tangga): yang pertama bisa didatangi lurus; tidak ada → terdekat. */
@@ -992,7 +997,23 @@ export class TacticalBot {
         // jalur ulang ke tujuan dari node awal LAIN yang bisa didatangi lurus (node awal tadi gagal)
         else if (this.goal >= 0) this.goToNode(this.goal, this.pathStart); else this.startRoute();
       }
-    } else { this.stuckRef.copy(e.pos); this.stuckT = 0; }
+      // jangka panjang (mengikuti jalur, bukan baku tembak): perpindahan BERSIH dalam jendela stuckRepath — goyang / langkah samping
+      // ±0.7 u me-reset detektor di atas (0.5 u) sehingga bot bisa diam selamanya (QA 2026-11-30, es sungai Lembah Lonceng)
+      if (this.state !== 'ENGAGE') {
+        this.progT += dt;
+        if (this.progT >= B.stuckRepath) {
+          if (e.pos.distanceTo(this.progRef) < B.stuckProgress) {
+            this.stuckT = 0; this.stuckRef.copy(e.pos);
+            if (++this.progFails >= 2 || this.goal < 0) {                // tujuan ini tak tercapai → tinggalkan
+              this.progFails = 0;
+              if (this.state === 'PATROL' && !this.objective) { if (this.routeIdx < this.route.length) this.nextRouteNode(); else this.exploreRandom(); }
+              else { this.startRoute(); if (this.state !== 'PATROL') this.set('PATROL'); }
+            } else this.goToNode(this.goal, this.pathStart);
+          } else this.progFails = 0;
+          this.progRef.copy(e.pos); this.progT = 0;
+        }
+      }
+    } else { this.stuckRef.copy(e.pos); this.stuckT = 0; this.progRef.copy(e.pos); this.progT = 0; }
   }
 
   private strafe(out: THREE.Vector3, dt: number) {

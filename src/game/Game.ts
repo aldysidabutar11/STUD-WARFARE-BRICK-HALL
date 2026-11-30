@@ -31,7 +31,7 @@ import { newSpecCam, resetSpecCam, stepSpecCam } from '../entities/specCam';
 import { botVariant, characterArt, type Variant } from '../entities/CharacterArt';
 import { isSkin } from '../entities/variants';
 import { vennyTemplate } from '../entities/venny/rig';
-import type { Team } from '../entities/BlockyCharacter';
+import { BlockyCharacter, type Team } from '../entities/BlockyCharacter';
 import { ScopeSystem } from '../combat/ScopeSystem';
 import { fireOne, spreadDeg } from '../combat/Ballistics';
 import { GrenadeManager, fuseOf, type GrenadeInput } from '../combat/GrenadeK400';
@@ -2118,7 +2118,7 @@ export class Game {
     // kompilasi shader sekarang (kabut/pantulan sudah final), bukan saat efek pertama kali muncul di tengah match
     // (garis lintasan granat: tampil sementara agar varian instancing-nya ikut terkompilasi)
     this.arc.prepareWarm(true);
-    this.engine.warmup(ctx.entities.map(e => e.char.debrisMaterial));
+    this.engine.warmup([...ctx.entities.map(e => e.char.debrisMaterial), ...BlockyCharacter.warmMaterials()]);
     this.arc.prepareWarm(false);
     if (ctx.map) this.engine.verifyPost();                    // ekor pasca-proses gabungan dipakai hanya bila identik di perangkat ini
   }

@@ -181,6 +181,10 @@ export const XCFG = {
     // damage rata 62–72 → 37–55); 2.8 = "meledak sesaat (0.4 s) setelah tiba" seperti maksud GDD → kena 91–98%, damage rata 71–82
     grenadeMin: 8, grenadeMax: 32, grenadeAllyClear: 8, grenadeCooldown: 6, grenadeCookMax: 2.8,
     arriveRadius: 1.2, separation: 2.0, stuckDist: 0.5, stuckJump: 1.5, stuckRepath: 3.0, stairCost: 1.2,
+    /** Macet jangka panjang (QA 2026-11-30): saat mengikuti jalur (bukan baku tembak), berpindah BERSIH < stuckProgress u dalam
+     *  stuckRepath s → jalur ulang (goyang/langkah samping ±0.7 u dulu me-reset detektor 0.5 u → bot diam selamanya); jalur ulang
+     *  kedua di tempat yang sama → tujuan ditinggalkan. Node lebih curam dari directSlope (naik/datar) tidak dianggap "bisa lurus". */
+    stuckProgress: 2.0, directSlope: 0.9,
     thinkEveryFixedSteps: 6,
     // ── Bot manusiawi (permintaan pengguna 2026-11-25: "bot kurang realistis"; disetujui 3 paket bidikan/tempur/patroli & tim).
     //    Lapisan DI ATAS GDD §11 — tabel kesulitan §11.5 di atas (reaksi, FOV, jarak pandang, e0/eMin/τ, turn rate, kompensasi

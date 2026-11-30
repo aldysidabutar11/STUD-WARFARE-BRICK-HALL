@@ -44,6 +44,29 @@ const HITBOX_MAT = new THREE.MeshBasicMaterial({ visible: false });
 const NO_GLOW = (() => { const t = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); t.needsUpdate = true; return t; })();
 /** Kekuatan emisi bagian menyala karakter operator (XCFG.skins.glow), satu uniform bersama. */
 const GLOW_K = { value: XCFG.skins.glow };
+let warmMats: THREE.Material[] | null = null;
+
+/** Material tampilan karakter balok: atlas + probe cahaya (medan bake) + emisi topeng menyala; SATU program ('char-probe'). */
+function charMaterial(texture: THREE.Texture, probeU: { value: THREE.Vector2 }, glowU: { value: THREE.Texture }): THREE.MeshLambertMaterial {
+  const m = new THREE.MeshLambertMaterial({ map: texture, alphaTest: 0.5, emissive: 0x000000 });
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uProbe = probeU; sh.uniforms.uBounce = BAKE_UNIFORMS.uBounce;
+    sh.uniforms.uGlow = glowU; sh.uniforms.uGlowK = GLOW_K;
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+uniform vec2 uProbe;
+uniform vec3 uBounce;
+uniform sampler2D uGlow;
+uniform float uGlowK;`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+	totalEmissiveRadiance += diffuseColor.rgb * texture2D( uGlow, vMapUv ).r * uGlowK;`)
+      .replace('#include <aomap_fragment>', `#include <aomap_fragment>
+	reflectedLight.indirectDiffuse *= uProbe.x;
+	reflectedLight.indirectDiffuse += diffuseColor.rgb * uBounce * uProbe.y;`);
+  };
+  m.customProgramCacheKey = () => 'char-probe';
+  return m;
+}
 const geos = () => GEO ??= {
   head: new THREE.BoxGeometry(...RIG.head.size), upper: new THREE.BoxGeometry(...RIG.upper.size),
   lower: new THREE.BoxGeometry(...RIG.lower.size), armR: new THREE.BoxGeometry(...RIG.arm.size),
@@ -112,6 +135,19 @@ export class BlockyCharacter {
   private readonly castShadow: boolean;
   private vp: R6Pose | null = null;
 
+  /**
+   * Material contoh untuk pemanasan shader SEBELUM match pertama (Engine.warmup): program karakter ('char-probe', sama untuk semua
+   * karakter balok & operator) + serpihan mati. Tanpa ini keduanya dikompilasi di frame pertama match pertama → layar macet
+   * ±0.4–0.5 s saat hitung mundur (QA 2026-11-30, Iris Xe/ANGLE). Venny (SkinnedMesh) tidak termasuk — program sendiri.
+   */
+  static warmMaterials(): THREE.Material[] {
+    if (!warmMats) {
+      const art = characterArt('blue', 'm');
+      warmMats = [charMaterial(art.texture, { value: new THREE.Vector2(1, 0) }, { value: NO_GLOW }), art.debrisMat];
+    }
+    return warmMats;
+  }
+
   constructor(readonly entityId: number, readonly team: Team, castShadow: boolean, variant: Variant = 'm') {
     const g = geos(), art = characterArt(team, variant);
     this.variant = variant;
@@ -123,23 +159,7 @@ export class BlockyCharacter {
       this.parts[k] = hb;
       this.hitboxes.push(hb);
       // material per karakter per bagian (kilat kena tembak / denyut perlindungan), atlas dipakai bersama
-      this.mats[k] = new THREE.MeshLambertMaterial({ map: art.texture, alphaTest: 0.5, emissive: 0x000000 });
-      this.mats[k].onBeforeCompile = (sh) => {
-        sh.uniforms.uProbe = this.probeU; sh.uniforms.uBounce = BAKE_UNIFORMS.uBounce;
-        sh.uniforms.uGlow = this.glowU; sh.uniforms.uGlowK = GLOW_K;
-        sh.fragmentShader = sh.fragmentShader
-          .replace('#include <common>', `#include <common>
-uniform vec2 uProbe;
-uniform vec3 uBounce;
-uniform sampler2D uGlow;
-uniform float uGlowK;`)
-          .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-	totalEmissiveRadiance += diffuseColor.rgb * texture2D( uGlow, vMapUv ).r * uGlowK;`)
-          .replace('#include <aomap_fragment>', `#include <aomap_fragment>
-	reflectedLight.indirectDiffuse *= uProbe.x;
-	reflectedLight.indirectDiffuse += diffuseColor.rgb * uBounce * uProbe.y;`);
-      };
-      this.mats[k].customProgramCacheKey = () => 'char-probe';
+      this.mats[k] = charMaterial(art.texture, this.probeU, this.glowU);
       const v = new THREE.Mesh(art.parts[k], this.mats[k]);
       v.castShadow = castShadow; v.receiveShadow = true;
       hb.add(v); this.visuals[k] = v;

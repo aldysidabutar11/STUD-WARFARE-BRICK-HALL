@@ -473,6 +473,35 @@
     sesudah perbaikan, performa GPU & panas HP, memori tab Safari, data seluler (NAT) butuh TURN (belum dipasang) → HP sebaiknya jadi
     teman, bukan host. Safari biasa (bukan Layar Utama) memakan ±¼ tinggi layar untuk bar alamat + tab.
 
+- QA menyeluruh (permintaan pengguna 2026-11-30: "QA & cek seluruh game — bug/error/mesin gagal/error tak terlihat yang merusak
+  pengalaman, langsung perbaiki"). Skrip lokal (scratchpad, bisa hilang): pw/qa_play.js <preset> <map:mode:detik,...> [mobile] (match bot
+  per map/mode di SATU halaman; invarian tiap 250 ms: NaN posisi/kamera, HP 0..100, hidup dengan HP 0, isi ≤ magazen, cadangan ≥ 0,
+  keluar map, bot MACET = niat gerak > 0.3 di ≥ 80% sampel tetapi berpindah < 0.6 u per 5 s (PATROL/INVESTIGATE; jejak & niat dicetak),
+  skor TDM = jumlah kill tim, kill ≤ death; frame p50/p95/p99/maks + penyebab frame > 50 ms (event bus terakhir, GC, ganti skala
+  resolusi); frame HITAM (readPixels 9 titik tiap 30 frame); error WebGL; konsol/pageerror/promise), qa_hitch.js (program shader baru
+  saat match mulai), qa_prof.js / qa_prof2.js (profil CPU CDP khusus frame lambat), qa_draw.js (draw (program, VAO) pertama ↔ frame
+  lambat), qa_block.js (collider di jalur bot), qa_walk.js (pemain menempuh jalur bot macet), qa_botpath.js (reproduksi jalur bot),
+  qa_leak.js (12 match, 6 map × 2), qa_weapons.js (40 senjata: pasang, tembak, ADS, reload, pistol, pisau).
+  - Diperbaiki: (1) frame pertama match PERTAMA ±0.4–0.5 s macet: program karakter ('char-probe') & serpihan baru dikompilasi saat
+    karakter pertama digambar (pemanasan di menu belum punya karakter) → `BlockyCharacter.warmMaterials()` (material contoh, fungsi
+    bersama `charMaterial`) ikut `Engine.warmup` → 0 program baru saat match mulai (MEDIUM). (2) Bot BOLAK-BALIK: rute jalur ditulis dari
+    node dalam spawn dengan urutan tetap & dimulai ulang tiap kembali patroli → bot di ujung spawn / yang selesai investigasi berjalan
+    mundur ke awal rute lalu balik (Lembah Lonceng TDM 250 s: 4–5 kejadian ±10–18 u) → `entities/routeEntry.ts` (murni): rute DILANJUTKAN
+    dari ruas terdekat posisi bot (lane tetap, tanpa Math.random) → 0 kejadian. (3) Bot DIAM di es sungai Lonceng ±15 s: detektor macet
+    me-reset bila bergeser > 0.5 u, termasuk goyangan/langkah samping pemulihannya sendiri → tak pernah jalur ulang; kini juga jendela
+    jangka panjang (bukan ENGAGE): berpindah bersih < `XCFG.bots.stuckProgress` 2 u per `stuckRepath` 3 s → jalur ulang, gagal ke-2 di
+    tempat sama → tujuan dilewati (node rute berikut / eksplorasi / kembali patroli); `direct()` menolak node lebih curam dari
+    `directSlope` 0.9 (naik), mis. puncak tangga sungai 3 u tepat di atas es.
+  - Terverifikasi bersih: 6 map × TDM/Eliminasi/Bomb MEDIUM (+ HIGH 4 map, ULTRA 2 map, mode HP 3 map): 0 NaN, 0 keluar map, 0 frame
+    hitam, 0 error WebGL, skor TDM = kill, kill ≤ death, 0 bot macet sesudah perbaikan (Lonceng TDM 250 s + Eliminasi 200 s, Meridian,
+    BH, SY, Boston, Arunika); online Bomb 8/8, room campur PC+HP 12/12, pindah host (host baru, match lanjut); 12 match lintas 6 map:
+    heap/tekstur/listener bus stabil (geometri & program naik lalu datar = cache model senjata); 40/40 senjata; sapuan menu PC & HP;
+    pindaian kode (tanpa catch kosong, listener global sekali pakai / dilepas). Unit test baru tests/botRoute.test.ts.
+  - Tidak diubah (dilaporkan): pembuatan AudioContext pertama (klik menu pertama) 60–200 ms main thread — sekali di menu, bukan saat main
+    (di uji otomatis tanpa gestur tampak di awal match); frame native ±0.4 s sangat jarang (1× per ±4 menit, tidak bisa direproduksi,
+    di luar JS — kemungkinan proses GPU/driver); peringatan kompiler D3D X4122 / X3595 dari shader three.js (FXAA/tone mapping) — tidak
+    berdampak; bot INVESTIGATE berbalik arah saat ada suara baru (perilaku, bukan macet).
+
 - Main Bareng / room (permintaan pengguna: kumpul teman dalam 1 lobby, 5v5, slot kosong diisi bot) + ONLINE (disetujui pengguna: stack
   100% gratis — WebRTC host–client P2P, signaling Supabase Realtime, frontend Vercel, TURN opsional; GDD §1 menyebut WebSocket —
   menyimpang karena syarat gratis tanpa server game). Akun Supabase/Vercel milik pengguna: JANGAN membuat/menyambung akun sendiri.
@@ -1175,7 +1204,7 @@
 
 ## Status
 - Fase selesai: 0–8 (MVP lengkap) + fitur pasca-MVP di atas.
-- Verifikasi otomatis: 654 test Vitest / 40 file (test vector §16.1, validator map/nav v2 + spawn 2 lantai + atap ruang bawah, rebind/settings/
+- Verifikasi otomatis: 659 test Vitest / 41 file (test vector §16.1, validator map/nav v2 + spawn 2 lantai + atap ruang bawah, rebind/settings/
   Eliminasi/medali, garis bidik ADS, tempo gerak/pegas/arah langkah, slot senjata/migrasi tombol/pisau/buang-ambil, keyframe pisau, kunci mouse/alt-tab/controller, crosshair kustom, bake cahaya,
   kehalusan frame/interpolasi fisika/material viewmodel, resolusi dinamis sadar refresh/batas FPS, room/lobby, codec jaringan/antrean
   perintah/interpolasi/validasi pesan host, multi-map (tests/maps.test.ts: tiap MapDef), Steel Yard (tests/steelyard.test.ts, Rapier:
@@ -1211,7 +1240,7 @@
   (HP tegak/miring/datar, setir), tanda gravitasi dipelajari (spesifikasi & terbalik), window.orientation menang atas
   screen.orientation.angle, Gyro tiruan (izin iPhone / integrasi / jeda / kalibrasi), tata letak tombol (semua 18 item, rentang ukuran,
   3 template + migrasi setelan lama, joystick tetap, gaya HUD area aman), deteksi perangkat, aim assist, setelan, tanda 📱 room
-  (tests/mobile.test.ts)) hijau;
+  (tests/mobile.test.ts), rute patroli bot dilanjutkan dari posisi (tests/botRoute.test.ts)) hijau;
   typecheck & build hijau;
   di browser (slot senjata): 1/2/3/Q/scroll, tebas 45 & tusuk belakang membunuh dummy, lari pisau 8.91/12.62 u/s (×1.10), buang → jatuh &
   diam di lantai, ambil/tukar menjaga isi magazine, musuh tidak bisa mengambil, respawn kembali ke loadout pilihan, bot granat tetap normal;
