@@ -303,9 +303,10 @@ export const XCFG = {
   touch: {
     /** Geser layar: radian per px CSS pada sensitivitas 1.0 (setengah lebar layar HP ±420 px ≈ 85°). */
     lookRadPerPx: 0.0035,
-    /** Joystick mengambang di zona kiri (pecahan lebar layar): radius px, zona mati, sprint saat didorong ≥ sprintAt ke depan
-     *  (±sprintHalfDeg), kunci sprint bila jari melewati tepi atas sejauh lockExtra px. */
-    stick: { radius: 58, dead: 0.12, sprintAt: 0.9, sprintHalfDeg: 38, lockExtra: 44, zone: 0.42, top: 0.16 },
+    /** Joystick mengambang di zona kiri (pecahan lebar layar): radius px bawaan (ukuran dari tata letak 'stick'), zona mati, sprint saat
+     *  didorong ≥ sprintAt ke depan (±sprintHalfDeg), kunci sprint bila jari melewati tepi atas sejauh lockExtra px; joystick TETAP
+     *  (template) dipegang bila sentuhan ≤ fixedGrab × radius dari pusat alasnya. */
+    stick: { radius: 58, dead: 0.12, sprintAt: 0.9, sprintHalfDeg: 38, lockExtra: 44, zone: 0.42, top: 0.16, fixedGrab: 1.7 },
     /** Ketuk = sentuhan ≤ tapMs & bergeser ≤ tapMovePx; ketuk ganda dalam doubleTapMs. Ketuk crosshair = dalam tapAdsPx dari tengah. */
     tapMs: 220, tapMovePx: 12, doubleTapMs: 300, tapAdsPx: 90,
     /** Gyro: zona mati (rad/s, ±1.7°/s), penghalus (s), langkah integrasi maksimum (s). Ruang pemain: relax (≈ √2, GyroWiki),

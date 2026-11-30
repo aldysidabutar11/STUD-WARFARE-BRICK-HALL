@@ -163,6 +163,8 @@ export class Hud {
   }
 
   setVisible(v: boolean) { this.visible = v; this.root.style.display = v ? 'block' : 'none'; }
+  /** Bar slot senjata (mode HP: posisinya bisa diatur di editor tata letak). */
+  get slotsEl(): HTMLElement { return this.slots; }
 
   /** Terapkan pengaturan crosshair (bentuk, perilaku, warna RGBA, outline, ukuran, pengali dinamis). */
   applyCrosshair(s: Settings) { this.xhc.apply(s); }

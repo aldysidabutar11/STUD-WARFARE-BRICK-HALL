@@ -10,7 +10,7 @@ import { BINDS_VERSION, DEFAULT_BINDS, migrateBinds, validateBinds, type Binds }
 import { XH_MODES, XH_SHAPES, type XhMode, type XhShape } from './Crosshair';
 import { cleanName, isMapChoice, type MapChoice } from '../game/Lobby';
 import type { MobileSetting } from '../core/Device';
-import { cleanTouchLayout, type TouchLayout } from '../core/touchLayout';
+import { TEMPLATE_COUNT, cleanTemplates, emptyTemplate, type TouchTemplate } from '../core/touchLayout';
 export { XH_COLORS } from './Crosshair';
 
 export type GyroMode = 'off' | 'ads' | 'always';
@@ -75,8 +75,11 @@ export interface Settings {
   aimAssist: boolean;
   /** Tombol TEMBAK kedua di kiri, ketuk crosshair = ADS, ketuk ganda = senjata sebelumnya, kunci sprint joystick, getar (Android). */
   fireLeft: boolean; tapAds: boolean; doubleTapSwitch: boolean; sprintLock: boolean; haptics: boolean;
-  /** Tampilan tombol: kepekatan & skala ukuran; tata letak dari editor (posisi/ukuran per tombol). */
-  touchOpacity: number; touchScale: number; touchLayout: TouchLayout;
+  /** Tampilan tombol: kepekatan & skala ukuran (global). */
+  touchOpacity: number; touchScale: number;
+  /** 3 template tata letak (posisi/ukuran semua item + joystick tetap/mengambang) & template yang dipakai (0..2). Setelan lama
+   *  `touchLayout` (satu tata letak) dimigrasi ke Template 1. */
+  touchTemplates: TouchTemplate[]; touchTemplate: number;
   /** Petunjuk kontrol sentuh sudah pernah ditampilkan. */
   touchHintSeen: boolean;
 }
@@ -98,7 +101,8 @@ export const DEFAULTS: Settings = {
   mobileMode: 'auto', touchSens: 1.0, gyroMode: 'ads', gyroSens: 1.0, gyroAdsSens: 1.0, gyroInvertX: false, gyroInvertY: false,
   gyroSpace: 'player',
   aimAssist: true, fireLeft: true, tapAds: false, doubleTapSwitch: true, sprintLock: true, haptics: true,
-  touchOpacity: 0.55, touchScale: 1.0, touchLayout: {}, touchHintSeen: false,
+  touchOpacity: 0.55, touchScale: 1.0, touchTemplates: Array.from({ length: TEMPLATE_COUNT }, emptyTemplate), touchTemplate: 0,
+  touchHintSeen: false,
 };
 
 const clamp = (v: unknown, a: number, b: number, d: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(b, Math.max(a, v)) : d);
@@ -153,7 +157,10 @@ export function validate(raw: Partial<Settings> | null): Settings {
     aimAssist: bool(r.aimAssist, D.aimAssist), fireLeft: bool(r.fireLeft, D.fireLeft), tapAds: bool(r.tapAds, D.tapAds),
     doubleTapSwitch: bool(r.doubleTapSwitch, D.doubleTapSwitch), sprintLock: bool(r.sprintLock, D.sprintLock), haptics: bool(r.haptics, D.haptics),
     touchOpacity: clamp(r.touchOpacity, 0.2, 1, D.touchOpacity), touchScale: clamp(r.touchScale, 0.7, 1.4, D.touchScale),
-    touchLayout: cleanTouchLayout(r.touchLayout), touchHintSeen: bool(r.touchHintSeen, D.touchHintSeen),
+    touchTemplates: cleanTemplates(r.touchTemplates, legacy.touchLayout),
+    touchTemplate: typeof r.touchTemplate === 'number' && Number.isInteger(r.touchTemplate) && r.touchTemplate >= 0 && r.touchTemplate < TEMPLATE_COUNT
+      ? r.touchTemplate : 0,
+    touchHintSeen: bool(r.touchHintSeen, D.touchHintSeen),
   };
 }
 

@@ -3,8 +3,11 @@
 // (core/touchLayout), deteksi perangkat (core/Device), Gyro (DOM tiruan EventTarget), aim assist (game/aimAssist), setelan, flag room.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { XCFG } from '../src/config/extraConfig';
-import { gyroPlayerLook, gyroToLook, normAngle, softDead, stickAxes, stickLock, stickSprint, upAlongScreen } from '../src/core/touchMath';
-import { TOUCH_DEFAULTS, TOUCH_IDS, TOUCH_LABEL, cleanTouchLayout, touchPos } from '../src/core/touchLayout';
+import { gyroPlayerLook, gyroToLook, normAngle, softDead, stickAxes, stickGrab, stickLock, stickSprint, upAlongScreen } from '../src/core/touchMath';
+import {
+  ITEM_IDS, TEMPLATE_COUNT, TOUCH_DEFAULTS, TOUCH_IDS, TOUCH_LABEL, cleanTemplates, cleanTouchLayout, copyTemplate, hudStyle, itemName,
+  itemSizeRange, templateUsed, touchPos,
+} from '../src/core/touchLayout';
 import { detectDevice, resolveMobile, screenAngle, type DeviceInfo } from '../src/core/Device';
 import { assistApply, assistPick } from '../src/game/aimAssist';
 import { DEFAULTS, validate, type Settings } from '../src/ui/Settings';
@@ -51,6 +54,14 @@ describe('joystick sentuh', () => {
     expect(S(R * Math.sin(b), -R * Math.cos(b))).toBe(false);
     expect(S(R, 0)).toBe(false);
     expect(S(0, R)).toBe(false);
+  });
+
+  it('joystick TETAP: dipegang bila sentuhan ≤ fixedGrab × radius dari pusat alas', () => {
+    const r = T.stick.radius, k = T.stick.fixedGrab;
+    expect(stickGrab(0, 0, r, k)).toBe(true);
+    expect(stickGrab(r * k * 0.99, 0, r, k)).toBe(true);
+    expect(stickGrab(0, -r * k * 1.01, r, k)).toBe(false);
+    expect(k).toBeGreaterThan(1);                                       // sedikit di luar alas tetap kena (jempol tidak presisi)
   });
 
   it('kunci lari: jari melewati tepi atas joystick sejauh lockExtra, tidak melenceng jauh ke samping', () => {
@@ -340,33 +351,74 @@ describe('Gyro (sensor tiruan)', () => {
 });
 
 describe('tata letak tombol sentuh', () => {
-  it('data tersimpan dibersihkan: tombol asing dibuang, posisi 0..1, ukuran 24..160, nilai rusak → bawaan', () => {
+  it('data tersimpan dibersihkan: item asing dibuang, posisi 0..1, ukuran dalam rentang item, nilai rusak → bawaan', () => {
     expect(cleanTouchLayout(null)).toEqual({});
     expect(cleanTouchLayout('x')).toEqual({});
     const L = cleanTouchLayout({
       jump: { x: 2, y: -1, s: 9 }, fire: { x: 0.5, y: 0.5, s: 500 }, ads: { x: NaN, y: 0.5, s: 50 }, reload: { x: '0.5', y: 0.5, s: 50 },
       evil: { x: 0.5, y: 0.5, s: 50 }, crouch: null,
+      stick: { x: 0.2, y: 0.7, s: 40 }, slots: { x: 0.5, y: 0.9, s: 999 }, minimap: { x: 0.1, y: 0.2, s: 75 },
     });
-    expect(L).toEqual({ jump: { x: 1, y: 0, s: 24 }, fire: { x: 0.5, y: 0.5, s: 160 } });
+    expect(L).toEqual({
+      jump: { x: 1, y: 0, s: 24 }, fire: { x: 0.5, y: 0.5, s: 160 },
+      stick: { x: 0.2, y: 0.7, s: 80 }, slots: { x: 0.5, y: 0.9, s: 160 }, minimap: { x: 0.1, y: 0.2, s: 75 },
+    });
     expect(touchPos(L, 'jump')).toEqual({ x: 1, y: 0, s: 24 });
     expect(touchPos(L, 'ads')).toBe(TOUCH_DEFAULTS.ads);
+    expect(touchPos({}, 'stick')).toBe(TOUCH_DEFAULTS.stick);
+    expect(itemSizeRange('stick')).toEqual([80, 180]); expect(itemSizeRange('minimap')).toEqual([60, 160]); expect(itemSizeRange('jump')).toEqual([24, 160]);
   });
 
-  it('semua tombol berlabel; bawaan tidak saling tumpuk & tetap di layar pada HP landscape umum', () => {
-    for (const id of TOUCH_IDS) expect(TOUCH_LABEL[id].length).toBeGreaterThan(0);
+  it('SEMUA kontrol bisa diatur: 15 tombol + joystick + bar slot senjata + radar, semua bernama', () => {
+    expect(TOUCH_IDS).toHaveLength(15);
+    expect([...ITEM_IDS].sort()).toEqual([...TOUCH_IDS, 'stick', 'slots', 'minimap'].sort());
+    for (const id of ITEM_IDS) { expect(TOUCH_LABEL[id].length, id).toBeGreaterThan(0); expect(itemName(id).length).toBeGreaterThan(0); }
+    expect(itemName('pause')).toBe('PAUSE');
+  });
+
+  it('3 template: selalu 3 entri bersih, tata letak lama dimigrasi ke Template 1, joystick tetap hanya bila true', () => {
+    const empty = cleanTemplates(undefined);
+    expect(empty).toHaveLength(TEMPLATE_COUNT); expect(TEMPLATE_COUNT).toBe(3);
+    for (const t of empty) { expect(t).toEqual({ layout: {}, fixedStick: false }); expect(templateUsed(t)).toBe(false); }
+    const legacy = cleanTemplates(undefined, { jump: { x: 0.5, y: 0.5, s: 60 } });
+    expect(legacy[0].layout).toEqual({ jump: { x: 0.5, y: 0.5, s: 60 } }); expect(legacy[1].layout).toEqual({});
+    const t = cleanTemplates([{ layout: { fire: { x: 0.3, y: 0.3, s: 90 } }, fixedStick: 'ya' }, null, { layout: 'rusak', fixedStick: true }, { extra: 1 }],
+      { jump: { x: 0.5, y: 0.5, s: 60 } });
+    expect(t).toHaveLength(3);                                            // entri ke-4 dibuang
+    expect(t[0]).toEqual({ layout: { fire: { x: 0.3, y: 0.3, s: 90 } }, fixedStick: false });
+    expect(t[1]).toEqual({ layout: {}, fixedStick: false });             // array baru → setelan lama TIDAK menimpa
+    expect(t[2]).toEqual({ layout: {}, fixedStick: true }); expect(templateUsed(t[2])).toBe(true);
+    const c = copyTemplate(t[0]);
+    c.layout.fire!.x = 0.9;
+    expect(t[0].layout.fire!.x).toBe(0.3);                              // salinan dalam (draf editor tidak mengubah tersimpan)
+  });
+
+  it('radar & bar slot yang digeser: posisi = pecahan area aman (ikut safe-area), skala %, tanpa entri = posisi CSS bawaan', () => {
+    expect(hudStyle(undefined)).toBeNull();
+    const st = hudStyle({ x: 0.25, y: 0.8, s: 120 })!;
+    expect(st.left).toContain('env(safe-area-inset-left'); expect(st.left).toContain('* 0.25)');
+    expect(st.top).toContain('env(safe-area-inset-top'); expect(st.top).toContain('* 0.8)');
+    expect(st.transform).toBe('translate(-50%, -50%) scale(1.2)');
+    expect(st.right).toBe('auto'); expect(st.bottom).toBe('auto');
+  });
+
+  it('bawaan (tombol + posisi joystick tetap) tidak saling tumpuk & tetap di layar pada HP landscape umum', () => {
+    const ids = [...TOUCH_IDS, 'stick'] as const;
     // area aman (px CSS): iPhone SE, Android kecil, iPhone 14 (minus notch), iPhone Pro Max, Pixel, layar emulasi uji
     for (const [w, h] of [[667, 375], [740, 360], [750, 369], [838, 409], [915, 412], [844, 390]]) {
-      for (let i = 0; i < TOUCH_IDS.length; i++) {
-        const a = TOUCH_DEFAULTS[TOUCH_IDS[i]];
+      for (let i = 0; i < ids.length; i++) {
+        const a = TOUCH_DEFAULTS[ids[i]];
         expect(a.x * w - a.s / 2).toBeGreaterThanOrEqual(0); expect(a.x * w + a.s / 2).toBeLessThanOrEqual(w);
         expect(a.y * h - a.s / 2).toBeGreaterThanOrEqual(0); expect(a.y * h + a.s / 2).toBeLessThanOrEqual(h);
-        for (let j = i + 1; j < TOUCH_IDS.length; j++) {
-          const b = TOUCH_DEFAULTS[TOUCH_IDS[j]];
+        for (let j = i + 1; j < ids.length; j++) {
+          const b = TOUCH_DEFAULTS[ids[j]];
           const gap = Math.hypot((a.x - b.x) * w, (a.y - b.y) * h) - (a.s + b.s) / 2;
-          expect(gap, `${TOUCH_IDS[i]} ↔ ${TOUCH_IDS[j]} @ ${w}×${h}`).toBeGreaterThanOrEqual(4);
+          expect(gap, `${ids[i]} ↔ ${ids[j]} @ ${w}×${h}`).toBeGreaterThanOrEqual(4);
         }
       }
     }
+    // joystick tetap bawaan: radius bawaan, di setengah kiri (jempol kiri)
+    expect(TOUCH_DEFAULTS.stick.s / 2).toBe(T.stick.radius); expect(TOUCH_DEFAULTS.stick.x).toBeLessThan(T.stick.zone);
   });
 
   it('tombol jempol kanan di luar zona joystick (kiri) — zona joystick tidak menelan tombol aksi utama', () => {
@@ -458,7 +510,8 @@ describe('setelan & room', () => {
   it('bawaan mode HP: Otomatis, gyro saat ADS, aim assist (bot) aktif, petunjuk belum dilihat', () => {
     const s = validate(null);
     expect(s.mobileMode).toBe('auto'); expect(s.gyroMode).toBe('ads'); expect(s.gyroSpace).toBe('player'); expect(s.aimAssist).toBe(true);
-    expect(s.touchLayout).toEqual({}); expect(s.touchHintSeen).toBe(false);
+    expect(s.touchTemplates).toEqual([{ layout: {}, fixedStick: false }, { layout: {}, fixedStick: false }, { layout: {}, fixedStick: false }]);
+    expect(s.touchTemplate).toBe(0); expect(s.touchHintSeen).toBe(false);
     for (const k of ['touchSens', 'gyroSens', 'gyroAdsSens', 'gyroInvertX', 'gyroInvertY', 'fireLeft', 'tapAds', 'doubleTapSwitch',
       'sprintLock', 'haptics', 'touchOpacity', 'touchScale'] as const) expect(s[k], k).toBe(DEFAULTS[k]);
   });
@@ -471,7 +524,14 @@ describe('setelan & room', () => {
     expect(s.mobileMode).toBe('auto'); expect(s.touchSens).toBe(3); expect(s.gyroMode).toBe('ads'); expect(s.gyroSpace).toBe('player');
     expect(s.gyroSens).toBe(0.2); expect(s.gyroAdsSens).toBe(DEFAULTS.gyroAdsSens); expect(s.gyroInvertX).toBe(false);
     expect(s.aimAssist).toBe(true); expect(s.touchOpacity).toBe(0.2); expect(s.touchScale).toBe(1.4);
-    expect(s.touchLayout).toEqual({ jump: { x: 1, y: 0.5, s: 24 } }); expect(s.touchHintSeen).toBe(true);
+    expect(s.touchTemplates[0].layout).toEqual({ jump: { x: 1, y: 0.5, s: 24 } }); expect(s.touchHintSeen).toBe(true);   // migrasi setelan lama
+    for (const bad of [3, -1, 1.5, '1', null]) {
+      expect(validate({ touchTemplate: bad } as unknown as Partial<Settings>).touchTemplate, String(bad)).toBe(0);
+    }
+    const ok = validate({ touchTemplate: 2, touchTemplates: [null, null, { layout: { stick: { x: 0.2, y: 0.7, s: 120 } }, fixedStick: true }] } as unknown as Partial<Settings>);
+    expect(ok.touchTemplate).toBe(2); expect(ok.touchTemplates[2]).toEqual({ layout: { stick: { x: 0.2, y: 0.7, s: 120 } }, fixedStick: true });
+    // simpan → muat lagi (JSON localStorage) utuh
+    expect(validate(JSON.parse(JSON.stringify(ok))).touchTemplates).toEqual(ok.touchTemplates);
   });
 
   it('room: tanda 📱 pemain HP ikut cermin klien; nilai bukan boolean → bukan HP', () => {

@@ -1,15 +1,22 @@
-// src/core/touchLayout.ts — tombol kontrol sentuh: posisi bawaan (pecahan area aman layar, pusat tombol) & ukuran (px CSS sebelum
-// skala), label, plus validasi tata letak tersimpan (editor tombol di Pengaturan → Sentuh & Gyro). Data murni (diuji).
+// src/core/touchLayout.ts — tata letak kontrol sentuh: posisi bawaan (pecahan AREA AMAN layar, pusat item) & ukuran, label, validasi
+// tata letak tersimpan, dan 3 TEMPLATE (permintaan pengguna 2026-11-30: "semua tombol bisa diganti posisinya + 3 template yang bisa
+// di-save"). Data murni (diuji). Editor: Pengaturan → Sentuh & Gyro → Atur tata letak tombol (core/Touch.ts).
+//  - 15 tombol: s = diameter px CSS (sebelum skala "Ukuran tombol").
+//  - 'stick' (joystick): s = diameter alas px; posisi dipakai bila joystick TETAP (template.fixedStick), mengambang = muncul di jari.
+//  - 'slots' (bar slot senjata) & 'minimap' (radar): elemen HUD; s = skala % (100 = ukuran asli). Tanpa entri = posisi CSS bawaan.
 
 export type TouchBtnId = 'fire' | 'fireL' | 'ads' | 'jump' | 'crouch' | 'reload' | 'nade' | 'flash' | 'melee' | 'use' | 'view'
   | 'score' | 'pause' | 'chat' | 'voice';
+export type TouchHudId = 'slots' | 'minimap';
+/** Semua item yang bisa digeser di editor. */
+export type TouchItemId = TouchBtnId | 'stick' | TouchHudId;
 
 export interface TouchBtnPos { x: number; y: number; s: number }
-export type TouchLayout = Partial<Record<TouchBtnId, TouchBtnPos>>;
+export type TouchLayout = Partial<Record<TouchItemId, TouchBtnPos>>;
 
 /** Tata letak bawaan untuk layar HP landscape (±740–930 × 360–430 px CSS): jempol kanan = tembak/ADS/lompat/jongkok,
- *  jempol kiri = joystick mengambang (zona kiri) + tombol tembak kiri opsional, tombol sistem di tepi atas. */
-export const TOUCH_DEFAULTS: Readonly<Record<TouchBtnId, TouchBtnPos>> = {
+ *  jempol kiri = joystick (zona kiri) + tombol tembak kiri opsional, tombol sistem di tepi atas. 'stick' = posisi joystick TETAP. */
+export const TOUCH_DEFAULTS: Readonly<Record<TouchBtnId | 'stick', TouchBtnPos>> = {
   fire:   { x: 0.875, y: 0.62, s: 84 },
   fireL:  { x: 0.225, y: 0.37, s: 58 },
   ads:    { x: 0.765, y: 0.44, s: 58 },
@@ -25,29 +32,81 @@ export const TOUCH_DEFAULTS: Readonly<Record<TouchBtnId, TouchBtnPos>> = {
   pause:  { x: 0.035, y: 0.07, s: 38 },
   chat:   { x: 0.1, y: 0.07, s: 38 },
   voice:  { x: 0.165, y: 0.07, s: 38 },
+  stick:  { x: 0.17, y: 0.66, s: 116 },
 };
 
-export const TOUCH_LABEL: Readonly<Record<TouchBtnId, string>> = {
+export const TOUCH_LABEL: Readonly<Record<TouchItemId, string>> = {
   fire: 'TEMBAK', fireL: 'TEMBAK', ads: 'ADS', jump: 'LOMPAT', crouch: 'JONGKOK', reload: 'RELOAD', nade: 'K-400', flash: 'FLASH',
   melee: 'PUKUL', use: 'AMBIL', view: 'FPS/TPS', score: 'SKOR', pause: 'II', chat: 'CHAT', voice: 'MIC',
+  stick: 'JOYSTICK', slots: 'SLOT SENJATA', minimap: 'RADAR',
 };
 
-export const TOUCH_IDS = Object.keys(TOUCH_DEFAULTS) as TouchBtnId[];
+/** Nama di bilah editor (label tombol pause = "II"). */
+export const itemName = (id: TouchItemId): string => (id === 'pause' ? 'PAUSE' : id === 'fireL' ? 'TEMBAK KIRI' : TOUCH_LABEL[id]);
+
+export const TOUCH_IDS = (Object.keys(TOUCH_DEFAULTS) as (TouchBtnId | 'stick')[]).filter((k): k is TouchBtnId => k !== 'stick');
+export const HUD_IDS: readonly TouchHudId[] = ['slots', 'minimap'];
+export const ITEM_IDS: readonly TouchItemId[] = [...TOUCH_IDS, 'stick', ...HUD_IDS];
+
+/** Rentang ukuran per item (s): tombol px, joystick px diameter, HUD skala %. */
+export function itemSizeRange(id: TouchItemId): readonly [number, number] {
+  return id === 'stick' ? [80, 180] : id === 'slots' || id === 'minimap' ? [60, 160] : [24, 160];
+}
+
+/** Ukuran dasar elemen HUD (px CSS pada skala 100%) — dipakai editor bila elemen belum tampil (dibuka dari menu utama). */
+export const HUD_BASE: Readonly<Record<TouchHudId, { w: number; h: number }>> = { slots: { w: 340, h: 36 }, minimap: { w: 108, h: 124 } };
 
 const num = (v: unknown, a: number, b: number): number | null => (typeof v === 'number' && Number.isFinite(v) ? Math.min(b, Math.max(a, v)) : null);
 
-/** Tata letak tersimpan → hanya tombol dikenal, posisi 0..1, ukuran 24..160 px (sisanya bawaan). */
+/** Tata letak tersimpan → hanya item dikenal, posisi 0..1, ukuran dalam rentang item (sisanya bawaan). */
 export function cleanTouchLayout(raw: unknown): TouchLayout {
   const out: TouchLayout = {};
   if (!raw || typeof raw !== 'object') return out;
-  for (const id of TOUCH_IDS) {
+  for (const id of ITEM_IDS) {
     const v = (raw as Record<string, unknown>)[id];
     if (!v || typeof v !== 'object') continue;
-    const o = v as Record<string, unknown>, x = num(o.x, 0, 1), y = num(o.y, 0, 1), s = num(o.s, 24, 160);
+    const [lo, hi] = itemSizeRange(id);
+    const o = v as Record<string, unknown>, x = num(o.x, 0, 1), y = num(o.y, 0, 1), s = num(o.s, lo, hi);
     if (x !== null && y !== null && s !== null) out[id] = { x, y, s };
   }
   return out;
 }
 
-/** Posisi efektif tombol (tersimpan → bawaan). */
-export const touchPos = (layout: TouchLayout, id: TouchBtnId): TouchBtnPos => layout[id] ?? TOUCH_DEFAULTS[id];
+/** Posisi efektif tombol / joystick (tersimpan → bawaan). */
+export const touchPos = (layout: TouchLayout, id: TouchBtnId | 'stick'): TouchBtnPos => layout[id] ?? TOUCH_DEFAULTS[id];
+
+// ── template
+/** Satu template tata letak: posisi & ukuran semua item + joystick tetap / mengambang. */
+export interface TouchTemplate { layout: TouchLayout; fixedStick: boolean }
+export const TEMPLATE_COUNT = 3;
+export const emptyTemplate = (): TouchTemplate => ({ layout: {}, fixedStick: false });
+/** Template pernah diubah dari bawaan. */
+export const templateUsed = (t: TouchTemplate): boolean => t.fixedStick || Object.keys(t.layout).length > 0;
+export const copyTemplate = (t: TouchTemplate): TouchTemplate => ({ layout: JSON.parse(JSON.stringify(t.layout)) as TouchLayout, fixedStick: t.fixedStick });
+
+/** Template tersimpan → selalu TEMPLATE_COUNT entri bersih. Setelan lama (satu `touchLayout`) dimigrasi ke Template 1. */
+export function cleanTemplates(raw: unknown, legacyLayout?: unknown): TouchTemplate[] {
+  const arr = Array.isArray(raw) ? raw : null;
+  const out: TouchTemplate[] = [];
+  for (let i = 0; i < TEMPLATE_COUNT; i++) {
+    const t = arr?.[i] as Record<string, unknown> | undefined;
+    out.push(t && typeof t === 'object' ? { layout: cleanTouchLayout(t.layout), fixedStick: t.fixedStick === true } : emptyTemplate());
+  }
+  if (!arr && legacyLayout !== undefined) out[0].layout = cleanTouchLayout(legacyLayout);
+  return out;
+}
+
+/**
+ * Gaya CSS elemen HUD (radar / bar slot) yang digeser: pusat di pecahan AREA AMAN layar (#hud = seluruh layar, jadi inset safe-area
+ * dihitung di calc — ikut berubah saat layar diputar tanpa JS), skala s %. null = kembali ke posisi CSS bawaan.
+ */
+export function hudStyle(p: TouchBtnPos | undefined): { left: string; top: string; right: string; bottom: string; transform: string } | null {
+  if (!p) return null;
+  const f = (v: number) => (Math.round(v * 10000) / 10000).toString();
+  return {
+    left: `calc(env(safe-area-inset-left, 0px) + (100% - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)) * ${f(p.x)})`,
+    top: `calc(env(safe-area-inset-top, 0px) + (100% - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) * ${f(p.y)})`,
+    right: 'auto', bottom: 'auto',
+    transform: `translate(-50%, -50%) scale(${f(p.s / 100)})`,
+  };
+}

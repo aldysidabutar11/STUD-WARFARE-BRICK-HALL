@@ -30,6 +30,7 @@ import type { JoinFail } from '../net/Session';
 import { onlineConfigured } from '../net/Signaling';
 import { blackbox } from '../core/BlackBox';
 import { CharPreview } from './CharPreview';
+import { templateUsed } from '../core/touchLayout';
 import { account, type LbRow } from '../net/Account';
 import { BOARDS, NAME_PROBLEM_TEXT, PASSWORD_PROBLEM_TEXT, USERNAME_MAX, formatValue, passwordProblem, usernameProblem, weekResetText,
   type BoardId, type Period } from '../game/Leaderboard';
@@ -55,7 +56,8 @@ export interface MenuApi {
   gyroStart(): Promise<void>;
   gyroCalibrate(): Promise<boolean>;
   /** Editor tata letak tombol sentuh; done() setelah disimpan / dibatalkan. */
-  editTouchLayout(done: () => void): void;
+  /** Editor tata letak + 3 template, dibuka di template `active` (0..2). */
+  editTouchLayout(active: number, done: () => void): void;
   settings(): Settings; applySettings(s: Settings): void; setLoadout(lo: Loadout, v: Variant): void; click(): void;
   inMatch(): boolean;
   /** Taksiran refresh layar (Hz) — label pilihan batas FPS. */
@@ -816,11 +818,15 @@ export class Menus {
         ${onOff('doubleTapSwitch', 'Ketuk ganda layar kanan = senjata sebelumnya')}
         ${onOff('sprintLock', 'Kunci lari (dorong joystick terus melewati atas)')}
         ${dev.vibrate ? onOff('haptics', 'Getar saat kena / kill / terkena tembakan') : ''}
+        ${sel('touchTemplate', 'Tata letak tombol aktif', s.touchTemplates.map((t, i) =>
+          [String(i), `Template ${i + 1}${templateUsed(t) ? (t.fixedStick ? ' · joystick tetap' : '') : ' (bawaan)'}`] as [string, string]))}
         ${rng('touchOpacity', 'Kepekatan tombol', 0.2, 1, 0.05)}
         ${rng('touchScale', 'Ukuran tombol', 0.7, 1.4, 0.05)}
-        <div class="row"><button data-a="tlayout">Atur tata letak tombol…</button><button data-a="thint">Lihat petunjuk kontrol</button></div>
+        <div class="row"><button data-a="tlayout">Atur tata letak & template…</button><button data-a="thint">Lihat petunjuk kontrol</button></div>
         <div class="note">Kontrol sentuh aktif otomatis bila game dibuka dari HP/tablet. Kiri: joystick (dorong jauh ke atas = lari,
           terus ke atas = kunci lari). Kanan: geser untuk membidik; tahan TEMBAK sambil digeser untuk menembak sambil membidik.
+          <b>Atur tata letak</b>: geser & ubah ukuran SEMUA tombol, joystick (mengambang / tetap), slot senjata & radar — 3 template
+          bisa disimpan, pilih yang dipakai di <b>Tata letak tombol aktif</b>.
           Gyro di iPhone butuh izin — ketuk <b>Aktifkan gyro</b>${dev.ios ? '' : ' (Android langsung aktif)'}. Kalibrasi: letakkan HP diam ±1 detik.</div>
       </div>
       <div class="tab" data-t="xh">
@@ -1000,9 +1006,10 @@ export class Menus {
     this.on(m, 'tlayout', () => {
       clearInterval(iv);
       this.root.replaceChildren();
-      this.api.editTouchLayout(() => {
+      this.api.editTouchLayout(s.touchTemplate, () => {
         const cur = this.api.settings();
-        s.touchLayout = cur.touchLayout; s.touchOpacity = cur.touchOpacity;   // draf ikut tata letak yang baru disimpan
+        // draf ikut template yang baru disimpan (setelan lain yang belum disimpan tetap)
+        s.touchTemplates = cur.touchTemplates; s.touchTemplate = cur.touchTemplate; s.touchOpacity = cur.touchOpacity;
         this.showSettings(back, s);
       });
     });

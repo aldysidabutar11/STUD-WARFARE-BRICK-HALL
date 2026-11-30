@@ -44,6 +44,7 @@ import { detectDevice, enterMobileFullscreen, resolveMobile } from '../core/Devi
 import { normAngle } from '../core/touchMath';
 import { TouchControls, type TouchOpts } from '../core/Touch';
 import { installAppIcon } from '../ui/appIcon';
+import { emptyTemplate, hudStyle, type TouchHudId, type TouchLayout, type TouchTemplate } from '../core/touchLayout';
 import { Gyro } from '../core/Gyro';
 import { VoiceCapture } from '../audio/VoiceCapture';
 import { assistApply, assistPick } from './aimAssist';
@@ -389,7 +390,7 @@ export class Game {
         needsPermission: this.gyro.needsPermission, angle: normAngle(this.gyro.angle), grav: this.gyro.gravOk, space: this.gyro.space }),
       gyroStart: async () => { await this.gyro.start(); },
       gyroCalibrate: () => this.gyro.calibrate(),
-      editTouchLayout: (done) => this.editTouchLayout(done),
+      editTouchLayout: (active, done) => this.editTouchLayout(active, done),
       handoverTargets: () => this.handoverTargets(), handover: (pid) => this.handover(pid),
       mergeBackCode: () => this.mergeBackCode(), mergeBack: () => void this.mergeBack(),
       ticket: () => (this.ticket && !this.room ? { code: this.ticket.code, match: this.ticket.match } : null),
@@ -1940,10 +1941,13 @@ export class Game {
       this.touch = new TouchControls({
         onPause: () => { if (this.inMatch && !this.paused && ctx.match.state !== 'RESULTS') this.pause(); },
         onChat: () => this.touchChat(),
+        hudRect: (id) => (id === 'slots' ? ctx.hud.slotsEl : this.minimap?.el)?.getBoundingClientRect() ?? null,
+        onPreview: (layout) => this.applyHudLayout(layout),
       }, this.touchOpts());
       document.body.appendChild(this.touch.root);
     }
     this.touch?.setOptions(this.touchOpts());
+    this.applyHudLayout(on ? this.activeTemplate().layout : null);
     if (this.input.touchMode !== on) this.input.clearAll();
     this.input.touch = on ? this.touch : null;
     if (!on) this.touch?.setVisible(false);
@@ -1953,10 +1957,27 @@ export class Game {
     else if (this.gyro.state === 'on') this.gyro.stop();
   }
 
-  private touchOpts(): TouchOpts {
+  /** Template tata letak yang dipakai (Pengaturan → Sentuh & Gyro → Tata letak aktif). */
+  private activeTemplate(): TouchTemplate {
     const s = this.settings;
-    return { layout: s.touchLayout, opacity: s.touchOpacity, scale: s.touchScale, fireLeft: s.fireLeft, tapAds: s.tapAds,
-      doubleTapSwitch: s.doubleTapSwitch, sprintLock: s.sprintLock };
+    return s.touchTemplates[s.touchTemplate] ?? s.touchTemplates[0] ?? emptyTemplate();
+  }
+
+  private touchOpts(): TouchOpts {
+    const s = this.settings, t = this.activeTemplate();
+    return { layout: t.layout, fixedStick: t.fixedStick, opacity: s.touchOpacity, scale: s.touchScale, fireLeft: s.fireLeft,
+      tapAds: s.tapAds, doubleTapSwitch: s.doubleTapSwitch, sprintLock: s.sprintLock };
+  }
+
+  /** Radar & bar slot senjata di posisi template (mode HP); null = posisi CSS bawaan. Juga pratinjau langsung dari editor. */
+  private applyHudLayout(layout: TouchLayout | null) {
+    const els: [TouchHudId, HTMLElement | undefined][] = [['slots', ctx.hud.slotsEl], ['minimap', this.minimap?.el]];
+    for (const [id, el] of els) {
+      if (!el) continue;
+      const st = layout ? hudStyle(layout[id]) : null;
+      el.style.left = st?.left ?? ''; el.style.top = st?.top ?? ''; el.style.right = st?.right ?? '';
+      el.style.bottom = st?.bottom ?? ''; el.style.transform = st?.transform ?? '';
+    }
   }
 
   /** Dari ketukan pemain (Main / Latihan / room / Lanjut): layar penuh + landscape (Android) & izin gyro (iPhone hanya dari gestur). */
@@ -1966,12 +1987,15 @@ export class Game {
     if (this.settings.gyroMode !== 'off' && this.gyro.state !== 'on' && this.gyro.state !== 'requesting') void this.gyro.start();
   }
 
-  /** Editor tata letak tombol sentuh (Pengaturan → Sentuh & Gyro). */
-  editTouchLayout(done: () => void) {
+  /** Editor tata letak + 3 template (Pengaturan → Sentuh & Gyro), dibuka di template `active`. Simpan = ketiga template disimpan &
+   *  template yang sedang dibuka jadi aktif; Batal = kembali ke tata letak tersimpan (pratinjau HUD dibatalkan). */
+  editTouchLayout(active: number, done: () => void) {
     if (!this.touch) { done(); return; }
-    this.touch.editLayout((layout) => {
-      if (layout) { this.settings.touchLayout = layout; this.settings.touchOpacity = this.touch!.opacity; saveSettings(this.settings); }
+    const s = this.settings;
+    this.touch.editLayout(s.touchTemplates, active, (r) => {
+      if (r) { s.touchTemplates = r.templates; s.touchTemplate = r.active; s.touchOpacity = r.opacity; saveSettings(s); }
       this.touch!.setOptions(this.touchOpts());
+      this.applyHudLayout(this.input.touchMode ? this.activeTemplate().layout : null);
       done();
     });
   }

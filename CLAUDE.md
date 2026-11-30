@@ -436,9 +436,18 @@
     (TDM lawan bot, khusus HP); petunjuk kontrol saat pertama main (`touchHintSeen`) & dari "Kontrol"; overlay "putar HP" saat potret;
     Pengaturan → tab "Sentuh & Gyro" (semua setelan + status gyro langsung + Aktifkan / Kalibrasi (hanya yang relevan tampil) + editor
     tata letak + petunjuk).
-  - Editor tata letak (`TouchControls.editLayout`): seret tombol, ukuran, transparansi, Reset / Batal / Simpan → `settings.touchLayout`
-    (`cleanTouchLayout`: hanya tombol dikenal, posisi 0..1 dari AREA AMAN layar, ukuran 24..160 px). Bawaan diuji tidak bertumpuk (≥ 4 px)
-    & di dalam layar untuk 667×375 … 915×412.
+  - Editor tata letak + 3 TEMPLATE (permintaan pengguna 2026-11-30 sesudah tes HP: "semua tombol bisa diganti posisinya + 3 template
+    yang bisa di-save"; `TouchControls.editLayout(templates, active, done)`): SEMUA kontrol bisa digeser & diubah ukurannya — 15 tombol,
+    joystick ('stick': diameter 80–180 px; MENGAMBANG di zona kiri atau TETAP di posisinya = `TouchTemplate.fixedStick`, dipegang bila
+    sentuhan ≤ `XCFG.touch.stick.fixedGrab` 1.7 × radius dari pusat alas, alas tetap selalu tampil), bar slot senjata & radar (elemen HUD
+    'slots'/'minimap': skala 60–160 %, pegangan editor seukuran elemen sungguhan, pratinjau LANGSUNG lewat hooks.onPreview →
+    `Game.applyHudLayout` → gaya inline `hudStyle` = pecahan area aman lewat calc(env(safe-area-inset-*)) + translate/scale; tanpa entri
+    = posisi CSS bawaan). Bilah editor 2 baris (bisa dipindah atas/bawah ⇅): tab Template 1–3 (• = berubah), Joystick Mengambang/Tetap,
+    ukuran item terpilih (rentang per jenis `itemSizeRange`), kepekatan (global), Reset (template ini → bawaan), Batal, Simpan (ketiga
+    template disimpan & template yang sedang dibuka jadi aktif). Setelan `touchTemplates` (selalu 3, `cleanTemplates`; setelan lama
+    `touchLayout` dimigrasi ke Template 1) + `touchTemplate` (aktif 0..2; Pengaturan → Sentuh & Gyro → "Tata letak tombol aktif" untuk
+    ganti cepat); `touchOpacity`/`touchScale` tetap global. Posisi = pecahan AREA AMAN layar. Bawaan (tombol + joystick tetap) diuji tidak
+    bertumpuk (≥ 4 px) & di dalam layar untuk 667×375 … 915×412.
   - Layar & sistem: viewport `viewport-fit=cover` + safe-area; Android: layar penuh + kunci landscape dari ketukan (`enterMobileFullscreen`);
     iPhone (tanpa Fullscreen API elemen): petunjuk "Bagikan → Tambahkan ke Layar Utama", `apple-mobile-web-app-capable`, manifest
     (`public/manifest.webmanifest`: fullscreen, landscape, tanpa file ikon) + ikon Layar Utama dilukis PROSEDURAL di kanvas
@@ -451,8 +460,11 @@
     Layar Utama, tanpa tombol layar penuh, izin gyro diminta DI DALAM gestur ketuk Main Cepat, gyro menengadah, editor tata letak
     tersimpan); 667×375 / 740×360 / 932×430 tombol tidak menabrak HUD; online campur host PC + teman HP 12/12 (📱 di room host, joystick /
     bidik / tembak sampai host, posisi sama 0.000 u, 0 koreksi prediksi, aim assist teman hanya 8 bot — host manusia tidak); PC tidak
-    berubah 8/8; regresi TDM bot (0 macet) & Bomb online 8/8; 0 error konsol. Skrip lokal (scratchpad, bisa hilang): pw/mobile_check.js
-    [android|ios] [map], mobile_ios.js, mobile_small.js, mobile_online.js, mobile_pc.js. Dijaga tests/mobile.test.ts.
+    berubah 8/8; regresi TDM bot (0 macet) & Bomb online 8/8; editor & template 19/19 (18 item tampil, Template 2: tembak/slot/radar/
+    joystick tetap/ukuran lompat tersimpan, pratinjau radar langsung, posisi di match sesuai, joystick tetap menggerakkan & sentuhan jauh
+    darinya = bidik, ganti ke Template 1 = bawaan, Batal tidak menyimpan, bertahan setelah muat ulang); 0 error konsol. Skrip lokal
+    (scratchpad, bisa hilang): pw/mobile_check.js [android|ios] [map], mobile_ios.js, mobile_small.js, mobile_online.js, mobile_pc.js,
+    mobile_layout.js, live_mobile.js [URL]. Dijaga tests/mobile.test.ts.
   - HP sungguhan (pengguna punya Android + iPhone): iPhone 2026-11-30 → sumbu gyro salah (lihat Gyro di atas), diperbaiki; emulasi
     sesudahnya: Android (window.orientation 90, gravitasi spesifikasi, HP miring 30°) putar badan → Δyaw 0.505 / Δpitch 0.000 rad,
     mengangguk → Δpitch 0.545; iPhone (window.orientation −90 + screen.orientation.angle 90 terbalik + gravitasi terbalik) mengangguk →
@@ -1163,7 +1175,7 @@
 
 ## Status
 - Fase selesai: 0–8 (MVP lengkap) + fitur pasca-MVP di atas.
-- Verifikasi otomatis: 650 test Vitest / 40 file (test vector §16.1, validator map/nav v2 + spawn 2 lantai + atap ruang bawah, rebind/settings/
+- Verifikasi otomatis: 654 test Vitest / 40 file (test vector §16.1, validator map/nav v2 + spawn 2 lantai + atap ruang bawah, rebind/settings/
   Eliminasi/medali, garis bidik ADS, tempo gerak/pegas/arah langkah, slot senjata/migrasi tombol/pisau/buang-ambil, keyframe pisau, kunci mouse/alt-tab/controller, crosshair kustom, bake cahaya,
   kehalusan frame/interpolasi fisika/material viewmodel, resolusi dinamis sadar refresh/batas FPS, room/lobby, codec jaringan/antrean
   perintah/interpolasi/validasi pesan host, multi-map (tests/maps.test.ts: tiap MapDef), Steel Yard (tests/steelyard.test.ts, Rapier:
@@ -1197,8 +1209,9 @@
   pola shader ekor pasca-proses gabungan (tests/renderOpt.test.ts), mode HP: joystick / lari / kunci lari, gyro: sumbu rotationRate
   sesuai spesifikasi (regresi video iPhone: mengangguk = atas-bawah saja, putar = kiri-kanan saja), semua orientasi layar, ruang pemain
   (HP tegak/miring/datar, setir), tanda gravitasi dipelajari (spesifikasi & terbalik), window.orientation menang atas
-  screen.orientation.angle, Gyro tiruan (izin iPhone / integrasi / jeda / kalibrasi), tata letak tombol, deteksi perangkat, aim assist,
-  setelan, tanda 📱 room (tests/mobile.test.ts)) hijau;
+  screen.orientation.angle, Gyro tiruan (izin iPhone / integrasi / jeda / kalibrasi), tata letak tombol (semua 18 item, rentang ukuran,
+  3 template + migrasi setelan lama, joystick tetap, gaya HUD area aman), deteksi perangkat, aim assist, setelan, tanda 📱 room
+  (tests/mobile.test.ts)) hijau;
   typecheck & build hijau;
   di browser (slot senjata): 1/2/3/Q/scroll, tebas 45 & tusuk belakang membunuh dummy, lari pisau 8.91/12.62 u/s (×1.10), buang → jatuh &
   diam di lantai, ambil/tukar menjaga isi magazine, musuh tidak bisa mengambil, respawn kembali ke loadout pilihan, bot granat tetap normal;

@@ -20,6 +20,11 @@ export function stickSprint(dx: number, dy: number, radius: number, at: number, 
   return Math.abs(Math.atan2(dx, -dy)) <= halfDeg * D2R;
 }
 
+/** Joystick TETAP: sentuhan dalam `factor` × radius dari pusat alas memegang joystick (sedikit di luar alas tetap kena). */
+export function stickGrab(dx: number, dy: number, radius: number, factor: number): boolean {
+  return Math.hypot(dx, dy) <= radius * factor;
+}
+
 /** Kunci sprint: jari melewati tepi atas joystick sejauh `extra` px (dan tidak melenceng jauh ke samping). */
 export function stickLock(dx: number, dy: number, radius: number, extra: number): boolean {
   return -dy >= radius + extra && Math.abs(dx) <= radius;

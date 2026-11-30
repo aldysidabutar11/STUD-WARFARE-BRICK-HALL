@@ -637,6 +637,16 @@ body.mobile input, body.mobile textarea { -webkit-user-select: text; user-select
 #touch .tstick { position: absolute; width: 116px; height: 116px; margin: -58px 0 0 -58px; border-radius: 50%; display: none; pointer-events: none;
   border: 2px solid rgba(255, 255, 255, 0.35); background: rgba(0, 0, 0, 0.18); }
 #touch .tstick.on { display: block; }
+#touch .tstick.fixed { display: block; opacity: 0.6; }                     /* joystick TETAP: alas selalu tampil */
+#touch .tstick.fixed.on { opacity: 1; }
+#touch.editing .tstick, #touch.dead .tstick { display: none !important; }
+/* pegangan editor untuk item non-tombol: joystick, bar slot senjata, radar (hanya saat mengedit) */
+#touch .th { display: none; font-size: 11px; border-style: dashed; }
+#touch.editing .th { display: flex; }
+#touch .th span { padding: 0 4px; line-height: 1.15; }
+#touch .th-stick { background: rgba(255, 255, 255, 0.1); }
+#touch .th-stick.float { opacity: 0.55; }
+#touch .th-hud { border-radius: 8px; background: rgba(60, 120, 200, 0.28); border-color: rgba(140, 190, 255, 0.9); color: #fff; }
 #touch .tknob { position: absolute; left: 50%; top: 50%; width: 50px; height: 50px; border-radius: 50%; background: rgba(255, 255, 255, 0.5);
   transform: translate(-50%, -50%); }
 #touch .tlock { position: absolute; transform: translate(-50%, -50%); padding: 4px 10px; border-radius: 12px; display: none; pointer-events: none;
@@ -646,13 +656,20 @@ body.mobile input, body.mobile textarea { -webkit-user-select: text; user-select
 #touch.editing .tb { outline: 2px dashed rgba(255, 255, 255, 0.55); outline-offset: 2px; }
 #touch.editing .tb.sel { outline-color: #f5cd30; background: rgba(245, 205, 48, 0.32); }
 #touch .tedit { position: absolute; left: 50%; top: calc(6px + env(safe-area-inset-top)); transform: translateX(-50%); z-index: 2; pointer-events: auto;
-  display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; justify-content: center; max-width: 94vw; padding: 7px 10px; font-size: 13px;
+  display: flex; flex-direction: column; gap: 6px; align-items: center; width: max-content; max-width: 96vw; box-sizing: border-box;
+  padding: 6px 8px; font-size: 13px;
   background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+#touch .tedit.bottom { top: auto; bottom: calc(6px + env(safe-area-inset-bottom)); }
+#touch .tedit .te-row { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; justify-content: center; }
+#touch .tedit [data-t].on { background: #f5cd30; color: #1a1206; border-color: #f5cd30; }
+#touch .tedit .te-stick { min-width: 150px; }
 #touch .tedit b { color: var(--gold); }
 #touch .tedit .tedit-sel { min-width: 80px; opacity: 0.85; }
 #touch .tedit button { font: inherit; font-weight: 700; color: var(--ink); background: var(--panel2); border: 1px solid var(--line); border-radius: 4px; padding: 6px 10px; }
 #touch .tedit button.primary { background: #9c6a1e; border-color: var(--gold); }
-#touch .tedit input[type=range] { width: 100px; vertical-align: middle; }
+#touch .tedit input[type=range] { width: 90px; vertical-align: middle; }
+@media (max-width: 940px) { #touch .tedit { font-size: 12px; gap: 4px; padding: 5px 7px; } #touch .tedit button { padding: 4px 8px; }
+  #touch .tedit input[type=range] { width: 76px; } #touch .tedit .te-stick { min-width: 136px; } }
 
 /* HUD versi HP: tumpukan tengah bawah (amunisi · slot senjata yang bisa diketuk · HP), radar & chat kecil di kiri atas */
 body.mobile .minimap { left: calc(8px + env(safe-area-inset-left)); top: 50px; width: 108px; height: 108px; }
