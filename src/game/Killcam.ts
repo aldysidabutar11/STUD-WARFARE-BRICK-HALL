@@ -4,8 +4,9 @@
 import * as THREE from 'three';
 import { CFG } from '../config/gameConfig';
 import { XCFG } from '../config/extraConfig';
-import type { ScopeId, WeaponId } from '../config/weaponsData';
+import { SCOPES, WEAPONS, type ScopeId, type WeaponId } from '../config/weaponsData';
 import { bus, type KillWeapon } from '../core/EventBus';
+import { adsTimeOf } from '../combat/weaponStats';
 import { BlockyCharacter, type AnimState, type Team } from '../entities/BlockyCharacter';
 import { WEAPON_MATERIAL, createOpticMesh, weaponModel } from '../combat/WeaponModels';
 import type { Entity } from '../entities/Entity';
@@ -44,6 +45,7 @@ const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _r = new THREE.Vector3
 const UP = new THREE.Vector3(0, 1, 0);
 const S = new Float32Array(F);
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3);
 
 export class Killcam {
   private clock = 0;
@@ -74,6 +76,16 @@ export class Killcam {
   private camQ = new THREE.Quaternion();
   private look = new THREE.Vector3();
   private readonly anim: AnimState = { speed: 0, sprinting: false, crouchT: 0, airborne: false, pitch: 0, reload: -1, throwPose: NaN, lowReady: false, melee: -1 };
+  // Replay dari mata pembunuh meniru ADS pemain (ScopeSystem): rekaman hanya menyimpan ADS aktif/tidak → progres 0..1 linier per
+  // waktu optik dihitung di sini, FOV diperbesar (easeOutCubic), optik ≥2× = overlay lensa HUD + viewmodel disembunyikan (badan
+  // optik pembesar opaque: kamera tepat di belakangnya = layar hitam), red dot/holo = reticle titik.
+  private adsP = 0;
+  private adsInit = false;
+  private fov = 0; private fovFrom = 0; private fovTo = 0; private fovT = 1; private fovDur = 0.1;
+  /** Replay: optik ≥2× pembunuh yang sedang dibidik (HUD menggambar lensa + reticle-nya), null = tidak. */
+  lensScope: ScopeId | null = null;
+  /** Replay: red dot/holo pembunuh yang sedang dibidik (HUD menggambar titik reticle), null = tidak. */
+  dotScope: ScopeId | null = null;
 
   constructor(scene: THREE.Scene) {
     this.root.visible = false;
@@ -208,6 +220,15 @@ export class Killcam {
     if (Math.abs(cam.fov - fov) > 1e-3) { cam.fov = fov; cam.updateProjectionMatrix(); }
   }
 
+  /** FOV replay: transisi easeOutCubic ke `to` selama `dur` (= CameraRig.setFovTarget saat ADS); frame pertama replay langsung. */
+  private zoom(cam: THREE.PerspectiveCamera, to: number, dur: number, dt: number) {
+    if (!this.adsInit) { this.fov = this.fovFrom = this.fovTo = to; this.fovT = 1; }
+    else if (Math.abs(to - this.fovTo) > 1e-3) { this.fovFrom = this.fov; this.fovTo = to; this.fovT = 0; this.fovDur = Math.max(0.001, dur); }
+    if (this.fovT < 1) this.fovT = Math.min(1, this.fovT + dt / this.fovDur);
+    this.fov = THREE.MathUtils.lerp(this.fovFrom, this.fovTo, easeOutCubic(this.fovT));
+    if (Math.abs(cam.fov - this.fov) > 1e-3) { cam.fov = this.fov; cam.updateProjectionMatrix(); }
+  }
+
   private ghost(e: Entity): Ghost {
     let g = this.ghosts.get(e.id);
     if (!g || g.team !== e.team) {
@@ -242,6 +263,7 @@ export class Killcam {
     for (const e of this.cast) this.ghost(e);
     this.root.visible = true;
     ctx.deathFx.root.visible = false;
+    this.adsInit = false; this.lensScope = null; this.dotScope = null;
     const k = this.killer!;
     ctx.viewmodel.setOutfit(k.team, k.char.variant);
     ctx.viewmodel.setWeapon(k.loadout.weapon, k.loadout.scope);
@@ -250,6 +272,7 @@ export class Killcam {
   private stopReplay() {
     if (!this.replaying) return;
     this.replaying = false;
+    this.lensScope = null; this.dotScope = null;
     this.root.visible = false;
     for (const g of this.ghosts.values()) g.char.root.visible = false;
     for (const e of ctx.entities) e.char.setVisible(e.alive);
@@ -284,18 +307,26 @@ export class Killcam {
       _e.set(S[FPITCH], S[FYAW], 0, 'YXZ');
       cam.quaternion.setFromEuler(_e);
       const fi = CFG.player.footstepInterval;
-      ctx.viewmodel.setVisible(true);
-      ctx.engine.showViewmodel = true;
-      // senjata api yang dipegang pembunuh saat itu (utama / pistol)
-      if (HELD[Math.round(S[FHELD])] === 'pistol') ctx.viewmodel.setWeapon(k.loadout.pistol, k.loadout.pscope);
-      else ctx.viewmodel.setWeapon(k.loadout.weapon, k.loadout.scope);
+      // senjata api yang dipegang pembunuh saat itu (utama / pistol) + ADS-nya seperti tampilan ADS pemain sendiri
+      const held = HELD[Math.round(S[FHELD])] ?? 'ar', pistol = held === 'pistol';
+      const wid = pistol ? k.loadout.pistol : k.loadout.weapon, sid = pistol ? k.loadout.pscope : k.loadout.scope;
+      const sc = SCOPES[sid], T = adsTimeOf(WEAPONS[wid], sc);
+      const on = (held === 'ar' || pistol) && S[FADS] > 0.5;
+      this.adsP = this.adsInit ? Math.min(1, Math.max(0, this.adsP + (on ? dt : -dt) / T)) : on ? 1 : 0;
+      const lens = on && sc.lensOverlay && this.adsP > 0.6;
+      this.lensScope = lens ? sid : null;
+      this.dotScope = on && !sc.lensOverlay && (sid === 'reddot' || sid === 'holo') && this.adsP > 0.5 ? sid : null;
+      this.zoom(cam, on ? sc.fov : ctx.settings.fov, T, dt);
+      this.adsInit = true;
+      ctx.viewmodel.setVisible(!lens);
+      ctx.engine.showViewmodel = !lens;
+      ctx.viewmodel.setWeapon(wid, sid);
       ctx.viewmodel.setMelee(k.loadout.melee);
-      ctx.viewmodel.update(dt, { ads: S[FADS] > 0.5 ? 1 : 0, sprint: S[FSPRINT] > 0.5, reload: S[FRELOAD], speed: S[FSPEED],
+      const kn = decodeKnife(S[FKNIFE]);
+      ctx.viewmodel.update(dt, { ads: this.adsP, sprint: S[FSPRINT] > 0.5, reload: S[FRELOAD], speed: S[FSPEED],
         stepInterval: S[FCROUCH] > 0.5 ? fi.crouch : S[FSPRINT] > 0.5 ? fi.sprint : fi.normal, grounded: S[FAIR] < 0.5,
-        mouseDx: 0, mouseDy: 0, held: HELD[Math.round(S[FHELD])] ?? 'ar', melee: S[FMELEE],
-        knife: decodeKnife(S[FKNIFE]).p, knifeStab: decodeKnife(S[FKNIFE]).stab, knifeAlt: decodeKnife(S[FKNIFE]).alt });
-    }
-    this.setFov(cam);
+        mouseDx: 0, mouseDy: 0, held, melee: S[FMELEE], knife: kn.p, knifeStab: kn.stab, knifeAlt: kn.alt });
+    } else { this.lensScope = null; this.dotScope = null; this.setFov(cam); }
     cam.layers.enable(0);
     // tembakan di jendela (lastTau, tau]: pembunuh → viewmodel + suara "sendiri"; lainnya → kilat moncong ghost + suara spasial
     for (const s of this.shots) {

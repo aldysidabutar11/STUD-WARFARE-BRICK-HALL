@@ -101,6 +101,13 @@
   senjata dunia, killcam). Penyesuaian model §5.4 agar sumbu bidik bersih: gagang angkat QBZ/G36C = tiang terbelah + palang di atas
   garis bidik (dilepas bila optik terpasang), pipa gas AKM & menara sight depan M16A4 di bawah garis bidik besi.
   Dijaga tests/sightline.test.ts (raycast dari mata ADS untuk 10 AR × iron/red dot/holo).
+  Killcam (laporan pengguna 2026-11-29: "scope bot di killcam hitam gelap, tidak tembus pandang"): bot memakai optik acak ≤ 4×; replay
+  dari mata pembunuh dulu menaruh viewmodel ADS tanpa overlay lensa (CSS `#hud.replay` menyembunyikan .lens/.dot-ret) → kamera tepat di
+  belakang badan optik pembesar yang opaque = balok hitam di tengah layar. Kini `Killcam.applyReplay` meniru ScopeSystem: progres ADS
+  linier per waktu optik (`adsTimeOf`; rekaman hanya menyimpan ADS aktif/tidak), FOV zoom easeOutCubic ke `scope.fov`, optik ≥2× &
+  progres > 0.6 = viewmodel disembunyikan + lensa HUD ber-reticle optik pembunuh (`Killcam.lensScope`), red dot/holo > 0.5 = titik
+  (`dotScope`); Hud memakai keduanya selama replay. Terukur (browser, bot M416 4× / red dot membunuh dari 37 u di Lembah Lonceng):
+  lensa ACOG + reticle tampil, FOV 75 → 20 (red dot → 60), 0 frame tidak konsisten, 0 error konsol. Skrip lokal: pw/kc_scope.js.
 - Rasa gerak (laporan pengguna: "pergerakan karakter terlalu kaku"; disetujui mengubah nilai inti):
   - `CFG.player.moveSpeedScale` = 1.35 dipakai sebagai TEMPO T (src/entities/moveFeel.ts): kecepatan ×T, gravitasi KARAKTER
     −22·T² (≈ −40), lompat 7.8·T, akselerasi udara 12·T², airMinSpeedCap ×T. Akibatnya lintasan lompat/jatuh di RUANG identik

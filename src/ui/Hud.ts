@@ -378,25 +378,26 @@ export class Hud {
     });
     document.body.classList.toggle('dead', !p.alive && !replay && ctx.match.state !== 'RESULTS' && !this.spectating);
     this.grenadeWarnings(p);
-    // lensa (optik ≥2×) & reticle red dot/holo
-    const lensOn = ctx.scope.lensOn && p.alive;
-    this.lens.classList.toggle('on', lensOn);
-    if (lensOn) {
+    // lensa (optik ≥2×) & reticle red dot/holo: milik pemain, atau milik PEMBUNUH saat killcam (replay dari matanya — tanpa ini
+    // optik pembesar pembunuh yang dibidik tampak sebagai balok hitam: badannya opaque & kamera tepat di belakangnya)
+    const lensId = replay ? kc.lensScope : ctx.scope.lensOn && p.alive ? w.scope.id : null;
+    this.lens.classList.toggle('on', lensId !== null);
+    if (lensId) {
       const D = Math.round(innerHeight * XCFG.hud.lensDiameter);
-      this.set('lens', `${w.scope.id}|${innerWidth}x${innerHeight}`, () => {
+      this.set('lens', `${lensId}|${innerWidth}x${innerHeight}`, () => {
         const mask = this.lens.querySelector('.mask')!;
         mask.innerHTML = `<defs><mask id="lm"><rect width="100%" height="100%" fill="white"/><circle cx="${innerWidth / 2}" cy="${innerHeight / 2}" r="${D / 2}" fill="black"/></mask></defs>` +
           `<rect width="100%" height="100%" fill="black" mask="url(#lm)"/><circle cx="${innerWidth / 2}" cy="${innerHeight / 2}" r="${D / 2}" fill="none" stroke="#111" stroke-width="10"/>`;
-        (this.lens.querySelector('.ret-wrap') as HTMLElement).innerHTML = reticleSvg(w.scope.id, D);
+        (this.lens.querySelector('.ret-wrap') as HTMLElement).innerHTML = reticleSvg(lensId, D);
         const svg = this.lens.querySelector('.ret-wrap svg') as SVGElement | null;
         if (svg) { svg.classList.add('ret'); svg.style.position = 'absolute'; svg.style.left = '50%'; svg.style.top = '50%'; svg.style.transform = 'translate(-50%,-50%)'; }
       });
     }
-    const dotOn = ctx.scope.dotOn && p.alive;
-    this.dot.classList.toggle('on', dotOn);
-    if (dotOn) this.set('dot', w.scope.id, () => {
+    const dotId = replay ? kc.dotScope : ctx.scope.dotOn && p.alive ? w.scope.id : null;
+    this.dot.classList.toggle('on', dotId !== null);
+    if (dotId) this.set('dot', dotId, () => {
       const k = innerHeight / 1080;
-      this.dot.innerHTML = w.scope.id === 'reddot'
+      this.dot.innerHTML = dotId === 'reddot'
         ? `<svg width="${20 * k}" height="${20 * k}" viewBox="-10 -10 20 20"><circle r="2" fill="#FF2A2A" style="filter:drop-shadow(0 0 3px #ff2a2a)"/></svg>`
         : `<svg width="${40 * k}" height="${40 * k}" viewBox="-20 -20 40 40"><circle r="17" fill="none" stroke="#FF3B30" stroke-width="1.6"/><circle r="1.5" fill="#FF3B30"/></svg>`;
     });

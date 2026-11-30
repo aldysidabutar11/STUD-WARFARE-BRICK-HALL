@@ -322,7 +322,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #120b06; col
 .kc .kc-t b { display: block; color: #ff4a3d; letter-spacing: 6px; font-size: 22px; }
 .kc .kc-t span { font-size: 12px; opacity: 0.75; }
 #hud.replay .xh, #hud.replay .hp, #hud.replay .ammo, #hud.replay .minimap, #hud.replay .plates, #hud.replay .score, #hud.replay .pips,
-#hud.replay .center-msg, #hud.replay .prompt, #hud.replay .rbar, #hud.replay .vignette, #hud.replay .lens, #hud.replay .dot-ret,
+#hud.replay .center-msg, #hud.replay .prompt, #hud.replay .rbar, #hud.replay .vignette,
 #hud.replay .killer { display: none !important; }
 .spec { position: absolute; left: 50%; bottom: 16%; transform: translateX(-50%); display: none; text-align: center; font-size: 15px;
   letter-spacing: 2px; background: rgba(0, 0, 0, 0.55); padding: 6px 18px; border-radius: 4px; }
