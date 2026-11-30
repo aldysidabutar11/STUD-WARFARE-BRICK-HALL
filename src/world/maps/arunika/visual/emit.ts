@@ -541,10 +541,11 @@ function gableRoof(g: Geo, pts: number[]) {
   const [a, b, c, d, r0, r1] = [P(0), P(1), P(2), P(3), P(4), P(5)];   // a(x0,z0) b(x1,z0) c(x0,z1) d(x1,z1) r0(z0) r1(z1)
   g.color(COL.tile);
   const L = Math.hypot(r0[0] - a[0], r0[1] - a[1]), Z = c[2] - a[2];
-  g.quad('tile', c, a, r0, r1, [0, 0, Z, 0, Z, L, 0, L]);
-  g.quad('tile', b, d, r1, r0, [0, 0, Z, 0, Z, L, 0, L]);
+  // urutan verteks: muka depan menghadap KELUAR (dulu terbalik: lereng dekat tak tergambar, yang tampak sisi dalam lereng jauh)
+  g.quad('tile', a, c, r1, r0, [0, 0, Z, 0, Z, L, 0, L]);
+  g.quad('tile', d, b, r0, r1, [0, 0, Z, 0, Z, L, 0, L]);
   g.color(COL.plasterDirt);
-  g.tri('plaster', a, b, r0); g.tri('plaster', d, c, r1);
+  g.tri('plaster', b, a, r0); g.tri('plaster', c, d, r1);
   g.color(COL.tile, 0.8);
   g.box('tile', r0[0] - 0.25, r0[1] - 0.15, r0[2], r0[0] + 0.25, r0[1] + 0.05, r1[2]);
   g.color(COL.teakDark);

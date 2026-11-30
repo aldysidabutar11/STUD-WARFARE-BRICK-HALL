@@ -149,20 +149,22 @@ describe('Bomb Mission — data jaringan, cadangan, setelan', async () => {
     delete old.bomb;
     expect(validateBinds(old).bomb).toBe('Digit6');
   });
-  it('zona bom hanya di Meridian Vault & Candi Arunika (= BOMB_MAP_IDS); arah hadap kelompok slot (Biru +Z, Merah −Z)', () => {
-    for (const id of ['meridian', 'arunika'] as const) {
+  it('zona bom hanya di Meridian Vault, Candi Arunika & Lembah Lonceng (= BOMB_MAP_IDS); arah hadap kelompok slot (Biru +Z, Merah −Z)', () => {
+    for (const id of ['meridian', 'arunika', 'lonceng'] as const) {
       expect(MAPS[id].bombSites?.map(s => s.id)).toEqual(['A', 'B']);
       expect(MAPS[id].spawnYaw).toEqual({ blue: Math.PI, red: 0 });
     }
     for (const id of ['brickhall', 'steelyard', 'boston'] as const) expect(MAPS[id].bombSites).toBeUndefined();
     expect(MAP_IDS.filter(id => MAPS[id].bombSites)).toEqual([...BOMB_MAP_IDS]);
-    expect([isBombMap('arunika'), isBombMap('meridian'), isBombMap('boston'), isBombMap('random')]).toEqual([true, true, false, false]);
+    expect([isBombMap('arunika'), isBombMap('meridian'), isBombMap('lonceng'), isBombMap('boston'), isBombMap('random')])
+      .toEqual([true, true, true, false, false]);
   });
   it('"Acak" di mode Bomb Mission hanya mengundi map berzona bom; mode lain dari semua map', () => {
     const rng = makeRng(23), seen = new Set<string>();
     for (let i = 0; i < 200; i++) seen.add(pickMap('random', rng, 'bomb'));
     expect([...seen].sort()).toEqual([...BOMB_MAP_IDS].sort());
     expect(pickMap('arunika', rng, 'bomb')).toBe('arunika');
+    expect(pickMap('lonceng', rng, 'bomb')).toBe('lonceng');
     const all = new Set<string>();
     for (let i = 0; i < 300; i++) all.add(pickMap('random', rng, 'tdm'));
     expect(all.size).toBe(MAP_IDS.length);

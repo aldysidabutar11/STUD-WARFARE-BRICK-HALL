@@ -73,7 +73,7 @@
   model realistis ber-skin (src/entities/venny/). Semua 100% prosedural (lihat "Fitur pasca-MVP").
   + 10 karakter OPERATOR (desain pengguna Karakter/<NAMA>.png, 2026-11-27): warna desain sama di kedua tim → identitas tim lewat BAN
   LENGAN warna tim di kedua lengan atas (keputusan pengguna; menyimpang dari "pakaian = warna tim"); bot tetap pakaian tim klasik.
-- Multi-map (Brick Hall + Steel Yard + Boston + Meridian Vault + Candi Arunika, lihat "Multi-map & Steel Yard" & "Boston"): modul game membaca data map HANYA lewat `currentMap()`
+- Multi-map (Brick Hall + Steel Yard + Boston + Meridian Vault + Candi Arunika + Lembah Lonceng, lihat "Multi-map & Steel Yard" & "Boston"): modul game membaca data map HANYA lewat `currentMap()`
   (src/world/maps/registry.ts; Physics lewat maps/current.ts agar tidak impor melingkar) — jangan impor data Brick Hall langsung.
   Steel Yard = layout ORISINAL (gaya "halaman kontainer gurun" hanya inspirasi, bukan replika map game lain); peti 2.8 u, bukan 3.0
   dari brief (3.0 jatuh di pita cover terlarang GDD §4.4 2.95–3.75; tumpukan 2 = 5.6).
@@ -964,6 +964,49 @@
     klien); menu & room 8/8; 0 error konsol. Skrip lokal (scratchpad, bisa hilang): pw/ar_look.js,
     ar_stuck.js, ar_bomb_bots.js, ar_bomb_fair.js, ar_online.js, ar_menu.js, ar/tool.py (denah + nav + garis pandang → PNG).
 
+- Map Lembah Lonceng + Bomb Mission di 3 map (permintaan pengguna 2026-11-29: "map baru lagi ide se-kreatif dan se-epic mungkin, unsur
+  christmas dan winter/salju ... layak untuk bomb mission dengan ukuran seperti map candi"; desain & layout orisinal Claude, desa pegunungan
+  bersalju di malam Natal):
+  - `src/world/maps/lonceng/` (layout, nav, colliders, build, index, visual/{textures, materials, sky, deco, emit, nature, snow}); MapId
+    'lonceng' (map ke-6), papan "Raja Lembah Lonceng". Area main 120 × 160 u (= Candi Arunika). Utara = peron stasiun "Ekspres Natal"
+    (slot 'red' = penyerang babak 1), Selatan = Pondok Kayu (slot 'blue' = bertahan).
+  - Ciri utama: SUNGAI BEKU membelah map (Z 4…16, es Y −3, tebing granit + langkan 1.0 → tepi = 4.0 di atas es, di luar pita §4.4) dengan
+    3 jembatan melengkung (geladak Y 3, kolong 5.5 → jalur sungai menerus di bawahnya; Batu di Barat, "Jembatan Lonceng" bergapura lonceng di
+    tengah, jembatan kayu beratap di Timur) + 4 tangga sungai berbordes (pintasan diagonal lewat sungai). Tiap pita Z sungai punya
+    penghalang setinggi mata (pilar jembatan / tongkang beku / lempeng es 5.6) → tidak ada garis pandang sepanjang sungai (test).
+  - Utara: stasiun (2 lorong tiket 8 u + papan jadwal penghalang, gerbang samping bermenara 8 u + papan → garis pandang ke slot = 0),
+    kereta uap jadi tembok Utara spawn (collider = visual: gerbong, bogie, ketel/cerobong hull), pasar Natal (piramida Natal penghalang
+    tengah, komidi putar hull + kuda hull, kios, rumah roti jahe), Hutan Pinus (lift ski, manusia salju = 3 bola Rapier) & Gelanggang Es
+    (papan 1.2, patung es). Selatan: alun-alun dengan POHON NATAL RAKSASA (pot 14 × 14 + 4 rok daun hull sampai ±29 u; memotong garis
+    pandang Jembatan Lonceng ↔ Jalan Lilin, test), kandang Natal, deret toko; zona A = KATEDRAL (dalam ruang: pintu Utara/Timur/sakristi,
+    pilar, bangku, panggung altar 1.5, langit-langit kayu + kuda-kuda, 3 lampu gantung), menara lonceng 36 u; zona B = panggung kereta luncur
+    1.5 beratap (tiang tongkat permen, 4 tangga) + aula Bengkel Sinterklas + nutcracker raksasa; Jalan Lilin + Gang Roti Jahe (A ↔ tengah ↔ B).
+  - Jarak jalur graf: penyerang → A 192 u / B 187 u, bertahan → A 82 u / B 72 u (rasio ±2.4× = Candi Arunika). Graf 170 node / 210 edge
+    (levelTol 1; es −3 di bawah geladak 3 dipisah lantai). Lane `XCFG.bots.lanesLonceng` (west .25 / mid .25 / river .20 / east .30).
+  - Engine umum (kecil): permukaan 'snow' = kode 7 (TERAKHIR yang muat di 3 bit pantulan granat — permukaan berikutnya butuh ubah protokol);
+    langkah salju/es (Recipes: 'snow' + 'glass' baru di footstep), es = 'glass'. LightBake `outdoor.lamps` (sumber kanal pantul hangat di
+    sekitar lampu, menyebar geodesik; `bounce: 0` = bulan tidak memantul) — map siang identik.
+  - Visual: malam Natal (bulan purnama TEPAT di Timur elevasi ±40°, hemi biru + pantul salju), 270 lampu bake (jendela, lentera, tiang lampu,
+    pohon, lampu gantung, api unggun), SALJU MENEMPEL = suntikan shader `SNOW_INJ` (muka menghadap atas memutih, ambang berderau) di material
+    ber-bake, lampu kelap-kelip ('twinkle': fase per bola lewat uv.x), langit 1 draw call (bintang berkelip, bulan berkawah, aurora Utara,
+    Alpen bersalju), salju turun membungkus kamera (Points, tidak turun di ruang beratap), asap cerobong/lokomotif/api unggun.
+  - ATURAN NaN (tambahan dari map ini; layar HITAM total di MEDIUM+): (1) shader langit: asin()/acos() wajib dijepit [−1, 1] (normalize bisa
+    memberi 1.0000001 di zenit) & atan(0, 0) dihindari; (2) geometri tanpa normal nol — kutub bola/puncak kubah yang kolaps ke satu titik dan
+    quad degenerate membuat normalize() = NaN. Jalurnya: NaN di tangkapan CubeCamera → PMREM menyebarkannya ke SELURUH peta lingkungan → semua
+    material PBR (termasuk senjata FPS) hitam. Cara cek: lepas `scene.environment` di konsol — kalau layar pulih, cari NaN di scene.
+  - Ditemukan & diperbaiki: atap pelana rumah desa Candi Arunika (`gableRoof`) berurutan verteks terbalik (lereng dekat tak tergambar, yang
+    terlihat sisi dalam lereng jauh) — kini menghadap keluar.
+  - Terukur (Playwright, Iris Xe, 1717 × 965): muat bake ±1.1 s (medan ±0.8 s), ±145k segitiga statis; MEDIUM TDM 11.1 ms (p95 12.3),
+    draw call rata 127 / maks 151, segitiga maks ±250k; HIGH 11.2 ms (resolusi dinamis 0.8); LOW 11.1 ms; TDM bot 120 s 21 kill, 0 macet
+    (sebelumnya 1 bot terjepit di celah 1.2 u ramp ↔ rok daun pinus → pinus kini ≥ 1.8 u dari dinding atau menempel tebing);
+    Bomb Mission bot 4 lawan 4 (8 ronde, Merah 5–3): C4 ditanam di 4 ronde (B 3×,
+    A 1×; 1 meledak, 1 dijinakkan), kontak pertama median ±15 s, tanam median ±39 s; penyerang menang 3 ronde, bertahan 5, kedua tim menang
+    di kedua sisi (lebih seimbang dari Candi Arunika); online 2 jendela 8/8 (teman menanam di A — dalam katedral — lewat bit USE dengan
+    0 koreksi, host menjinakkan, banner klien); menu & room 8/8 (kartu "43 × 58 m", Acak = 6 map); kedip hitam HIGH: 1457 frame dibaca
+    sambil memutar kamera di 10 titik → tidak ada frame hitam (terburuk 15% = tebing dalam bayangan bulan, gelap wajar); 0 error konsol.
+    Skrip lokal (scratchpad, bisa hilang): pw/ll_look.js, ll_diag.js, ll_diag2.js (uji hipotesis layar hitam), ll_flicker.js, ll_online.js,
+    ll_menu.js, ar_stuck.js / ar_bomb_fair.js (param map), ll/render.py (denah + nav + garis pandang; datanya dari test dump sementara
+    tests/_lcdump.test.ts yang sudah dihapus — buat ulang bila perlu).
 - Map Boston (permintaan pengguna 2026-11-26; dokumen pengguna "IDE MAP BARU/Stud Warfare — Blueprint Map Boston.pdf" + 4 gambar Gemini,
   lokal saja, jangan di-commit; adaptasi lantai 3 & 4 kantor pengguna sendiri — layout orisinal, bukan replika map game lain):
   - `src/world/maps/boston/`: `layout.ts` (data ditulis dalam koordinat DOKUMEN — Utara = +Z, Biru L4 di Utara — lalu DIPUTAR 180°
@@ -1002,7 +1045,7 @@
 
 ## Status
 - Fase selesai: 0–8 (MVP lengkap) + fitur pasca-MVP di atas.
-- Verifikasi otomatis: 584 test Vitest / 37 file (test vector §16.1, validator map/nav v2 + spawn 2 lantai + atap ruang bawah, rebind/settings/
+- Verifikasi otomatis: 609 test Vitest / 38 file (test vector §16.1, validator map/nav v2 + spawn 2 lantai + atap ruang bawah, rebind/settings/
   Eliminasi/medali, garis bidik ADS, tempo gerak/pegas/arah langkah, slot senjata/migrasi tombol/pisau/buang-ambil, keyframe pisau, kunci mouse/alt-tab/controller, crosshair kustom, bake cahaya,
   kehalusan frame/interpolasi fisika/material viewmodel, resolusi dinamis sadar refresh/batas FPS, room/lobby, codec jaringan/antrean
   perintah/interpolasi/validasi pesan host, multi-map (tests/maps.test.ts: tiap MapDef), Steel Yard (tests/steelyard.test.ts, Rapier:
@@ -1028,7 +1071,10 @@
   lengan TPS pendek, collider Rapier Meridian (tests/specCam.test.ts), 10 karakter operator: id/nama, benih atlas, warna lengan FPS,
   settings/room/pesan mulai/cadangan, bot tanpa operator (tests/variants.test.ts), Candi Arunika: balok tanpa tumpang-tindih, pita cover
   (+ genta hull), tangga, teras hanya lewat tangga, kolam bisa diseberangi, pembatas sungai, spawn & zona, jarak tempuh, nav, garis pandang
-  spawn = 0 (node + grid 2 u), permukaan air (tests/arunika.test.ts), Bomb Mission di 2 map + "Acak" bom (tests/bombMission.test.ts)) hijau;
+  spawn = 0 (node + grid 2 u), permukaan air (tests/arunika.test.ts), Lembah Lonceng: balok tanpa tumpang-tindih, pita cover relatif
+  4 lantai (sungai −3 / tanah / panggung / geladak), tepi parit + langkan = 4.0, ramp & tangga, kolong jembatan ≥ 5.5 di atas es, spawn &
+  zona (A beratap), jarak tempuh, nav (es di bawah geladak dipisah lantai), garis pandang spawn = 0, pohon Natal memotong garis tengah,
+  tiap pita sungai terhalang, permukaan salju/es (tests/lonceng.test.ts), Bomb Mission di 3 map + "Acak" bom (tests/bombMission.test.ts)) hijau;
   typecheck & build hijau;
   di browser (slot senjata): 1/2/3/Q/scroll, tebas 45 & tusuk belakang membunuh dummy, lari pisau 8.91/12.62 u/s (×1.10), buang → jatuh &
   diam di lantai, ambil/tukar menjaga isi magazine, musuh tidak bisa mengambil, respawn kembali ke loadout pilihan, bot granat tetap normal;

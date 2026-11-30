@@ -129,6 +129,23 @@ export function footstep(mat: SurfaceMaterial, land = false): Recipe {
       osc(s, 'sine', 130 * p, 100 * p, t0, 0.03).connect(env(s, out, t0, 0.14 * g, 0.002, 0.03));
       return 0.06;
     }
+    if (mat === 'snow') {
+      // salju padat (Lembah Lonceng): "kriuk" - gerus butir rapat 70 ms + desir lembut + dentum empuk; tanpa dering
+      noiseSrc(s, t0, 0.08).connect(filt(s, 'bandpass', 1250 * p, 1.4)).connect(env(s, out, t0, 0.42 * g, 0.006, 0.07));
+      for (let i = 0; i < 6; i++) {
+        const t = t0 + 0.004 + i * 0.011 + Math.random() * 0.006, f = (2200 + Math.random() * 1800) * p;
+        noiseSrc(s, t, 0.012).connect(filt(s, 'bandpass', f, 2.5)).connect(env(s, out, t, 0.2 * g, 0.001, 0.011));
+      }
+      osc(s, 'sine', 140 * p, 90 * p, t0, 0.05).connect(env(s, out, t0, 0.22 * g, 0.004, 0.05));
+      return 0.1;
+    }
+    if (mat === 'glass') {
+      // kaca / es sungai beku (Lembah Lonceng): ketuk keras bening + gesek tipis + dentum lantai
+      noiseSrc(s, t0, 0.025).connect(filt(s, 'highpass', 2800 * p, 0.9)).connect(env(s, out, t0, 0.32 * g, 0.001, 0.022));
+      osc(s, 'triangle', 2100 * p, 1900 * p, t0, 0.018).connect(env(s, out, t0, 0.16 * g, 0.001, 0.018));
+      osc(s, 'sine', 210 * p, 160 * p, t0, 0.04).connect(env(s, out, t0, 0.2 * g, 0.002, 0.04));
+      return 0.06;
+    }
     if (mat === 'water') {
       // air dangkal (kolam Candi Arunika): cipratan — desir bandpass lebar + kecipak rendah + 3 tetes berdenting turun
       noiseSrc(s, t0, 0.13).connect(filt(s, 'bandpass', 1100 * p, 0.7)).connect(env(s, out, t0, 0.55 * g, 0.004, 0.12));
@@ -189,6 +206,11 @@ export const bounce = (mat: SurfaceMaterial, speed: number): Recipe => (s, out, 
     osc(s, 'sine', 260, 170, t0, 0.04).connect(env(s, out, t0, a * 0.8, 0.002, 0.04));
     noiseSrc(s, t0, 0.05).connect(filt(s, 'lowpass', 900)).connect(env(s, out, t0, a * 0.4, 0.002, 0.05));
     return 0.07;
+  }
+  if (mat === 'snow') {         // jatuh di salju: "bluk" teredam
+    osc(s, 'sine', 120, 70, t0, 0.06).connect(env(s, out, t0, a * 0.6, 0.003, 0.06));
+    noiseSrc(s, t0, 0.07).connect(filt(s, 'lowpass', 700)).connect(env(s, out, t0, a * 0.45, 0.004, 0.06));
+    return 0.08;
   }
   if (mat === 'water') {        // jatuh ke kolam dangkal: "plung" + kecipak
     osc(s, 'sine', 210, 90, t0, 0.07).connect(env(s, out, t0, a * 0.7, 0.002, 0.07));
@@ -261,6 +283,10 @@ export const impactTick = (mat: SurfaceMaterial | 'book' | 'body'): Recipe => (s
     osc(s, 'sine', 3300, 3150, t0, 0.07).connect(env(s, out, t0, 0.22, 0.0008, 0.07));
     noiseSrc(s, t0, 0.025).connect(filt(s, 'bandpass', 4200, 2)).connect(env(s, out, t0, 0.3, 0.001, 0.025));
     return 0.09;
+  }
+  if (mat === 'snow') {         // peluru menembus salju: "pff" lembut
+    noiseSrc(s, t0, 0.05).connect(filt(s, 'lowpass', 1600)).connect(env(s, out, t0, 0.28, 0.003, 0.045));
+    return 0.06;
   }
   if (mat === 'water') {        // peluru masuk air: "plip" tinggi + desis semburan
     osc(s, 'sine', 1700, 800, t0, 0.04).connect(env(s, out, t0, 0.2, 0.001, 0.04));

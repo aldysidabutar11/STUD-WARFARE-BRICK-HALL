@@ -53,6 +53,10 @@ export interface BakeSource {
     openElevDeg?: number;
     /** Nilai langit sel yang semua sinar miringnya terhalang (bawaan 0.3; terbuka penuh = 1). */
     openMin?: number;
+    /** Opsional (map malam Lembah Lonceng): lampu = sumber cahaya HANGAT di kanal pantul (warna BAKE_UNIFORMS.uBounce) - sel udara
+     *  dalam jari-jari r di sekitar (x, y, z), kekuatan v (0..1), menyebar geodesik lewat udara (tidak tembus dinding). Map siang
+     *  tanpa lampu -> identik dengan sebelumnya. */
+    lamps?: readonly { x: number; y: number; z: number; r: number; v: number }[];
   };
 }
 
@@ -305,13 +309,22 @@ export class LightField {
         }
       }
     }, GB.skyLambda);
-    // pantul: sel udara tepat di atas permukaan atas (tanah, atap) yang melihat matahari
+    // pantul: sel udara tepat di atas permukaan atas (tanah, atap) yang melihat matahari (+ lampu malam: sumber hangat di sekitar lampu)
     const tx = -sunDir.x, ty = -sunDir.y, tz = -sunDir.z, far = Math.hypot(s.nx, s.ny, s.nz) * c;
     this.bounce = propagate(s, emit => {
-      for (let k = 0; k < nz; k++) for (let i = 0; i < nx; i++) {
+      if (O.bounce > 0) for (let k = 0; k < nz; k++) for (let i = 0; i < nx; i++) {
         const j = top[k * nx + i] + 1;
         if (j <= 0 || j >= ny) continue;
         if (!hits(s.x0 + (i + 0.5) * c, s.y0 + (j + 0.5) * c, s.z0 + (k + 0.5) * c, tx, ty, tz, far)) emit(s.idx(i, j, k), O.bounce);
+      }
+      for (const L of O.lamps ?? []) {
+        const r = Math.max(c * 0.5, L.r), r2 = r * r;
+        for (let x = L.x - r; x <= L.x + r + 1e-6; x += c) for (let y = L.y - r; y <= L.y + r + 1e-6; y += c)
+          for (let z = L.z - r; z <= L.z + r + 1e-6; z += c) {
+            if ((x - L.x) ** 2 + (y - L.y) ** 2 + (z - L.z) ** 2 > r2) continue;
+            const i = s.ci(x), j = s.cj(y), k = s.ck(z);
+            if (s.inside(i, j, k) && !s.d[s.idx(i, j, k)]) emit(s.idx(i, j, k), L.v);
+          }
       }
     }, GB.bounceLambda);
   }

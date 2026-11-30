@@ -6,12 +6,14 @@ import { STEELYARD } from './steelyard/index';
 import { BOSTON } from './boston/index';
 import { MERIDIAN } from './meridian/index';
 import { ARUNIKA } from './arunika/index';
+import { LONCENG } from './lonceng/index';
 import { currentMap, setActiveMap } from './current';
 
 export { currentMap };
 export type { MapDef, MapId };
 
-export const MAPS: Readonly<Record<MapId, MapDef>> = { brickhall: BRICKHALL, steelyard: STEELYARD, boston: BOSTON, meridian: MERIDIAN, arunika: ARUNIKA };
+export const MAPS: Readonly<Record<MapId, MapDef>> = { brickhall: BRICKHALL, steelyard: STEELYARD, boston: BOSTON, meridian: MERIDIAN, arunika: ARUNIKA,
+  lonceng: LONCENG };
 
 /** Map bawaan (setelan baru / nilai tidak dikenal). */
 export const DEFAULT_MAP: MapId = 'brickhall';

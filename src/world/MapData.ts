@@ -26,7 +26,17 @@ export type MeridianStyle = 'm_ground' | 'm_ext' | 'm_ceil' | 'm_mass' | 'm_wall
 export type ArunikaStyle = 'a_ground' | 'a_cliff' | 'a_embank' | 'a_wall' | 'a_house' | 'a_tower' | 'a_temple' | 'a_shrine' | 'a_stupa'
   | 'a_stupaS' | 'a_terrace' | 'a_balus' | 'a_plinth' | 'a_column' | 'a_roof' | 'a_stall' | 'a_crate' | 'a_basket' | 'a_cart'
   | 'a_lantern' | 'a_statue' | 'a_pond' | 'a_trunk' | 'a_rock' | 'a_ruin' | 'a_cave' | 'a_well' | 'a_altar' | 'a_bell'
-  | 'a_pillar' | 'a_lintel' | 'a_planter' | 'a_aling' | 'a_bentar' | 'a_ruinT' | 'a_urn';
+  | 'a_pillar' | 'a_lintel' | 'a_planter' | 'a_aling' | 'a_bentar' | 'a_ruinT' | 'a_urn'
+  // desa pegunungan bersalju di malam Natal (Lembah Lonceng)
+  | LoncengStyle;
+export type LoncengStyle = 'l_aling' | 'l_altar' | 'l_altartable' | 'l_arch' | 'l_balus' | 'l_bank' | 'l_bell' | 'l_board' | 'l_boat'
+  | 'l_bogie' | 'l_bridge' | 'l_canopy' | 'l_carG' | 'l_carR' | 'l_carousel' | 'l_cart' | 'l_cath' | 'l_cathL' | 'l_chimney' | 'l_cliff'
+  | 'l_clock' | 'l_column' | 'l_confess' | 'l_conveyor' | 'l_crate' | 'l_ctower' | 'l_embank' | 'l_firepit' | 'l_fountain' | 'l_gate'
+  | 'l_gift' | 'l_ginger' | 'l_ground' | 'l_house' | 'l_hut' | 'l_ice' | 'l_icefall' | 'l_icesc' | 'l_kiosk' | 'l_lamp' | 'l_landing'
+  | 'l_lintel' | 'l_loco' | 'l_lodge' | 'l_log' | 'l_logwall' | 'l_manger' | 'l_nut' | 'l_parapet' | 'l_pew' | 'l_pier' | 'l_pine'
+  | 'l_planter' | 'l_pulpit' | 'l_pyramid' | 'l_reindeer' | 'l_rink' | 'l_river' | 'l_shop' | 'l_sleigh' | 'l_snowbank' | 'l_snowwall'
+  | 'l_stable' | 'l_stage' | 'l_stall' | 'l_stallroof' | 'l_station' | 'l_stroof' | 'l_tender' | 'l_treelot' | 'l_wall' | 'l_wbridge'
+  | 'l_workshop' | 'l_wpost' | 'l_wroof' | 'l_xtree';
 
 /** rotY (opsional, radian): putaran balok di PUSATNYA terhadap sumbu Y (konvensi three.js). x/z = rentang LOKAL sebelum diputar. */
 export interface Row { id: string; cat: Cat; x: [number, number]; y: [number, number]; z: [number, number]; m: Mirror; style: Style; rotY?: number }
