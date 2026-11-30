@@ -139,7 +139,7 @@ describe('leaderboard', () => {
     const lim = await board('points', 'week', B, 1);
     expect(lim.rows?.map(r => [r.rank, r.is_me])).toEqual([[1, false], [2, true]]);
     for (const b of ['kills', 'kd', 'mvp', 'knife', 'nade', 'flash', 'streak', 'longest', 'wins_boston', 'wins_steelyard', 'wins_brickhall',
-      'wins_meridian', 'wins_arunika', 'wins_lonceng'])
+      'wins_meridian', 'wins_arunika', 'wins_lonceng', 'wins_apex'])
       expect((await board(b, 'all')).err, b).toBeUndefined();
     expect(errIs(await board("points'; drop table public.profiles;--", 'all'), 'bad_board')).toBe(true);
     expect(errIs(await board('points', 'year'), 'bad_period')).toBe(true);
@@ -196,6 +196,8 @@ describe('Bomb Mission & Meridian Vault', () => {
     expect((await submit(D, report(7006, { map: 'arunika', duration: 300 }))).rows?.[0].r).toBe('ok');       // map Candi Arunika
     await backdate(D, 20);
     expect((await submit(D, report(7007, { map: 'lonceng', duration: 300 }))).rows?.[0].r).toBe('ok');       // map Lembah Lonceng
+    await backdate(D, 20);
+    expect((await submit(D, report(7008, { map: 'apex', duration: 300 }))).rows?.[0].r).toBe('ok');          // map Apex Skyport
     await sql(`delete from public.match_results where user_id = '${D}'`);
   });
 });

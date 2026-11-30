@@ -427,7 +427,7 @@ export class Menus {
       <div class="modes">
         <div class="mode" data-m="tdm" tabindex="0"><b>Team Deathmatch</b><span>Respawn 4 s. Tim pertama mencapai target kill, atau skor tertinggi saat waktu habis, menang.</span></div>
         <div class="mode" data-m="elim" tabindex="0"><b>Eliminasi</b><span>Tanpa respawn dalam ronde (2:00). Habisi tim lawan; yang mati menonton rekan. Menang ronde terbanyak.</span></div>
-        <div class="mode" data-m="bomb" tabindex="0"><b>Bomb Mission</b><span>Meridian Vault / Candi Arunika / Lembah Lonceng, 1 nyawa per ronde. Penyerang menanam C4 di zona A/B (tahan E), bertahan menjinakkan. First to 5, tukar sisi setelah ronde 4.</span></div>
+        <div class="mode" data-m="bomb" tabindex="0"><b>Bomb Mission</b><span>Meridian Vault / Candi Arunika / Lembah Lonceng / Apex Skyport, 1 nyawa per ronde. Penyerang menanam C4 di zona A/B (tahan E), bertahan menjinakkan. First to 5, tukar sisi setelah ronde 4.</span></div>
       </div>
       <div class="set-row bomb-only"><span>Aturan</span><span class="bsub">Ronde 2:00 · sumbu C4 0:40 · tanam 4 s · jinak 5 s · tombol 6 pegang C4</span><span></span></div>
       <div class="set-row tdm-only"><span>Target kill</span>${opt('scoreLimit', SCORE_LIMITS, v => `${v} kill`)}<span></span></div>
@@ -569,7 +569,7 @@ export class Menus {
         <div class="modes">
           <div class="mode ${st.mode === 'tdm' ? 'sel' : ''}" data-m="tdm" tabindex="0"><b>Team Deathmatch</b><span>Respawn 4 s, target kill / skor tertinggi.</span></div>
           <div class="mode ${st.mode === 'elim' ? 'sel' : ''}" data-m="elim" tabindex="0"><b>Eliminasi</b><span>Tanpa respawn dalam ronde, menang ronde terbanyak.</span></div>
-          <div class="mode ${st.mode === 'bomb' ? 'sel' : ''}" data-m="bomb" tabindex="0"><b>Bomb Mission</b><span>Map berzona bom (Meridian, Arunika, Lonceng): tanam / jinakkan C4, first to 5.</span></div>
+          <div class="mode ${st.mode === 'bomb' ? 'sel' : ''}" data-m="bomb" tabindex="0"><b>Bomb Mission</b><span>Map berzona bom (Meridian, Arunika, Lonceng, Apex): tanam / jinakkan C4, first to 5.</span></div>
         </div>
         <div class="hs-grid">
           ${st.mode === 'tdm'

@@ -36,7 +36,13 @@ export type LoncengStyle = 'l_aling' | 'l_altar' | 'l_altartable' | 'l_arch' | '
   | 'l_lintel' | 'l_loco' | 'l_lodge' | 'l_log' | 'l_logwall' | 'l_manger' | 'l_nut' | 'l_parapet' | 'l_pew' | 'l_pier' | 'l_pine'
   | 'l_planter' | 'l_pulpit' | 'l_pyramid' | 'l_reindeer' | 'l_rink' | 'l_river' | 'l_shop' | 'l_sleigh' | 'l_snowbank' | 'l_snowwall'
   | 'l_stable' | 'l_stage' | 'l_stall' | 'l_stallroof' | 'l_station' | 'l_stroof' | 'l_tender' | 'l_treelot' | 'l_wall' | 'l_wbridge'
-  | 'l_workshop' | 'l_wpost' | 'l_wroof' | 'l_xtree';
+  | 'l_workshop' | 'l_wpost' | 'l_wroof' | 'l_xtree'
+  // pangkalan helipad di puncak pencakar langit (Apex Skyport)
+  | ApexStyle;
+export type ApexStyle = 'x_mass' | 'x_wallR' | 'x_wallB' | 'x_hangar' | 'x_lintel' | 'x_roof' | 'x_tower' | 'x_slab' | 'x_console'
+  | 'x_server' | 'x_desk' | 'x_locker' | 'x_mullion' | 'x_crate' | 'x_crateG' | 'x_ibc' | 'x_barrier' | 'x_contB' | 'x_contO' | 'x_rail'
+  | 'x_pillar' | 'x_parapet' | 'x_glassS' | 'x_vtol' | 'x_table' | 'x_rack' | 'x_truck' | 'x_cab' | 'x_gen' | 'x_mat' | 'x_barr'
+  | 'x_cart';
 
 /** rotY (opsional, radian): putaran balok di PUSATNYA terhadap sumbu Y (konvensi three.js). x/z = rentang LOKAL sebelum diputar. */
 export interface Row { id: string; cat: Cat; x: [number, number]; y: [number, number]; z: [number, number]; m: Mirror; style: Style; rotY?: number }

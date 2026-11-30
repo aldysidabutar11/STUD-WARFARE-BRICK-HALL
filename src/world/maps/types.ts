@@ -7,12 +7,12 @@ import type { SurfaceMaterial } from '../../core/EventBus';
 import type { Box, SpawnFloor, Stair } from '../MapData';
 import type { EdgeKind } from '../NavGraph';
 
-export type MapId = 'brickhall' | 'steelyard' | 'boston' | 'meridian' | 'arunika' | 'lonceng';
+export type MapId = 'brickhall' | 'steelyard' | 'boston' | 'meridian' | 'arunika' | 'lonceng' | 'apex';
 /** Urutan tampil di menu. */
-export const MAP_IDS: readonly MapId[] = ['brickhall', 'steelyard', 'boston', 'meridian', 'arunika', 'lonceng'];
+export const MAP_IDS: readonly MapId[] = ['brickhall', 'steelyard', 'boston', 'meridian', 'arunika', 'lonceng', 'apex'];
 /** Map berzona bom (mode Bomb Mission dimainkan di sini; urutan menu, yang pertama = cadangan). SAMA dengan map yang punya
  *  MapDef.bombSites di registry (dicek tests/maps.test.ts) — modul murni (Lobby) memakai daftar ini tanpa mengimpor registry. */
-export const BOMB_MAP_IDS: readonly MapId[] = ['meridian', 'arunika', 'lonceng'];
+export const BOMB_MAP_IDS: readonly MapId[] = ['meridian', 'arunika', 'lonceng', 'apex'];
 export const isBombMap = (id: string): boolean => (BOMB_MAP_IDS as readonly string[]).includes(id);
 
 /** Template graf navigasi (gaya GDD §11.6). {H} = S (Biru, Z negatif) / N (Merah, Z positif); {X} = W (X negatif) / E;
@@ -87,6 +87,9 @@ export interface MapDef {
   /** Arah hadap per kelompok slot (opsional; bawaan Biru π = +Z, Merah 0 = −Z). Mode Bomb Mission menukar kelompok slot saat tukar
    *  sisi, arah hadap ikut kelompok slot (bukan warna tim). */
   spawnYaw?: Record<'blue' | 'red', number>;
+  /** Slot khusus mode Bomb Mission (opsional; Apex Skyport): map simetris TDM memajukan kelompok slot BERTAHAN ('blue' — penyerang
+   *  selalu kelompok 'red') agar bertahan sempat memegang zona sebelum penyerang tiba. Kelompok yang tidak diisi = spawnSlots. */
+  bombSpawnSlots?: Partial<Record<'blue' | 'red', Record<SpawnFloor, [number, number, number][]>>>;
   nav: NavTemplate;
   lanes: LaneDef[];
   surfaceAt(x: number, y: number, z: number): SurfaceMaterial;

@@ -25,7 +25,7 @@ describe('Registry & ganti map (murni)', () => {
     expect(Object.keys(MAPS).sort()).toEqual([...MAP_IDS].sort());
     for (const id of MAP_IDS) expect(MAPS[id].id).toBe(id);
     expect(mapInfo().map(m => m.id)).toEqual([...MAP_IDS]);
-    expect(mapInfo().map(m => m.name)).toEqual(['Brick Hall', 'Steel Yard', 'Boston', 'Meridian Vault', 'Candi Arunika', 'Lembah Lonceng']);
+    expect(mapInfo().map(m => m.name)).toEqual(['Brick Hall', 'Steel Yard', 'Boston', 'Meridian Vault', 'Candi Arunika', 'Lembah Lonceng', 'Apex Skyport']);
     for (const m of mapInfo()) expect(m.desc.length).toBeGreaterThan(10);
   });
   it('bawaan Brick Hall; setCurrentMap mengganti map aktif; id tak dikenal ditolak', () => {

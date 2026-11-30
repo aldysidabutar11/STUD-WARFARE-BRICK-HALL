@@ -737,7 +737,7 @@ export class Game {
   play(mode: GameMode = this.settings.mode, roster: MatchRoster | null = null, net: NetStart | null = null, mapId?: MapId) {
     if (!net) this.mobileGesture();
     const want0 = mapId ?? (net ? this.loadedId ?? currentMap().id : this.defaultMapId(mode));
-    // Bomb Mission hanya di map yang punya zona bom (Meridian Vault, Candi Arunika, Lembah Lonceng); map lain → map bom pertama
+    // Bomb Mission hanya di map yang punya zona bom (Meridian Vault, Candi Arunika, Lembah Lonceng, Apex Skyport); map lain → map bom pertama
     const want: MapId = mode === 'bomb' && !MAPS[want0].bombSites ? BOMB_MAP_IDS[0] : want0;
     if (want !== this.loadedId) {
       if (!net) { this.playAfterLoad(mode, roster, want); return; }
@@ -1067,7 +1067,7 @@ export class Game {
     if (!chk.ok) { if (fromResults) this.menus.showRoom(chk.reason); return; }
     const L = r.settings;
     const cur = this.mapId;
-    // Bomb Mission hanya di map berzona bom (Meridian Vault, Candi Arunika, Lembah Lonceng) — "Acak" mengundi di antara map bom
+    // Bomb Mission hanya di map berzona bom (Meridian Vault, Candi Arunika, Lembah Lonceng, Apex Skyport) — "Acak" mengundi di antara map bom
     const map0 = L.map === 'random' && fromResults && cur ? cur : pickMap(L.map, Math.random, L.mode);
     const map: MapId = L.mode === 'bomb' && !MAPS[map0].bombSites ? BOMB_MAP_IDS[0] : map0;
     Object.assign(this.settings, { mode: L.mode, scoreLimit: L.scoreLimit, timeLimit: L.timeLimit, roundsToWin: L.roundsToWin,

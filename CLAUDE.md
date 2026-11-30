@@ -73,7 +73,7 @@
   model realistis ber-skin (src/entities/venny/). Semua 100% prosedural (lihat "Fitur pasca-MVP").
   + 10 karakter OPERATOR (desain pengguna Karakter/<NAMA>.png, 2026-11-27): warna desain sama di kedua tim → identitas tim lewat BAN
   LENGAN warna tim di kedua lengan atas (keputusan pengguna; menyimpang dari "pakaian = warna tim"); bot tetap pakaian tim klasik.
-- Multi-map (Brick Hall + Steel Yard + Boston + Meridian Vault + Candi Arunika + Lembah Lonceng, lihat "Multi-map & Steel Yard" & "Boston"): modul game membaca data map HANYA lewat `currentMap()`
+- Multi-map (Brick Hall + Steel Yard + Boston + Meridian Vault + Candi Arunika + Lembah Lonceng + Apex Skyport, lihat "Multi-map & Steel Yard" & "Boston"): modul game membaca data map HANYA lewat `currentMap()`
   (src/world/maps/registry.ts; Physics lewat maps/current.ts agar tidak impor melingkar) — jangan impor data Brick Hall langsung.
   Steel Yard = layout ORISINAL (gaya "halaman kontainer gurun" hanya inspirasi, bukan replika map game lain); peti 2.8 u, bukan 3.0
   dari brief (3.0 jatuh di pita cover terlarang GDD §4.4 2.95–3.75; tumpukan 2 = 5.6).
@@ -1166,6 +1166,95 @@
     Skrip lokal (scratchpad, bisa hilang): pw/ll_look.js, ll_diag.js, ll_diag2.js (uji hipotesis layar hitam), ll_flicker.js, ll_online.js,
     ll_menu.js, ar_stuck.js / ar_bomb_fair.js (param map), ll/render.py (denah + nav + garis pandang; datanya dari test dump sementara
     tests/_lcdump.test.ts yang sudah dihapus — buat ulang bila perlu).
+- Map Apex Skyport + Bomb Mission di 4 map (permintaan pengguna 2026-11-30: dokumen pengguna "IDE MAP BARU APEX/Stud Warfare — Blueprint
+  Map Apex Skyport.pdf" + 4 gambar Gemini, lokal saja, jangan di-commit; "kalau ada perhitungan/code yang salah langsung perbaiki"; layout
+  orisinal pangkalan helipad di puncak pencakar langit di atas lautan awan senja):
+  - `src/world/maps/apex/` (layout, nav, colliders, build, index, visual/{textures, materials, emit, sky}); MapId 'apex' (map ke-7), papan
+    "Raja Apex Skyport" (`wins_apex`, accounts.sql mr_map + get_leaderboard — pengguna perlu menjalankan ulang accounts.sql).
+  - DATA DITULIS DALAM "D2" = koordinat dokumen × 2 di XZ (Merah/Barat −X, Biru/Timur +X, menara +Z, hangar −Z) lalu DIPUTAR +90° di Y:
+    `toGame(x, z) = (z, −x)` (Merah Z+, Biru Z−, menara +X game, hangar −X game; putaran bukan cermin). Visual: `geo.pushAt(0,0,0,D2_ROT_Y)`
+    sekali di akar Geo → emit.ts menulis semua dalam D2. Nav, spawn, zona, tangga (`AP_D2_STAIRS` → `stairToGame`), hull ikut dikonversi.
+  - 3 tier: Hangar Reaktor (zona B) lantai −5, dek 0 (bunker spawn, Helipad A-01 + VTOL, dek pendekat, lorong bawah menara), tier 3 Y 6
+    (Menara ATC + Kantor Operasi + Glass Skybridge, ruang bawah 5.4 = dokumen). Area main 120 × 176 u (±43 × 63 m), `floors: 3`,
+    `radarFloors [−5, 0, 6]`.
+  - Perbaikan atas dokumen (dilaporkan ke pengguna): (1) UKURAN ×2 di XZ, tinggi tetap — 88 × 60 dokumen ≈ Meridian lama yang dinilai "terlalu
+    kecil, cepat ketemu musuh, C4 tidak terpakai"; prop tetap ukuran asli, tangga 33.7° → 14–18.4°. (2) High ground dokumen cuma milik Merah
+    (ATC di Barat, Biru lari 2× lewat skybridge) → KANTOR OPERASI di ujung Timur skybridge = cermin fungsi ATC (gambar referensi memang ada
+    gedung di ujung skybridge). (3) Tumpang-tindih dokumen: dek W/E menimpa dinding & ruang hangar, tangga B_STAIR menembus catwalk (kini
+    menyusuri dinding samping hangar, naik ke Utara), ruang di bawah catwalk 4.4 u (karakter 5.0 tersangkut → padat), VTOL_NOSE_ROOF dipisah
+    (kokpit hull + atap), kaca ATC 8.4…11.8 menyisakan celah ke atap (kini sampai 12). (4) Edge nav "ATC → helipad lewat kaca pecah"
+    mustahil (konsol 2.4 > lompat 1.383 + langkah 0.6) → kaca pecah = jalur tembak saja. (5) Matahari dokumen (+65, 38, +22) setelah putaran
+    menyilaukan satu tim → senja TEPAT di sisi hangar (−X game, z = 0, elevasi ±26°): penembak ATC/Kantor menghadap silau. (6) Bomb Mission
+    di map simetris: dokumen memajukan bertahan 4 u (0.5 s) → `MapDef.bombSpawnSlots` (baru, `SpawnSystem.slotsOf`: mode bomb memakai slot
+    khusus kelompok bila ada) — bertahan ('blue' = kelompok bertahan) muncul di dek Timur; zona B digeser ke sisi bertahan (X −4…18 D2).
+    Jarak jalur: penyerang A 126 / B 148 u, bertahan A 71 / B 97 u (±4.5 s lebih dulu; test). (7) Pagar 1.2 + dinding BARRIER keliling Y −6…17.
+  - Garis pandang: helipad ×2 & lorong bawah menara awalnya 176 u lurus (terlihat 26.4%, > 60 u 8.5%) → inti lift beton di bawah menara
+    (AT/OF_CORE), dermaga (AT/OF_PIER, SB_PIER), tumpukan kargo 5.6 (sudut helipad, dek Barat/Timur Laut, ceruk lorong Utara), unit HVAC di
+    tepi Utara, sekat baja catwalk X ±19…21 D2 (catwalk = 3 balkon: Barat/tangga+pintu samping, tengah/celah drop, Timur), kargo setinggi
+    kabin di VTOL (garis ramp ↔ pintu samping) → 18.4% / 4.06% (kaca utuh; ukur: grid 4 u, mata 4.4). Hangar punya pintu samping di level
+    catwalk (dek pendekat ↔ puncak tangga hangar) selain 3 pintu helipad & 2 terowongan.
+  - VTOL: kabin bisa dimasuki (lantai 0.3, ruang dalam 5.2), pintu samping Utara X −2…4 D2 + ramp kargo Timur; kokpit = hull loft 3
+    penampang (visual dari titik yang sama), nacelle oktagon (bawah 5.6), sayap 6…6.8; punuk badan atas & boom ekor visual (di atas atap, tak
+    terjangkau). Rotor (0.9 rad/s dokumen) & piringan radar ATC = mesh terpisah tanpa bayangan + onBeforeRender (aturan cache bayangan &
+    depth prepass). Kaca panoramik 8 panel 80 HP (4 ATC + 4 Kantor) lewat Breakables (tanpa gerbang nav).
+  - Zona A = kabin VTOL + landasan di sekitarnya (bot menanam DI DALAM kabin, test vector dokumen §8.2 (2, 0.3, 1) ×2 tetap di kabin), zona B
+    = lantai hangar di antara 2 pilar reaktor (oktagon 7.2, Y −5…9.4 menembus skylight). Drop bot satu arah catwalk tengah → matras
+    `B_DROP_MAT` (`dropSpec` jalan, lompat 6.5 u, rem), 5 u = 0 damage (batas GDD 7.5).
+  - Visual: aspal helipad + marka "H"/A-01 (decal), pelat dek berlian, grating, panel industri, kontainer bergelombang, hazard, layar konsol,
+    inti reaktor cyan berdenyut 0.65 Hz (MeshBasic + uTime, tanpa PointLight), fasad gedung di bawah dek, langit senja 1 draw call (awan,
+    siluet kota di cakrawala, lautan awan; atan(0,0) dijaga), LAUTAN AWAN = bidang bertekstur Y −22 (menutupi kaki menara jauh & fasad — dulu
+    menara tampak melayang) + 48 gumpalan (12 awan × 4) menyembul darinya + 18 menara jauh (InstancedMesh). Bake luar ruang + 95 lampu.
+  - Terukur (Playwright, Iris Xe, MEDIUM): muat material ±0.3–0.4 s, bake ±0.6–0.9 s (medan ±0.5–0.74), ±34.7k segitiga statis, ±31 objek;
+    TDM bot 150 s: frame p50 11.1 / p95 11.3 / p99 11.5 ms, draw ±139, 46 kill, 0 bot macet, 0 error konsol (frame patah ±0.45 s di detik
+    pertama = fenomena match pertama halaman, sama di Lonceng; sebagai map kedua maks 33 ms); 0 program shader baru saat match mulai.
+    Bomb Mission bot 8 ronde (Merah 5–3): C4 ditanam 4 ronde (A di kabin 1×, B 3×; 1 dijinakkan), kontak pertama median ±9.5 s, tanam median
+    ±31 s, penyerang menang 5 / bertahan 3, kedua tim menang di kedua sisi; slot bertahan maju dipakai di ronde 1 & setelah tukar sisi
+    (ronde 5). Online 2 jendela 8/8 (teman menanam di dalam kabin VTOL lewat bit USE, 0 koreksi; host menjinakkan; banner klien).
+  - Cek browser lanjutan: kaca GL_A2 pecah setelah 2 peluru M416 (garis pandang ATC → helipad terbuka), K-400 di depan Kantor Operasi
+    memecahkan 4 panelnya, reset ronde → utuh; pemain jalan / LOMPAT turun dari celah catwalk → Y −5, HP 100; bot (dropDown 1) memakai drop
+    C_C → H_DROP → H_C 3/3 (±2.4 s, HP 100); HIGH TDM 60 s frame p50 11.1 / p95 11.3 ms, draw ±241; LOW 11.1 ms, draw ±103; kedip hitam HIGH:
+    1810 frame di 12 titik (kabin, ATC, hangar, cakrawala, …) 0 frame hitam (terburuk 12.6% = senapan + sudut gelap); mode HP Bomb 60 s
+    (2 ronde) 11.1 ms; menu & room 9/9 (kartu "Luar ruang · 3 lantai · 43 × 63 m", denah terisi); 0 error konsol.
+  - Perbaikan ikut (bug lama, terlihat jelas dengan 8 kartu): grid kartu map room (`.maps.small`, hud.css) dirancang era Steel Yard untuk
+    3 kartu + kolom fleksibel info map → sejak map ke-3 tiap kartu ke-4 melebar ±384 px & buram, info map terlempar ke bawah. Kini 4 kolom
+    132 px + info map di kolom ke-5 (2 baris); ≤ 760 px tetap 3 kolom + info sebaris; 0 elemen keluar di 700/800/844/932/1366/1920 px.
+  - Lubang, muka terbalik & tembok tak terlihat (laporan pengguna 2026-11-30 + 2 tangkapan layar pintu terowongan hangar: "masih ada yang
+    bolong-bolong … perbaiki, dan cek bagian lainnya"):
+    (1) lantai ambang 2 pintu terowongan (strip 2 u di dalam tebal dinding hangar, D2 X ±46…±48) tanpa collider & visual → bolong ke void:
+    `DOOR_FL_W/E` + lantai visual + garis hazard;
+    (2) muka berurutan titik terbalik (di-cull dari sisi yang terlihat = tembus pandang): ramp terowongan Timur + garisnya, ramp kargo VTOL +
+    hazard, garis hazard melingkar reaktor, ujung hidung, kaca samping kokpit, bevel truk tangki, dan SEKAT KOKPIT di ujung depan kabin VTOL
+    (dari dalam kabin tembus ke helipad, padahal hull kokpit menahan gerak & peluru) → helper `quadO` / `triO` di emit.ts (muka PASTI
+    menghadap arah `out`); sekat kini berpintu + jendela intip. Muka baru di emit.ts: pakai quadO/triO bila arah tidak jelas dari urutan titik;
+    (3) muka yang tidak ada: ambang pintu samping kabin VTOL, tutup segitiga bevel di kedua ujung truk tangki, sisi baji ramp kargo VTOL
+    (celah 0…0.3 u di bawah tepinya), inti gelap di dalam barikade bunker (celah 0.04 antar-peti tembus pandang ke ruang slot spawn); cincin
+    menyala reaktor dulu terkubur di dalam pilar (Y 9.0…9.15) → di kaki ventilasi;
+    (4) collider = visual (aturan Steel Yard): barrier jersey, truk tangki, konsol miring ATC/Kantor & meja supervisor dulu kotak penuh tapak
+    → udara padat ≤ 0.38 u di atas lereng barrier, 0.6 u di bevel truk, baji ≤ 0.5 u di atas konsol, 0.2 u di bawah daun meja (peluru/granat
+    tertahan di udara, bekas tembakan melayang). Kini `layout.apColShape(D2Box)` (convexHull dari `jerseyProfile` / `truckProfile` / profil
+    konsol; meja = 2 balok) dari angka bersama `AP_SHAPE` yang juga dipakai emit.ts; colliders.ts mengganti balok penuh benda-benda itu;
+    (5) beton 'conc' bertekstur cor bekisting `castConcreteTex` (tekstur lama berbintik lubang tampak "bolong-bolong"); papan truk tangki
+    tertukar ("TEGANGAN TINGGI" ↔ "BAHAN BAKAR", SIGN_UV).
+    Diterima (kosmetik / ruang spawn): peti tingkat atas inset 0.08, kerangka IBC (tangki inset 0.12 di dalam sangkar), meja holo & rak senjata
+    ruang spawn (collider kotak penuh), 2 monitor di atas meja (tanpa collider), batang pagar miring 0.12 vs collider 0.2.
+    Cara cek (skrip lokal scratchpad, bisa hilang): pw/ap_sweep.js (foto 360° 15 titik); pw/ap_leak2.js (langit, awan, lautan awan & menara
+    jauh disembunyikan, latar MAGENTA; tiap piksel magenta di-raycast Rapier → collider padat di balik piksel tembus = lubang; kontrol negatif:
+    bucket 'conc' disembunyikan → ribuan temuan); pw/ap_depth.js (render ulang jarak permukaan TERLIHAT ke target float, bandingkan sinar
+    Rapier tiap 4 px → permukaan > 0.15 u di belakang muka collider (tegak lurus) = muka hilang/terbalik/udara padat walau di belakangnya ada
+    objek lain; tepi siluet tanpa collider tetangga & pagar miring diabaikan, sambungan antar-balok tetap diperiksa); keduanya 56 titik ×
+    24 arah. Hasil sesudah perbaikan: sapuan kedalaman 230 → 32 tampilan bertanda, semuanya benda yang diterima di atas (area IBC diulang
+    sesudah inset 0.05 → 0); sapuan magenta: sisa 236 titik di 41 tampilan HANYA di bibir hull (puncak pilar reaktor, nacelle, ujung ramp
+    terowongan) = artefak tepi siluet (piksel campuran; foto dekat: tertutup rapat); 0 error konsol.
+    Test permanen tests/apex.test.ts: "tanpa lubang" (ambang pintu terowongan; grid 0.5 u semua tier: void, lantai tak terlihat, lantai visual
+    tanpa collider, celah, muka terbalik) + "visual = collider" (Raycaster three muka depan vs Rapier: sekat kokpit, kipas sinar kabin, profil
+    barrier, ujung bevel truk, truk/konsol/meja dari 4 sisi + atas, sisi ramp VTOL, sambungan barikade); kontrol negatif 9/9 (tiap perbaikan
+    dibalik sementara → test penjaganya gagal; skrip apex/negctl.py).
+  - Skrip lokal (scratchpad, bisa hilang): pw/ap_look.js (foto sudut, koordinat D2), ap_online.js, ap_bombspawn.js, ap_checks.js (kaca, drop
+    pemain & bot), ap_flicker.js [preset] apex, ap_menu.js, ap_roomcards.js / ap_roomcards_m.js, ar_bomb_fair.js [menit] [skala] apex,
+    qa_play.js <preset> apex:tdm:150 [mobile], ap_sweep.js, ap_leak2.js, ap_depth.js [filter] [bucket-kontrol-negatif], ap_tunnel.js;
+    apex/negctl.py (kontrol negatif test lubang); apex/render.py (denah + nav per tier → PNG; dump dari test sementara tests/_apdump.test.ts
+    yang sudah dihapus — buat ulang bila perlu), tests/_aplos.test.ts sementara (statistik garis pandang).
+
 - Map Boston (permintaan pengguna 2026-11-26; dokumen pengguna "IDE MAP BARU/Stud Warfare — Blueprint Map Boston.pdf" + 4 gambar Gemini,
   lokal saja, jangan di-commit; adaptasi lantai 3 & 4 kantor pengguna sendiri — layout orisinal, bukan replika map game lain):
   - `src/world/maps/boston/`: `layout.ts` (data ditulis dalam koordinat DOKUMEN — Utara = +Z, Biru L4 di Utara — lalu DIPUTAR 180°
@@ -1204,7 +1293,7 @@
 
 ## Status
 - Fase selesai: 0–8 (MVP lengkap) + fitur pasca-MVP di atas.
-- Verifikasi otomatis: 659 test Vitest / 41 file (test vector §16.1, validator map/nav v2 + spawn 2 lantai + atap ruang bawah, rebind/settings/
+- Verifikasi otomatis: 696 test Vitest / 42 file (test vector §16.1, validator map/nav v2 + spawn 2 lantai + atap ruang bawah, rebind/settings/
   Eliminasi/medali, garis bidik ADS, tempo gerak/pegas/arah langkah, slot senjata/migrasi tombol/pisau/buang-ambil, keyframe pisau, kunci mouse/alt-tab/controller, crosshair kustom, bake cahaya,
   kehalusan frame/interpolasi fisika/material viewmodel, resolusi dinamis sadar refresh/batas FPS, room/lobby, codec jaringan/antrean
   perintah/interpolasi/validasi pesan host, multi-map (tests/maps.test.ts: tiap MapDef), Steel Yard (tests/steelyard.test.ts, Rapier:
@@ -1240,7 +1329,12 @@
   (HP tegak/miring/datar, setir), tanda gravitasi dipelajari (spesifikasi & terbalik), window.orientation menang atas
   screen.orientation.angle, Gyro tiruan (izin iPhone / integrasi / jeda / kalibrasi), tata letak tombol (semua 18 item, rentang ukuran,
   3 template + migrasi setelan lama, joystick tetap, gaya HUD area aman), deteksi perangkat, aim assist, setelan, tanda 📱 room
-  (tests/mobile.test.ts), rute patroli bot dilanjutkan dari posisi (tests/botRoute.test.ts)) hijau;
+  (tests/mobile.test.ts), rute patroli bot dilanjutkan dari posisi (tests/botRoute.test.ts), Apex Skyport: putaran D2 → game, balok tanpa
+  tumpang-tindih, pita cover 4 lantai (hangar/dek/kabin/menara), ramp & tangga, ruang bawah menara 5.4, drop catwalk 5 u, kabin VTOL 5.2 &
+  pintu/ramp tembus, hangar tertutup + skylight, kaca 80 HP, spawn TDM & slot bertahan Bomb, zona A/B + test vector dokumen, rasio jarak
+  Bomb, nav (node bebas, edge selebar kapsul, validate, nearest per lantai, lane + cermin rute), garis pandang spawn = 0 (node + grid 2 u
+  semua tier), permukaan, tanpa lubang (ambang pintu terowongan, grid lantai semua tier, muka terbalik) & visual = collider (sekat kokpit,
+  kabin, barrier, truk, konsol, meja, ramp VTOL, barikade) (tests/apex.test.ts), Bomb Mission di 4 map) hijau;
   typecheck & build hijau;
   di browser (slot senjata): 1/2/3/Q/scroll, tebas 45 & tusuk belakang membunuh dummy, lari pisau 8.91/12.62 u/s (×1.10), buang → jatuh &
   diam di lantai, ambil/tukar menjaga isi magazine, musuh tidak bisa mengambil, respawn kembali ke loadout pilihan, bot granat tetap normal;

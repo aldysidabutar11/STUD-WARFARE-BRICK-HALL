@@ -164,9 +164,9 @@ describe('Pilihan map (multi-map): room & setelan', () => {
   });
   it('Acak diundi seragam dari semua map; map tertentu tetap; setelan lokal menerima Acak', () => {
     const rng = makeRng(11), seen = new Map<string, number>();
-    for (let i = 0; i < 400; i++) { const m = pickMap('random', rng); seen.set(m, (seen.get(m) ?? 0) + 1); }
+    for (let i = 0; i < 700; i++) { const m = pickMap('random', rng); seen.set(m, (seen.get(m) ?? 0) + 1); }
     expect([...seen.keys()].sort()).toEqual([...MAP_IDS].sort());                            // hanya id konkret, semua muncul
-    for (const n of seen.values()) expect(n).toBeGreaterThan(400 / MAP_IDS.length * 0.7);
+    for (const n of seen.values()) expect(n).toBeGreaterThan(700 / MAP_IDS.length * 0.7);
     expect(pickMap('random', () => 0.999999)).toBe(MAP_IDS[MAP_IDS.length - 1]);
     expect(pickMap('steelyard', () => 0)).toBe('steelyard');
     expect([isMapChoice('random'), isMapChoice('brickhall'), isMapChoice('atlantis'), isMapChoice(undefined)]).toEqual([true, true, false, false]);

@@ -44,7 +44,7 @@ create table if not exists public.match_results (
   plants        int not null default 0,
   defuses       int not null default 0,
   constraint match_results_once unique (user_id, match_key),
-  constraint mr_map   check (map in ('brickhall', 'steelyard', 'boston', 'meridian', 'arunika', 'lonceng')),
+  constraint mr_map   check (map in ('brickhall', 'steelyard', 'boston', 'meridian', 'arunika', 'lonceng', 'apex')),
   constraint mr_mode  check (mode in ('tdm', 'elim', 'bomb')),
   constraint mr_range check (match_key between 0 and 2147483647 and humans between 2 and 10 and duration between 30 and 7200
     and kills between 0 and 300 and deaths between 0 and 300 and assists between 0 and 300 and longest_kill between 0 and 500),
@@ -58,7 +58,7 @@ create table if not exists public.match_results (
 alter table public.match_results add column if not exists plants int not null default 0;
 alter table public.match_results add column if not exists defuses int not null default 0;
 alter table public.match_results drop constraint if exists mr_map;
-alter table public.match_results add constraint mr_map check (map in ('brickhall', 'steelyard', 'boston', 'meridian', 'arunika', 'lonceng'));
+alter table public.match_results add constraint mr_map check (map in ('brickhall', 'steelyard', 'boston', 'meridian', 'arunika', 'lonceng', 'apex'));
 alter table public.match_results drop constraint if exists mr_mode;
 alter table public.match_results add constraint mr_mode check (mode in ('tdm', 'elim', 'bomb'));
 alter table public.match_results drop constraint if exists mr_consistent;
@@ -183,7 +183,7 @@ declare
   min_matches int;
 begin
   if p_board is null or p_board not in ('points', 'kills', 'kd', 'wins', 'mvp', 'knife', 'nade', 'flash', 'streak', 'longest',
-      'wins_brickhall', 'wins_steelyard', 'wins_boston', 'wins_meridian', 'wins_arunika', 'wins_lonceng') then
+      'wins_brickhall', 'wins_steelyard', 'wins_boston', 'wins_meridian', 'wins_arunika', 'wins_lonceng', 'wins_apex') then
     raise exception 'bad_board' using errcode = '22023';
   end if;
   if p_period = 'week' then since := date_trunc('week', now() at time zone 'Asia/Jakarta') at time zone 'Asia/Jakarta';
@@ -218,7 +218,8 @@ begin
         when 'wins_boston' then count(*) filter (where c.won and c.map = 'boston')::real
         when 'wins_meridian' then count(*) filter (where c.won and c.map = 'meridian')::real
         when 'wins_arunika' then count(*) filter (where c.won and c.map = 'arunika')::real
-        else count(*) filter (where c.won and c.map = 'lonceng')::real
+        when 'wins_lonceng' then count(*) filter (where c.won and c.map = 'lonceng')::real
+        else count(*) filter (where c.won and c.map = 'apex')::real
       end)::real as v
     from conf c group by c.user_id
   ), ranked as (

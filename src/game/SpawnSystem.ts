@@ -24,7 +24,7 @@ export class SpawnSystem {
    * Mengembalikan indeks global = indeks di [...upper, ...ground] (Brick Hall: 0–4 atas, 5–9 bawah).
    */
   pickSlot(e: Entity): number {
-    const slots = currentMap().spawnSlots[this.groupOf(e.team)], off = [0, slots.upper.length];
+    const slots = this.slotsOf(this.groupOf(e.team)), off = [0, slots.upper.length];
     const first = Math.random() < 0.5 ? 0 : 1;
     for (const f of [first, 1 - first]) {
       const i = this.bestOn(e, slots[FLOORS[f]]);
@@ -36,8 +36,14 @@ export class SpawnSystem {
 
   /** Posisi slot dari indeks global. */
   slotPos(e: Entity, gi: number): [number, number, number] {
-    const slots = currentMap().spawnSlots[this.groupOf(e.team)], nu = slots.upper.length;
+    const slots = this.slotsOf(this.groupOf(e.team)), nu = slots.upper.length;
     return gi < nu ? slots.upper[gi] : slots.ground[gi - nu];
+  }
+
+  /** Slot kelompok `g`: mode Bomb Mission memakai MapDef.bombSpawnSlots bila map menyediakannya (Apex Skyport: bertahan maju). */
+  slotsOf(g: 'blue' | 'red'): Record<SpawnFloor, [number, number, number][]> {
+    const m = currentMap();
+    return (ctx.match?.mode === 'bomb' ? m.bombSpawnSlots?.[g] : undefined) ?? m.spawnSlots[g];
   }
 
   private bestOn(e: Entity, slots: [number, number, number][]): number {
