@@ -308,8 +308,10 @@ export const XCFG = {
     stick: { radius: 58, dead: 0.12, sprintAt: 0.9, sprintHalfDeg: 38, lockExtra: 44, zone: 0.42, top: 0.16 },
     /** Ketuk = sentuhan ≤ tapMs & bergeser ≤ tapMovePx; ketuk ganda dalam doubleTapMs. Ketuk crosshair = dalam tapAdsPx dari tengah. */
     tapMs: 220, tapMovePx: 12, doubleTapMs: 300, tapAdsPx: 90,
-    /** Gyro: zona mati (rad/s, ±1.7°/s), penghalus (s), langkah integrasi maksimum (s). */
-    gyro: { deadRadPerSec: 0.03, smooth: 0.012, maxStep: 0.05 },
+    /** Gyro: zona mati (rad/s, ±1.7°/s), penghalus (s), langkah integrasi maksimum (s). Ruang pemain: relax (≈ √2, GyroWiki),
+     *  penghalus gravitasi (s), gravitasi minimum terbaca (m/s²; di bawahnya = jatuh bebas/tanpa data → sumbu lokal), belajar tanda
+     *  gravitasi bila |komponen sumbu atas-layar| ≥ upVoteMin (HP tidak datar), suara maksimum (tanda stabil). */
+    gyro: { deadRadPerSec: 0.03, smooth: 0.012, maxStep: 0.05, relax: 1.41, gravSmooth: 0.15, gravMin: 4, upVoteMin: 0.35, upVoteMax: 30 },
     /** Aim assist (HANYA pemain sentuh & HANYA target bot/dummy — keputusan pengguna): kerucut (° pada FOV dasar, ikut zoom optik),
      *  perlambatan bidik di dalam kerucut, tarikan pelan ke dada target saat pemain sedang membidik/bergerak, jarak maksimum (u). */
     assist: { coneDeg: 4.5, slow: 0.62, pullDegPerSec: 6, maxDist: 75 },

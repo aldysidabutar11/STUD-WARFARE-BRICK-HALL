@@ -14,6 +14,8 @@ import { cleanTouchLayout, type TouchLayout } from '../core/touchLayout';
 export { XH_COLORS } from './Crosshair';
 
 export type GyroMode = 'off' | 'ads' | 'always';
+/** Gyro kiri-kanan: ikut badan (sumbu tegak dunia dari gravitasi — HP boleh tegak/miring/datar) atau sumbu atas-layar HP. */
+export type GyroSpace = 'player' | 'local';
 
 export type MatchMode = 'tdm' | 'elim' | 'bomb';
 export const RENDER_SCALES = [0, 1, 0.85, 0.7, 0.5] as const;   // 0 = otomatis (resolusi dinamis §2.3)
@@ -68,7 +70,7 @@ export interface Settings {
   /** Sensitivitas geser layar (1.0 = XCFG.touch.lookRadPerPx). */
   touchSens: number;
   /** Gyro: mati / hanya saat ADS / selalu; sensitivitas tanpa optik & saat ADS (1.0 = HP diputar 10° → pandangan 10°). */
-  gyroMode: GyroMode; gyroSens: number; gyroAdsSens: number; gyroInvertX: boolean; gyroInvertY: boolean;
+  gyroMode: GyroMode; gyroSens: number; gyroAdsSens: number; gyroInvertX: boolean; gyroInvertY: boolean; gyroSpace: GyroSpace;
   /** Aim assist pemain sentuh — HANYA terhadap bot/dummy (keputusan pengguna), tidak pernah terhadap pemain manusia. */
   aimAssist: boolean;
   /** Tombol TEMBAK kedua di kiri, ketuk crosshair = ADS, ketuk ganda = senjata sebelumnya, kunci sprint joystick, getar (Android). */
@@ -94,6 +96,7 @@ export const DEFAULTS: Settings = {
   gfxBloom: true, gfxSsao: true, gfxReflect: true, gfxFog: true, gfxDust: true,
   minimap: true, nameplates: true, killcam: true, dmgNumbers: false, nadeArc: true, killStars: true, chatBots: true, voice: true, volVoice: 90,
   mobileMode: 'auto', touchSens: 1.0, gyroMode: 'ads', gyroSens: 1.0, gyroAdsSens: 1.0, gyroInvertX: false, gyroInvertY: false,
+  gyroSpace: 'player',
   aimAssist: true, fireLeft: true, tapAds: false, doubleTapSwitch: true, sprintLock: true, haptics: true,
   touchOpacity: 0.55, touchScale: 1.0, touchLayout: {}, touchHintSeen: false,
 };
@@ -146,6 +149,7 @@ export function validate(raw: Partial<Settings> | null): Settings {
     gyroMode: oneOf(r.gyroMode, ['off', 'ads', 'always'] as const, D.gyroMode),
     gyroSens: clamp(r.gyroSens, 0.2, 4, D.gyroSens), gyroAdsSens: clamp(r.gyroAdsSens, 0.2, 4, D.gyroAdsSens),
     gyroInvertX: bool(r.gyroInvertX, D.gyroInvertX), gyroInvertY: bool(r.gyroInvertY, D.gyroInvertY),
+    gyroSpace: oneOf(r.gyroSpace, ['player', 'local'] as const, D.gyroSpace),
     aimAssist: bool(r.aimAssist, D.aimAssist), fireLeft: bool(r.fireLeft, D.fireLeft), tapAds: bool(r.tapAds, D.tapAds),
     doubleTapSwitch: bool(r.doubleTapSwitch, D.doubleTapSwitch), sprintLock: bool(r.sprintLock, D.sprintLock), haptics: bool(r.haptics, D.haptics),
     touchOpacity: clamp(r.touchOpacity, 0.2, 1, D.touchOpacity), touchScale: clamp(r.touchScale, 0.7, 1.4, D.touchScale),

@@ -41,6 +41,7 @@ import { buttProgress, knifeProgress, startMelee, updateMelee } from '../combat/
 import { WeaponDrops } from '../combat/WeaponDrops';
 import { heldOf } from '../combat/Slots';
 import { detectDevice, enterMobileFullscreen, resolveMobile } from '../core/Device';
+import { normAngle } from '../core/touchMath';
 import { TouchControls, type TouchOpts } from '../core/Touch';
 import { installAppIcon } from '../ui/appIcon';
 import { Gyro } from '../core/Gyro';
@@ -385,7 +386,7 @@ export class Game {
       mobile: () => this.input.touchMode,
       device: () => ({ ios: this.dev.ios, android: this.dev.android, standalone: this.dev.standalone, vibrate: this.dev.canVibrate }),
       gyroInfo: () => ({ state: this.gyro.state, available: this.gyro.available, yaw: this.gyro.rate.yaw, pitch: this.gyro.rate.pitch,
-        needsPermission: this.gyro.needsPermission }),
+        needsPermission: this.gyro.needsPermission, angle: normAngle(this.gyro.angle), grav: this.gyro.gravOk, space: this.gyro.space }),
       gyroStart: async () => { await this.gyro.start(); },
       gyroCalibrate: () => this.gyro.calibrate(),
       editTouchLayout: (done) => this.editTouchLayout(done),
@@ -1946,6 +1947,8 @@ export class Game {
     if (this.input.touchMode !== on) this.input.clearAll();
     this.input.touch = on ? this.touch : null;
     if (!on) this.touch?.setVisible(false);
+    this.gyro.space = s.gyroSpace;
+    this.gyro.upPrior = this.dev.ios ? -1 : 1;     // tebakan awal tanda gravitasi (dipelajari ulang dari sensor, lihat Gyro.upSign)
     if (on && s.gyroMode !== 'off') { if (!this.gyro.needsPermission && this.gyro.state !== 'on') void this.gyro.start(); }
     else if (this.gyro.state === 'on') this.gyro.stop();
   }

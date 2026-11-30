@@ -53,10 +53,16 @@ export async function enterMobileFullscreen(dev: DeviceInfo): Promise<void> {
   } catch { /* ditolak browser: tetap main di jendela biasa */ }
 }
 
-/** Sudut layar sekarang (0/90/180/270 mentah; dinormalkan di touchMath.normAngle). */
+/**
+ * Sudut layar sekarang (mentah; dinormalkan di touchMath.normAngle), konvensi: 90 = HP diputar BERLAWANAN jarum jam.
+ * window.orientation DULU: Safari iOS & Chrome Android sepakat (−90 = diputar searah jarum jam di keduanya), sedangkan
+ * screen.orientation.angle di Safari iOS bisa terbalik dari Android untuk rotasi yang sama (WebKit bug 254863) → arah gyro terbalik.
+ * screen.orientation.angle hanya cadangan (browser tanpa window.orientation).
+ */
 export function screenAngle(): number {
+  const wo = typeof window !== 'undefined' ? (window as unknown as { orientation?: unknown }).orientation : undefined;
+  if (typeof wo === 'number' && Number.isFinite(wo)) return wo;
   const so = typeof screen !== 'undefined' ? screen.orientation : undefined;
   if (so && typeof so.angle === 'number') return so.angle;
-  const wo = (window as unknown as { orientation?: number }).orientation;
-  return typeof wo === 'number' ? wo : 0;
+  return 0;
 }

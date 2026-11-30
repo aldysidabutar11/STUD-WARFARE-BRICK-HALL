@@ -409,11 +409,23 @@
     pesan tim"), MIC (voice online). Slot senjata HUD bisa diketuk (`Hud.onSlotTap`). Mati: ketuk = lompat (lanjut menonton); tombol sistem
     tetap. Input: `Input.touch` → actDown/actPressed/moveX/moveZ + tombol mouse virtual (TEMBAK = kiri, ADS = kanan); `captured` =
     touch.active (tanpa pointer lock; alur kunci mouse dilewati di touchMode).
-  - Gyro `core/Gyro.ts`: devicemotion.rotationRate (W3C: alpha Z, beta X, gamma Y, °/s) → sumbu layar menurut `screen.orientation.angle`
-    (`gyroToLook`: putar pada sumbu atas layar = yaw, sumbu kanan layar = pitch, tanda = konvensi game), zona mati lembut 0.03 rad/s,
-    penghalus 12 ms, langkah ≤ 50 ms (tab kembali dari latar tidak melompat), kalibrasi bias ±1 s; mode Mati / Saat ADS (bawaan) / Selalu,
-    sensitivitas tanpa optik & saat ADS (ikut zoom), balik X/Y, indikator langsung. iPhone: izin `DeviceMotionEvent.requestPermission`
-    diminta dari ketukan (Main Cepat / Main / room / Lanjut → `Game.mobileGesture`) & hanya HTTPS; Android langsung jalan.
+  - Gyro `core/Gyro.ts`: devicemotion.rotationRate (°/s) menurut spesifikasi W3C yang BERLAKU dan implementasi Safari/Chrome:
+    alpha = sumbu X perangkat, beta = sumbu Y, gamma = sumbu Z (koordinat potret: X kanan, Y atas, Z keluar layar). JANGAN ikuti
+    deskripsi lama MDN (alpha = Z, beta = X, gamma = Y): versi pertama memakainya → laporan pengguna 2026-11-30 (video rekam layar iPhone
+    landscape): HP dimiringkan atas-bawah → pandangan kiri-kanan, diputar kiri-kanan → diam (terukur dari video: gerak gambar horizontal
+    ±1500 px vs vertikal ±48 px). Sudut layar `Device.screenAngle()`: `window.orientation` DULU (Safari iOS & Chrome Android sepakat,
+    90 = HP diputar berlawanan jarum jam), `screen.orientation.angle` hanya cadangan — di Safari iOS angle bisa terbalik dari Android
+    untuk rotasi yang sama (WebKit bug 254863). `touchMath`: `gyroToLook` (LOKAL: yaw = putaran sumbu atas-layar, pitch = sumbu
+    kanan-layar, tanda = konvensi game, cos/sin tepat per 90°) & `gyroPlayerLook` (RUANG PEMAIN, setelan `gyroSpace` 'player' bawaan /
+    'local': kiri-kanan = putaran terhadap sumbu tegak DUNIA dari gravitasi, gabungan sumbu atas-layar + keluar-layar, besar = putaran
+    lokal yaw+roll dibatasi relax 1.41 × komponen dunia (GyroWiki/JoyShockMapper) → HP tegak/miring/hampir datar sama-sama bisa memutar
+    badan 360°; atas-bawah = sumbu kanan-layar). Gravitasi = `accelerationIncludingGravity` dihaluskan 0.15 s; TANDA-nya dipelajari dari
+    sensor (`upAlongScreen`: OS memutar layar mengikuti HP → selama HP tidak datar sumbu atas-layar condong ke atas dunia → tanda komponen
+    = konvensi browser; suara ±30, tebakan awal `upPrior` iPhone −1 / lainnya +1 (spesifikasi)); tanpa data gravitasi → lokal. Zona mati
+    lembut 0.03 rad/s, penghalus 12 ms, langkah ≤ 50 ms (tab kembali dari latar tidak melompat), kalibrasi bias ±1 s; mode Mati / Saat ADS
+    (bawaan) / Selalu, sensitivitas tanpa optik & saat ADS (ikut zoom), balik X/Y, indikator langsung + status "layar N° · ikut badan" +
+    petunjuk cek arah di Pengaturan. iPhone: izin `DeviceMotionEvent.requestPermission` diminta dari ketukan (Main Cepat / Main / room /
+    Lanjut → `Game.mobileGesture`) & hanya HTTPS; Android langsung jalan.
   - Aim assist `game/aimAssist.ts` (murni): sasaran HANYA bot/dummy musuh (`Game.collectBots`: offline = AI non-remote + dummy Latihan,
     online = `NetStart.ents[].bot` — pemain manusia tidak pernah jadi sasaran, juga di room campur; pemain yang AFK dimainkan bot tetap
     bukan sasaran), kerucut 4.5° × (FOV kamera / FOV setelan), ≤ 75 u, harus terlihat (LOS); bidikan diperlambat sampai × 0.62 di tengah
@@ -441,9 +453,13 @@
     bidik / tembak sampai host, posisi sama 0.000 u, 0 koreksi prediksi, aim assist teman hanya 8 bot — host manusia tidak); PC tidak
     berubah 8/8; regresi TDM bot (0 macet) & Bomb online 8/8; 0 error konsol. Skrip lokal (scratchpad, bisa hilang): pw/mobile_check.js
     [android|ios] [map], mobile_ios.js, mobile_small.js, mobile_online.js, mobile_pc.js. Dijaga tests/mobile.test.ts.
-  - Belum diuji di HP sungguhan (pengguna punya Android + iPhone): arah / tanda gyro per platform (kode mengikuti spesifikasi W3C; ada
-    saklar balik X/Y + indikator), gyro iPhone butuh HTTPS (situs live / preview Vercel, bukan dev server LAN), performa GPU & panas HP,
-    memori tab Safari, data seluler (NAT) butuh TURN (belum dipasang) → HP sebaiknya jadi teman, bukan host.
+  - HP sungguhan (pengguna punya Android + iPhone): iPhone 2026-11-30 → sumbu gyro salah (lihat Gyro di atas), diperbaiki; emulasi
+    sesudahnya: Android (window.orientation 90, gravitasi spesifikasi, HP miring 30°) putar badan → Δyaw 0.505 / Δpitch 0.000 rad,
+    mengangguk → Δpitch 0.545; iPhone (window.orientation −90 + screen.orientation.angle 90 terbalik + gravitasi terbalik) mengangguk →
+    naik saja, putar badan → kiri saja, tanda gravitasi dipelajari −1. Video review pengguna dianalisa dengan ffmpeg (lembar kontak frame
+    bertanda waktu + korelasi fase gerak gambar per frame — skrip lokal scratchpad video/motion.py). Belum: konfirmasi ulang di HP
+    sesudah perbaikan, performa GPU & panas HP, memori tab Safari, data seluler (NAT) butuh TURN (belum dipasang) → HP sebaiknya jadi
+    teman, bukan host. Safari biasa (bukan Layar Utama) memakan ±¼ tinggi layar untuk bar alamat + tab.
 
 - Main Bareng / room (permintaan pengguna: kumpul teman dalam 1 lobby, 5v5, slot kosong diisi bot) + ONLINE (disetujui pengguna: stack
   100% gratis — WebRTC host–client P2P, signaling Supabase Realtime, frontend Vercel, TURN opsional; GDD §1 menyebut WebSocket —
@@ -1147,7 +1163,7 @@
 
 ## Status
 - Fase selesai: 0–8 (MVP lengkap) + fitur pasca-MVP di atas.
-- Verifikasi otomatis: 643 test Vitest / 40 file (test vector §16.1, validator map/nav v2 + spawn 2 lantai + atap ruang bawah, rebind/settings/
+- Verifikasi otomatis: 650 test Vitest / 40 file (test vector §16.1, validator map/nav v2 + spawn 2 lantai + atap ruang bawah, rebind/settings/
   Eliminasi/medali, garis bidik ADS, tempo gerak/pegas/arah langkah, slot senjata/migrasi tombol/pisau/buang-ambil, keyframe pisau, kunci mouse/alt-tab/controller, crosshair kustom, bake cahaya,
   kehalusan frame/interpolasi fisika/material viewmodel, resolusi dinamis sadar refresh/batas FPS, room/lobby, codec jaringan/antrean
   perintah/interpolasi/validasi pesan host, multi-map (tests/maps.test.ts: tiap MapDef), Steel Yard (tests/steelyard.test.ts, Rapier:
@@ -1178,9 +1194,11 @@
   zona (A beratap), jarak tempuh, nav (es di bawah geladak dipisah lantai), garis pandang spawn = 0, pohon Natal memotong garis tengah,
   tiap pita sungai terhalang, permukaan salju/es (tests/lonceng.test.ts), Bomb Mission di 3 map + "Acak" bom (tests/bombMission.test.ts), optimasi render identik piksel: kotak
   kotor peta bayangan, culling pelempar konservatif (1500 posisi acak vs kebenaran kasar), proksi depth prepass & kunci program,
-  pola shader ekor pasca-proses gabungan (tests/renderOpt.test.ts), mode HP: joystick / lari / kunci lari, gyro → arah bidik di semua
-  orientasi layar, Gyro tiruan (izin iPhone / integrasi / jeda / kalibrasi), tata letak tombol, deteksi perangkat, aim assist, setelan,
-  tanda 📱 room (tests/mobile.test.ts)) hijau;
+  pola shader ekor pasca-proses gabungan (tests/renderOpt.test.ts), mode HP: joystick / lari / kunci lari, gyro: sumbu rotationRate
+  sesuai spesifikasi (regresi video iPhone: mengangguk = atas-bawah saja, putar = kiri-kanan saja), semua orientasi layar, ruang pemain
+  (HP tegak/miring/datar, setir), tanda gravitasi dipelajari (spesifikasi & terbalik), window.orientation menang atas
+  screen.orientation.angle, Gyro tiruan (izin iPhone / integrasi / jeda / kalibrasi), tata letak tombol, deteksi perangkat, aim assist,
+  setelan, tanda 📱 room (tests/mobile.test.ts)) hijau;
   typecheck & build hijau;
   di browser (slot senjata): 1/2/3/Q/scroll, tebas 45 & tusuk belakang membunuh dummy, lari pisau 8.91/12.62 u/s (×1.10), buang → jatuh &
   diam di lantai, ambil/tukar menjaga isi magazine, musuh tidak bisa mengambil, respawn kembali ke loadout pilihan, bot granat tetap normal;

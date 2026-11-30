@@ -31,19 +31,58 @@ export function normAngle(a: number): number {
   return Number.isFinite(r) ? r : 0;
 }
 
+const Q0 = { c: 1, s: 0 }, Q90 = { c: 0, s: 1 }, Q180 = { c: -1, s: 0 }, Q270 = { c: 0, s: -1 };
+/** cos/sin TEPAT untuk sudut layar kelipatan 90° (tanpa sisa 6e-17 dari Math.cos(π/2)). */
+function quarter(angleDeg: number): { c: number; s: number } {
+  switch (normAngle(angleDeg)) { case 90: return Q90; case 180: return Q180; case 270: return Q270; default: return Q0; }
+}
+
+export interface Look { yaw: number; pitch: number }
+
 /**
- * Gyro → kecepatan bidik (rad/s). rotationRate (derajat/detik, sumbu perangkat potret): beta = sumbu X (kanan), gamma = sumbu Y
- * (atas), alpha = sumbu Z (keluar layar). Layar diputar `angle` derajat berlawanan jarum jam (screen.orientation.angle):
- * sumbu kanan-layar = (cos θ, −sin θ), atas-layar = (sin θ, cos θ) dalam koordinat perangkat.
- *  - yaw  = putaran pada sumbu ATAS layar (HP diputar ke kiri seperti memutar kamera → pandangan ke kiri = yaw positif, sama dengan
- *           konvensi game: yaw bertambah = menoleh kiri);
- *  - pitch = putaran pada sumbu KANAN layar (tepi atas HP dimiringkan ke arah pemain = kamera menengadah = pitch positif).
+ * Gyro → kecepatan bidik (rad/s), sumbu LOKAL HP. rotationRate (°/s) dalam koordinat perangkat potret (X kanan, Y atas, Z keluar
+ * layar) menurut spesifikasi W3C yang berlaku DAN implementasi Safari/Chrome: alpha = sumbu X, beta = sumbu Y, gamma = sumbu Z.
+ * Deskripsi lama (MDN: alpha = Z, beta = X, gamma = Y) SALAH untuk browser sekarang — laporan pengguna 2026-11-30 (video iPhone):
+ * HP dimiringkan atas-bawah → pandangan kiri-kanan, HP diputar kiri-kanan → diam.
+ * Layar diputar `angle`° berlawanan jarum jam (window.orientation 90 = HP diputar ke kiri): atas-layar = (sin θ, cos θ),
+ * kanan-layar = (cos θ, −sin θ) dalam X/Y perangkat.
+ *  - yaw   = putaran pada sumbu ATAS layar (aturan tangan kanan: HP diputar ke kiri = positif = menoleh kiri, konvensi game);
+ *  - pitch = putaran pada sumbu KANAN layar (tepi atas HP dimiringkan ke arah pemain = menengadah = positif);
+ *  - gamma (diputar seperti setir) tidak dipakai di mode lokal.
  */
-export function gyroToLook(alphaDeg: number, betaDeg: number, gammaDeg: number, angleDeg: number): { yaw: number; pitch: number } {
-  void alphaDeg;
-  const th = normAngle(angleDeg) * D2R, c = Math.cos(th), s = Math.sin(th);
-  const right = betaDeg * c - gammaDeg * s, up = betaDeg * s + gammaDeg * c;
-  return { yaw: up * D2R, pitch: right * D2R };
+export function gyroToLook(alphaDeg: number, betaDeg: number, gammaDeg: number, angleDeg: number, out: Look = { yaw: 0, pitch: 0 }): Look {
+  void gammaDeg;
+  const q = quarter(angleDeg);
+  out.yaw = (alphaDeg * q.s + betaDeg * q.c) * D2R;
+  out.pitch = (alphaDeg * q.c - betaDeg * q.s) * D2R;
+  return out;
+}
+
+/**
+ * Gyro "ruang pemain" (player space — GyroWiki / JoyShockMapper): kiri-kanan = putaran terhadap sumbu TEGAK dunia (dari gravitasi),
+ * diambil dari gabungan sumbu atas-layar & sumbu keluar-layar → HP boleh dipegang tegak, miring ke belakang, atau hampir datar, dan
+ * memutar badan/HP tetap memutar pandangan penuh (360°). Besarnya = putaran lokal yaw+roll, dibatasi `relax` × komponen dunia
+ * (≈ √2: putaran yang sedikit miring tetap penuh); atas-bawah = putaran sumbu kanan-layar (lokal).
+ * upX/upY/upZ = arah ATAS dunia dalam koordinat perangkat (vektor satuan, tanda sudah benar — lihat Gyro.upSign).
+ */
+export function gyroPlayerLook(alphaDeg: number, betaDeg: number, gammaDeg: number, upX: number, upY: number, upZ: number,
+  angleDeg: number, relax: number, out: Look = { yaw: 0, pitch: 0 }): Look {
+  const q = quarter(angleDeg);
+  const wU = alphaDeg * q.s + betaDeg * q.c, wR = alphaDeg * q.c - betaDeg * q.s;
+  const world = wU * (upX * q.s + upY * q.c) + gammaDeg * upZ;
+  out.yaw = Math.sign(world) * Math.min(Math.abs(world) * relax, Math.hypot(wU, gammaDeg)) * D2R;
+  out.pitch = wR * D2R;
+  return out;
+}
+
+/**
+ * Komponen vektor gravitasi satuan (nx, ny) pada sumbu ATAS layar. OS memutar layar mengikuti HP, jadi selama HP tidak datar sumbu
+ * atas-layar selalu condong ke ATAS dunia → tanda komponen ini = konvensi tanda `accelerationIncludingGravity` browser itu
+ * (spesifikasi: menunjuk ke atas saat diam; sebagian browser terbalik). Dipakai Gyro untuk mempelajari tanda gravitasi.
+ */
+export function upAlongScreen(nx: number, ny: number, angleDeg: number): number {
+  const q = quarter(angleDeg);
+  return nx * q.s + ny * q.c;
 }
 
 /** Zona mati lembut untuk kecepatan sudut (rad/s): di bawah `dead` = 0, lalu naik mulus (tanpa lompatan di tepi zona). */

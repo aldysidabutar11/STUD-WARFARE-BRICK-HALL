@@ -50,7 +50,8 @@ export interface MenuApi {
   mobile(): boolean;
   device(): { ios: boolean; android: boolean; standalone: boolean; vibrate: boolean };
   /** Gyroscope: keadaan (izin/sensor) + laju terakhir (rad/s); mulai/minta izin (dari ketukan); kalibrasi (HP diam ±1 s). */
-  gyroInfo(): { state: string; available: boolean; yaw: number; pitch: number; needsPermission: boolean };
+  gyroInfo(): { state: string; available: boolean; yaw: number; pitch: number; needsPermission: boolean; angle: number; grav: boolean;
+    space: string };
   gyroStart(): Promise<void>;
   gyroCalibrate(): Promise<boolean>;
   /** Editor tata letak tombol sentuh; done() setelah disimpan / dibatalkan. */
@@ -800,6 +801,7 @@ export class Menus {
         ${sel('mobileMode', 'Mode tampilan', [['auto', 'Otomatis (HP terdeteksi)'], ['on', 'HP (kontrol sentuh)'], ['off', 'PC (mouse & keyboard)']])}
         ${rng('touchSens', 'Sensitivitas geser layar', 0.2, 3, 0.05)}
         ${sel('gyroMode', 'Gyroscope — putar/miringkan HP untuk membidik', [['off', 'Mati'], ['ads', 'Hanya saat ADS'], ['always', 'Selalu']])}
+        ${sel('gyroSpace', 'Arah putar kiri-kanan', [['player', 'Ikut badan (disarankan) — HP tegak, miring, atau datar'], ['local', 'Ikut sumbu HP']])}
         ${rng('gyroSens', 'Sensitivitas gyro (tanpa optik, ×1 = HP diputar 10° → pandangan 10°)', 0.2, 4, 0.05)}
         ${rng('gyroAdsSens', 'Sensitivitas gyro saat ADS (ikut zoom optik)', 0.2, 4, 0.05)}
         ${onOff('gyroInvertX', 'Balik arah gyro kiri/kanan')}
@@ -807,6 +809,7 @@ export class Menus {
         <div class="set-row gyro-row"><span>Status gyro</span><span class="gyro-wrap"><span class="gyro-st" data-gyro-st>—</span>
           <button data-a="gstart">Aktifkan gyro</button><button data-a="gcal">Kalibrasi</button></span><span></span></div>
         <div class="gyro-meter" data-gyro-meter><i></i></div>
+        <div class="note">Cek arah: putar HP ke kiri → titik ke kiri; miringkan tepi atas HP ke arahmu → titik naik. Terbalik? pakai Balik arah.</div>
         ${onOff('aimAssist', 'Aim assist — HANYA terhadap bot (tidak pernah terhadap pemain)')}
         ${onOff('fireLeft', 'Tombol TEMBAK kedua di kiri')}
         ${onOff('tapAds', 'Ketuk dekat crosshair = ADS')}
@@ -975,7 +978,10 @@ export class Menus {
       if (bStart) bStart.style.display = g.state === 'on' || g.state === 'unsupported' || g.state === 'requesting' ? 'none' : '';
       if (bCal) bCal.style.display = g.state === 'on' ? '' : 'none';
       if (calib) return true;
-      st.textContent = g.state === 'on' ? (g.available ? 'Aktif ✔' : 'Menunggu sensor… (HP tanpa gyro?)') : (NAME[g.state] ?? g.state);
+      st.textContent = g.state === 'on'
+        ? (g.available ? `Aktif ✔ · layar ${g.angle}°${g.space === 'player' ? (g.grav ? ' · ikut badan' : ' · tanpa gravitasi → sumbu HP') : ''}`
+          : 'Menunggu sensor… (HP tanpa gyro?)')
+        : (NAME[g.state] ?? g.state);
       if (meter) meter.style.transform = `translate(${Math.max(-40, Math.min(40, -g.yaw * 25)).toFixed(1)}px, ${Math.max(-12, Math.min(12, -g.pitch * 25)).toFixed(1)}px)`;
       return true;
     };
