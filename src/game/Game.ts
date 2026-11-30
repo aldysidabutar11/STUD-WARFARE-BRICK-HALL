@@ -648,6 +648,8 @@ export class Game {
       ctx.grenades?.clear(); ctx.drops?.clear(); ctx.vfx?.clear(); ctx.deathFx?.clear();
       ctx.props.dispose();
       ctx.breakables.unload();
+      engine.shadowCache.setStatic(null);
+      engine.prepass.clear();
       ctx.map.dispose();
       if (ctx.directors) for (const d of Object.values(ctx.directors)) d.reset();
     }
@@ -658,6 +660,10 @@ export class Game {
     sc.background = new THREE.Color(A.background);           // builder luar ruang boleh menggantinya (langit)
     this.fog.color.setHex(A.fogColor); this.fog.density = A.fogDensity;
     ctx.map = def.build(sc, engine.preset, this.settings.preset, engine.maxAnisotropy);
+    engine.shadowCache.setStatic(ctx.map.group);              // isi grup map statis → bayangannya digambar sekali (ShadowCache)
+    // proksi kedalaman mesh opaque map (DepthPrepass) — hanya preset PBR: di LOW shader Lambert murah → prepass justru rugi
+    // (terukur LOW GPU 1.24 → 1.41 ms; MEDIUM 5.08 → 3.61 ms)
+    if (engine.gfx.pbr) engine.prepass.setup(ctx.map.group);
     ctx.props = new Props(sc, ctx.map.shelves, engine.preset.shadowMap > 0, def.props);
     ctx.breakables.load(def.breakables ?? [], ctx.map.group, engine.gfx.pbr);
     physics.world.step(); // query pipeline Rapier baru valid setelah step pertama
@@ -1908,6 +1914,7 @@ export class Game {
     this.arc.prepareWarm(true);
     this.engine.warmup(ctx.entities.map(e => e.char.debrisMaterial));
     this.arc.prepareWarm(false);
+    if (ctx.map) this.engine.verifyPost();                    // ekor pasca-proses gabungan dipakai hanya bila identik di perangkat ini
   }
 
   private setLoadout(lo: Loadout, v: Variant) {

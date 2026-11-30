@@ -7,6 +7,8 @@ import { XCFG } from '../config/extraConfig';
 import { DynamicResolution } from './DynamicResolution';
 import { FramePacing } from './FramePacing';
 import { GpuTimer } from './GpuTimer';
+import { ShadowCache } from './ShadowCache';
+import { DepthPrepass } from './DepthPrepass';
 
 /** Geometri kecil (posisi + normal + uv) untuk mengompilasi material yang belum punya mesh di scene. */
 const WARM_GEO = new THREE.BoxGeometry(0.01, 0.01, 0.01);
@@ -27,6 +29,10 @@ export class Engine {
   readonly pacing = new FramePacing();
   /** Waktu GPU per frame (query timer WebGL2) — aktif saat dibutuhkan. */
   readonly gpu: GpuTimer;
+  /** Peta bayangan: isi map statis digambar sekali, tiap frame hanya benda bergerak (gambar identik). */
+  readonly shadowCache: ShadowCache;
+  /** Depth prepass geometri statis map: tiap piksel dunia dihitung shader sekali (gambar identik). */
+  readonly prepass = new DepthPrepass();
   showViewmodel = false;
   /** Konteks WebGL hilang (GPU di-reset / driver / memori): render & warmup dilewati, simulasi tetap jalan. */
   contextLost = false;
@@ -47,6 +53,7 @@ export class Engine {
     this.renderer.info.autoReset = false;
     this.renderer.shadowMap.enabled = this.preset.shadowMap > 0;
     this.renderer.shadowMap.type = THREE.PCFShadowMap; // PCFSoftShadowMap deprecated sejak r186
+    this.shadowCache = new ShadowCache(this.renderer);
     this.maxAnisotropy = Math.min(this.preset.anisotropy, this.renderer.capabilities.getMaxAnisotropy());
     this.gpu = new GpuTimer(this.renderer.getContext() as WebGL2RenderingContext);
     this.camera = new THREE.PerspectiveCamera(CFG.camera.baseFov, innerWidth / innerHeight, CFG.camera.near, CFG.camera.far);
@@ -56,7 +63,7 @@ export class Engine {
     this.dynRes = new DynamicResolution(this.renderer, this.preset, this.pacing, this.gpu);
     this.resize();
     if (this.gfx.post) this.post = new PostFX(this.renderer, this.scene, this.camera, this.vmScene, this.vmCamera,
-      { samples: this.gfx.ssao && this.preset.antialias ? 4 : 0, fxaa: !this.gfx.ssao, bloom: this.gfx.bloom, ssao: this.gfx.ssao });
+      { samples: this.gfx.ssao && this.preset.antialias ? 4 : 0, fxaa: !this.gfx.ssao, bloom: this.gfx.bloom, ssao: this.gfx.ssao, prepass: this.prepass });
     addEventListener('resize', () => this.resize());
     // Konteks pulih → dipulihkan DI TEMPAT (three.js membangun ulang state GL-nya sendiri di listener yang terpasang lebih dulu;
     // Game menangkap ulang peta lingkungan & mengompilasi ulang shader). Dulu → location.reload(): bila terjadi di HOST, room &
@@ -65,6 +72,7 @@ export class Engine {
     canvas.addEventListener('webglcontextrestored', () => {
       this.contextLost = false;
       this.gpu.restore(this.renderer.getContext() as WebGL2RenderingContext);
+      this.shadowCache.install();   // three membuat WebGLShadowMap baru saat konteks pulih; cache lama hilang bersama konteks
       this.onContextRestored?.();
     });
   }
@@ -97,10 +105,18 @@ export class Engine {
     r.setRenderTarget(prev);
   }
 
+  /** Uji sekali per perangkat (saat memuat map): ekor pasca-proses gabungan identik dengan pass terpisah? (PostFX.selfTest) */
+  verifyPost() {
+    if (this.contextLost || !this.post || this.post.mergedOk !== null) return;
+    this.post.selfTest(false);
+  }
+
   render() {
     if (this.contextLost) return;
     const r = this.renderer;
     r.info.reset();
+    this.shadowCache.beginFrame();
+    this.prepass.sync();
     this.gpu.begin();
     if (this.post) this.post.render(this.showViewmodel);
     else {

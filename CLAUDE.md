@@ -350,6 +350,49 @@
   - Overlay F3: refresh layar (`core/FramePacing.ts`, median frame tepat waktu), % tepat waktu, 1% low, GPU ms (`core/GpuTimer.ts`,
     EXT_disjoint_timer_query_webgl2, aktif hanya saat overlay terbuka), CPU ms, grafik interval frame (hijau/kuning/merah).
 
+- Optimasi render IDENTIK PIKSEL (permintaan pengguna 2026-11-30: "grafik yang sudah bagus dibuat lebih efisien tanpa mengurangi
+  sedikit pun kualitas tampilan" — HIGH di laptop sendiri 60–70 FPS ingin 90 stabil, laptop teman RTX 5060 ULTRA "cuma" 90–100;
+  syarat pengguna: 0 piksel berbeda, langkah yang tidak bisa dibuat identik DIBUANG). Profil awal HIGH 1717×965 (Iris Xe): GPU ±9.5 ms
+  (scene dunia ±3.5–5 dengan overdraw 1.6–2.8× per piksel, bayangan 1.8–2.8, FXAA 1.1–1.25, OutputPass 0.7, grading 0.46, bloom 0.4)
+  + CPU ±3 ms — di Chrome CPU lalu GPU berurutan per vsync, jadi 90 Hz butuh CPU + GPU ≤ 11.1 ms.
+  - `core/ShadowCache.ts` (dipasang di `renderer.shadowMap.render`): isi `ctx.map.group` digambar SEKALI ke peta bayangan lalu
+    kedalamannya disalin ke target cache; tiap frame hanya petak (32 texel) yang frame sebelumnya ditimpa benda bergerak dikembalikan
+    (blit kedalaman = salinan mentah) lalu benda di luar grup map digambar tanpa clear. Peta = kedalaman MINIMUM semua fragmen (uji ≤,
+    tanpa blending) → urutan tak berpengaruh → isi identik. Pelempar dinamis yang bayangannya mustahil terlihat dilewati: bola disapu
+    searah cahaya sampai di bawah penerima terendah map, diperlebar radius PCF + normalBias + 0.5 u, diuji terhadap frustum kamera
+    yang sedang dirender. Render kedua scene yang sama dalam satu frame (pass normal GTAO ULTRA) tidak memperbarui peta lagi (three
+    asli menggambarnya ulang — ULTRA dulu 2× per frame). Pasang ulang saat konteks WebGL pulih (three membuat WebGLShadowMap baru).
+  - `core/DepthPrepass.ts`: tiap mesh opaque grup map (Standard/Lambert/Phong/Basic, tanpa transparan/alphaTest/onBeforeRender/
+    renderOrder) mendapat PROKSI kedalaman (renderOrder −1e5, colorWrite false) bermaterial KLON yang memakai PROGRAM SHADER YANG SAMA
+    (onBeforeCompile & kunci cache sama) → kedalaman identik bit per bit di GPU mana pun; klon keluar di baris pertama main() lewat
+    uniform `uZPre` (asli false, klon true — WAJIB ada di uniform tiap material: program dipakai bersama, nilai uniform per program).
+    Pass warna tetap urutan & keadaan asli (uji ≤): hanya fragmen terdepan lolos early-z → tiap piksel dunia dihitung sekali; fragmen
+    berkedalaman persis sama tetap "yang terakhir digambar menang" seperti tanpa prepass. Hanya preset PBR (LOW: shader Lambert murah →
+    prepass rugi, terukur 1.24 → 1.41 ms). Proksi ikut visibilitas/layer mesh asli tiap frame, disembunyikan selama pass normal GTAO.
+    Material yang dipakai ulang antar-muat tidak dibungkus dua kali (WeakMap; suntikan ganda = shader gagal kompilasi).
+  - `core/PostFX.ts`: grading digabung ke pass sebelumnya (HIGH: FXAA, ULTRA: OutputPass versi GLSL ES 3.00) dengan penyimpanan
+    target HalfFloat ditiru (`swF16` = packHalf2x16). Pembulatan = urusan perangkat keras → `selfTest()` (Engine.verifyPost, sekali saat
+    memuat map) menjalankan ekor terpisah & gabungan dari buffer yang SAMA ke kanvas (diisi warna penanda dulu: shader gagal kompilasi
+    pasti terdeteksi) → gabungan dipakai HANYA bila identik di perangkat itu (Iris Xe: lolos HIGH & ULTRA). Uji negatif: saturasi
+    digeser 0.2% → 54–67 ribu byte beda → ditolak.
+  - DICOBA & DIBUANG (tidak identik): urut segitiga depan→belakang per arah kamera (hemat 0.1–1.4 ms, tapi 47–846 byte beda di titik
+    z-fighting); format HDR lebih kecil R11G11B10 / SSAO setengah resolusi / upscaler (mengubah gambar — tidak dikerjakan).
+  - ATURAN untuk pekerjaan berikutnya: (1) semua yang ada di `ctx.map.group` dianggap STATIS untuk bayangan & prepass — benda map yang
+    bergerak/berganti visibilitas & melempar bayangan harus di luar grup map, atau panggil `engine.shadowCache.invalidate()`; mesh opaque
+    map yang bergerak harus punya onBeforeRender/renderOrder ≠ 0 (otomatis dikecualikan prepass). (2) Ubah GradeShader → samakan
+    `GRADE_GLSL` (kalau tidak, selfTest gagal → kembali ke pass terpisah, optimasi hilang tanpa merusak gambar). (3) Uji identik:
+    A/B kanvas byte per byte pada frame & waktu yang sama (performance.now dibekukan), optimasi nyala vs mati
+    (`DepthPrepass.testRestorePrograms` = program shader asli tanpa suntikan).
+  - Terukur (Playwright, Iris Xe, TDM 10 bot, rata 6 map): HIGH 1717×965 GPU 9.57 → 5.85 ms (−39%, p90 ±10.6 → ±6.1), CPU 3.0 → 2.75 ms,
+    draw call ±160 → ±115; MEDIUM 5.0 → 3.4 ms; ULTRA 1280×720 35.4 → 19.0 ms (−46%), CPU 6.2 → 4.7 ms; LOW tetap. FPS nyata (rAF 90 Hz,
+    resolusi dinamis aktif): asli bertahan 90 FPS hanya dengan skala 0.7 (1920×1200) / 0.8 (1717×965) → kini 0.9–1.0 (gambar lebih tajam
+    pada 90 FPS yang sama). Identik: A/B 144/144 (4 preset × 6 map × 6 sudut, semua optimasi vs asli), kedalaman peta bayangan 36/36
+    texel-per-texel, culling adversarial 32/32 + 32/32 (kontrol negatif tanpa sapuan: 12/16 beda), killcam (termasuk lensa 4×) 6/6,
+    setelah konteks WebGL pulih 0 beda; ganti map 2 putaran: geometri/tekstur stabil; online 8/8; TDM bot 0 macet; 0 error konsol.
+    Skrip lokal (scratchpad, bisa hilang): pw/ab_check.js (flag shadow|prepass|strict|post|all|neg), depth_check.js, ab_ring.js,
+    ab_target.js (± neg), perf_prof.js (GPU per pass), perf_parts.js (atribusi + profil CPU), perf_ab.js, pass_time.js, overdraw.js,
+    fps_real.js, opt_robust.js, kc_ab.js, post_neg.js. Dijaga tests/renderOpt.test.ts.
+
 - Main Bareng / room (permintaan pengguna: kumpul teman dalam 1 lobby, 5v5, slot kosong diisi bot) + ONLINE (disetujui pengguna: stack
   100% gratis — WebRTC host–client P2P, signaling Supabase Realtime, frontend Vercel, TURN opsional; GDD §1 menyebut WebSocket —
   menyimpang karena syarat gratis tanpa server game). Akun Supabase/Vercel milik pengguna: JANGAN membuat/menyambung akun sendiri.
@@ -1052,7 +1095,7 @@
 
 ## Status
 - Fase selesai: 0–8 (MVP lengkap) + fitur pasca-MVP di atas.
-- Verifikasi otomatis: 609 test Vitest / 38 file (test vector §16.1, validator map/nav v2 + spawn 2 lantai + atap ruang bawah, rebind/settings/
+- Verifikasi otomatis: 619 test Vitest / 39 file (test vector §16.1, validator map/nav v2 + spawn 2 lantai + atap ruang bawah, rebind/settings/
   Eliminasi/medali, garis bidik ADS, tempo gerak/pegas/arah langkah, slot senjata/migrasi tombol/pisau/buang-ambil, keyframe pisau, kunci mouse/alt-tab/controller, crosshair kustom, bake cahaya,
   kehalusan frame/interpolasi fisika/material viewmodel, resolusi dinamis sadar refresh/batas FPS, room/lobby, codec jaringan/antrean
   perintah/interpolasi/validasi pesan host, multi-map (tests/maps.test.ts: tiap MapDef), Steel Yard (tests/steelyard.test.ts, Rapier:
@@ -1081,7 +1124,9 @@
   spawn = 0 (node + grid 2 u), permukaan air (tests/arunika.test.ts), Lembah Lonceng: balok tanpa tumpang-tindih, pita cover relatif
   4 lantai (sungai −3 / tanah / panggung / geladak), tepi parit + langkan = 4.0, ramp & tangga, kolong jembatan ≥ 5.5 di atas es, spawn &
   zona (A beratap), jarak tempuh, nav (es di bawah geladak dipisah lantai), garis pandang spawn = 0, pohon Natal memotong garis tengah,
-  tiap pita sungai terhalang, permukaan salju/es (tests/lonceng.test.ts), Bomb Mission di 3 map + "Acak" bom (tests/bombMission.test.ts)) hijau;
+  tiap pita sungai terhalang, permukaan salju/es (tests/lonceng.test.ts), Bomb Mission di 3 map + "Acak" bom (tests/bombMission.test.ts), optimasi render identik piksel: kotak
+  kotor peta bayangan, culling pelempar konservatif (1500 posisi acak vs kebenaran kasar), proksi depth prepass & kunci program,
+  pola shader ekor pasca-proses gabungan (tests/renderOpt.test.ts)) hijau;
   typecheck & build hijau;
   di browser (slot senjata): 1/2/3/Q/scroll, tebas 45 & tusuk belakang membunuh dummy, lari pisau 8.91/12.62 u/s (×1.10), buang → jatuh &
   diam di lantai, ambil/tukar menjaga isi magazine, musuh tidak bisa mengambil, respawn kembali ke loadout pilihan, bot granat tetap normal;
