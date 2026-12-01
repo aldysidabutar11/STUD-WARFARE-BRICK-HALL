@@ -9,6 +9,8 @@ import { FramePacing } from './FramePacing';
 import { GpuTimer } from './GpuTimer';
 import { ShadowCache } from './ShadowCache';
 import { DepthPrepass } from './DepthPrepass';
+import { updateVisibleMatrices } from './SceneMatrices';
+import { opaqueSort } from './renderSort';
 
 /** Geometri kecil (posisi + normal + uv) untuk mengompilasi material yang belum punya mesh di scene. */
 const WARM_GEO = new THREE.BoxGeometry(0.01, 0.01, 0.01);
@@ -34,6 +36,9 @@ export class Engine {
   /** Depth prepass geometri statis map: tiap piksel dunia dihitung shader sekali (gambar identik). */
   readonly prepass = new DepthPrepass();
   showViewmodel = false;
+  /** Matriks dunia scene & viewmodel dihitung SEKALI per frame, hanya rantai yang terlihat (core/SceneMatrices; gambar identik).
+   *  false = setiap renderer.render menghitung ulang semua node seperti three.js asli (KHUSUS uji A/B). */
+  matrixOnce = true;
   /** Konteks WebGL hilang (GPU di-reset / driver / memori): render & warmup dilewati, simulasi tetap jalan. */
   contextLost = false;
   /** Dipanggil saat konteks hilang / pulih (Game: layar "Memulihkan grafis…", tangkap ulang peta lingkungan, kotak hitam). */
@@ -51,6 +56,8 @@ export class Engine {
     this.renderer.toneMappingExposure = XCFG.gfx.exposure;
     this.renderer.autoClear = false;
     this.renderer.info.autoReset = false;
+    // urutan opaque = bawaan three, plus kunci material virtual untuk bagian karakter bermaterial bersama (core/renderSort)
+    this.renderer.setOpaqueSort(opaqueSort);
     this.renderer.shadowMap.enabled = this.preset.shadowMap > 0;
     this.renderer.shadowMap.type = THREE.PCFShadowMap; // PCFSoftShadowMap deprecated sejak r186
     this.shadowCache = new ShadowCache(this.renderer);
@@ -116,13 +123,22 @@ export class Engine {
     const r = this.renderer;
     r.info.reset();
     this.shadowCache.beginFrame();
-    this.prepass.sync();
+    this.prepass.sync();   // visibilitas proksi depth prepass dulu → matriksnya ikut dihitung di bawah
+    // matriks dunia sekali per frame (rantai terlihat saja); render-render frame ini (pass scene, pass normal GTAO ULTRA, viewmodel)
+    // tidak menghitungnya ulang. Tidak ada yang menggeser objek di antaranya (onBeforeRender yang memutar mesh — rotor Apex —
+    // memperbarui matrixWorld-nya sendiri).
+    const once = this.matrixOnce, S = this.scene, V = this.vmScene;
+    if (once) { updateVisibleMatrices(S); updateVisibleMatrices(V); S.matrixWorldAutoUpdate = false; V.matrixWorldAutoUpdate = false; }
     this.gpu.begin();
-    if (this.post) this.post.render(this.showViewmodel);
-    else {
-      r.clear();
-      r.render(this.scene, this.camera);
-      if (this.showViewmodel) { r.clearDepth(); r.render(this.vmScene, this.vmCamera); }
+    try {
+      if (this.post) this.post.render(this.showViewmodel);
+      else {
+        r.clear();
+        r.render(S, this.camera);
+        if (this.showViewmodel) { r.clearDepth(); r.render(V, this.vmCamera); }
+      }
+    } finally {
+      if (once) { S.matrixWorldAutoUpdate = true; V.matrixWorldAutoUpdate = true; }
     }
     this.gpu.end();
   }

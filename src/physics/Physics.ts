@@ -10,6 +10,16 @@ export { RAPIER };
 
 export interface V3 { x: number; y: number; z: number }
 
+/** Langkah world (lihat PhysicsWorld.step). fast = pipeline Rapier tanpa pemetaan ulang O(n); mengembalikan true bila pemetaan penuh
+ *  tetap dijalankan (soft body / isi set wasm ≠ peta JS — mestinya tidak pernah di game ini). */
+export function stepWorld(w: RAPIER.World, fast: boolean): boolean {
+  if (!fast || w.softBodies.len() > 0) { w.step(); return true; }
+  w.physicsPipeline.step(w.gravity, w.integrationParameters, w.islands, w.broadPhase, w.narrowPhase, w.bodies, w.colliders,
+    w.softBodies, w.impulseJoints, w.multibodyJoints, w.ccdSolver);
+  if (w.colliders.raw.len() !== w.colliders.len() || w.bodies.raw.len() !== w.bodies.len()) { w.mapNewSoftBodies(); return true; }
+  return false;
+}
+
 class PhysicsWorld {
   world!: RAPIER.World;
   /** Collider lantai aula Brick Hall (langkah kaki 'tile'); −1 = tidak ada (map lain memakai surfaceAt map aktif). */
@@ -26,6 +36,19 @@ class PhysicsWorld {
     this.ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
     this.ball = new RAPIER.Ball(CFG.camera.springRadius);
   }
+
+  /** false = selalu world.step() asli (uji A/B; konsol: `physics.fastStep = false`). */
+  fastStep = true;
+
+  /**
+   * Satu langkah simulasi (fixed step 60 Hz). Hasil simulasi SAMA PERSIS dengan world.step(): World.step Rapier 0.21 = pipeline
+   * fisika lalu `mapNewSoftBodies()` — pemetaan ulang pembungkus JS untuk benda yang dibuat/dihapus MESIN sendiri selama langkah
+   * (sobekan soft body). Game ini tanpa soft body: semua body/collider dibuat & dihapus lewat API JS yang memperbarui petanya
+   * sendiri, jadi pemetaan itu tidak mengubah apa pun — tapi biayanya O(jumlah collider) per langkah (callback wasm→JS per collider
+   * + getAll() + contains() per pembungkus; terukur Lembah Lonceng 1373 collider: ±0.29 ms per langkah). Pengaman O(1): jumlah isi
+   * set wasm ≠ peta JS (atau ada soft body) → pemetaan penuh Rapier tetap dijalankan.
+   */
+  step() { stepWorld(this.world, this.fastStep); }
 
   /** Raycast ke STATIC (atau grup lain). Mengembalikan jarak tumbukan atau -1. */
   raycast(o: V3, d: V3, max: number, groups: number = QUERY.LOS): number {

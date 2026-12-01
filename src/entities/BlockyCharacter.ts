@@ -103,6 +103,17 @@ export class BlockyCharacter {
   /** Tampilan per bagian (anak hitbox, bingkai lokal sama). */
   readonly visuals = {} as Record<PartKey, THREE.Mesh>;
   readonly mats = {} as Record<PartKey, THREE.MeshLambertMaterial>;
+  /**
+   * Material bersama ketujuh bagian tampilan (atlas, probe, topeng menyala & emisi sama). Dulu tiap bagian selalu memakai materialnya
+   * sendiri → pergantian material di SETIAP bagian di pass warna & pass bayangan; three.js me-refresh & mengunggah ulang semua
+   * uniform material tiap ganti material (terukur HIGH Lembah Lonceng, 10 karakter: 65 dari 72 draw bayangan & ±60 draw warna
+   * berganti material → kini 24 & ±12; JS per frame −0.35 ms HIGH / −0.58 ms ULTRA, Iris Xe). Kini hanya bagian yang sedang berkilat
+   * kena tembak memakai mats[bagian] (emisi putih) selama kilatnya; denyut perlindungan spawn = emisi material bersama. Uniform &
+   * program shader sama, urutan gambar dijaga userData.sortMatId (core/renderSort) → gambar identik byte per byte (uji A/B).
+   */
+  private readonly shared: THREE.MeshLambertMaterial;
+  /** false = material per bagian seperti dulu (KHUSUS uji A/B, lihat setShared). */
+  private shareMat = true;
   readonly hitboxes: THREE.Mesh[] = [];
   readonly colors = {} as Record<PartKey, number>;
   variant: Variant;
@@ -153,14 +164,17 @@ export class BlockyCharacter {
     this.variant = variant;
     this.glowU.value = art.glow ?? NO_GLOW;
     this.castShadow = castShadow;
+    this.shared = charMaterial(art.texture, this.probeU, this.glowU);
     for (const k of PART_KEYS) {
       const hb = new THREE.Mesh(g[k], HITBOX_MAT);
       hb.userData = { entityId, part: PART_HIT[k], key: k };
       this.parts[k] = hb;
       this.hitboxes.push(hb);
-      // material per karakter per bagian (kilat kena tembak / denyut perlindungan), atlas dipakai bersama
+      // material per karakter per bagian (kilat kena tembak), atlas dipakai bersama; tampilan normal = material bersama
       this.mats[k] = charMaterial(art.texture, this.probeU, this.glowU);
-      const v = new THREE.Mesh(art.parts[k], this.mats[k]);
+      const v = new THREE.Mesh(art.parts[k], this.shared);
+      // urutan gambar = seolah tetap memakai material per bagian (core/renderSort): bagian se-material tidak diurutkan menurut jarak
+      v.userData.sortMatId = (this.mats[k] as unknown as { id: number }).id;   // id: properti three (tidak ada di @types/three)
       v.castShadow = castShadow; v.receiveShadow = true;
       hb.add(v); this.visuals[k] = v;
       this.colors[k] = art.chip[k];
@@ -262,6 +276,7 @@ export class BlockyCharacter {
     this.variant = v;
     const art = characterArt(this.team, v);
     this.glowU.value = art.glow ?? NO_GLOW;
+    this.shared.map = art.texture; this.shared.needsUpdate = true;
     for (const k of PART_KEYS) {
       this.visuals[k].geometry = art.parts[k];
       this.mats[k].map = art.texture; this.mats[k].needsUpdate = true;
@@ -288,11 +303,24 @@ export class BlockyCharacter {
   }
 
   flash(part: PartKey) {
-    if (this.flashPart && this.flashPart !== part) this.mats[this.flashPart].emissive.setHex(0);
+    const prev = this.flashPart;
+    if (prev && prev !== part) this.mats[prev].emissive.setHex(0);
     this.flashPart = part; this.flashT = XCFG.vfx.hitFlash;
     this.mats[part].emissive.setHex(0xffffff);
+    if (prev !== part) this.syncMaterials();
     if (this.venny) this.venny.mat.emissive.setHex(0x8a8a8a);   // satu material: kilat lebih lembut
   }
+
+  /** Material tampilan tiap bagian: bagian yang berkilat = materialnya sendiri, sisanya material bersama (lihat `shared`). */
+  syncMaterials() {
+    for (const k of PART_KEYS) {
+      const m = this.shareMat && k !== this.flashPart ? this.shared : this.mats[k];
+      if (this.visuals[k].material !== m) this.visuals[k].material = m;
+    }
+  }
+
+  /** KHUSUS UJI A/B (konsol: tiap `e.char.setShared(false)`): material bersama (true, bawaan) atau material per bagian seperti dulu. */
+  setShared(on: boolean) { this.shareMat = on; this.syncMaterials(); }
 
   update(dt: number, s: AnimState) {
     this.t += dt;
@@ -300,14 +328,20 @@ export class BlockyCharacter {
     // kilat hit
     if (this.flashT > 0) {
       this.flashT -= dt;
-      if (this.flashT <= 0 && this.flashPart) { this.mats[this.flashPart].emissive.setHex(0); this.flashPart = null; vm?.emissive.setHex(0); }
+      if (this.flashT <= 0 && this.flashPart) {
+        this.mats[this.flashPart].emissive.setHex(0); this.flashPart = null; vm?.emissive.setHex(0);
+        this.syncMaterials();
+      }
     }
-    // perlindungan spawn: denyut emissive 4 Hz
+    // perlindungan spawn: denyut emissive 4 Hz (material bersama = semua bagian kecuali yang berkilat; mats[] ikut diisi agar mode
+    // material per bagian (uji A/B) & bagian yang selesai berkilat tetap sama persis)
     if (this.protectT > 0) {
       const k = 0.25 + 0.25 * Math.sin(this.t * Math.PI * 2 * XCFG.player.protectPulseHz);
+      this.shared.emissive.setRGB(k, k, k * 1.2);
       for (const p of PART_KEYS) if (p !== this.flashPart) this.mats[p].emissive.setRGB(k, k, k * 1.2);
       if (vm && !this.flashPart) vm.emissive.setRGB(k * 0.6, k * 0.6, k * 0.75);
     } else if (!this.flashPart) {
+      if (this.shared.emissive.r !== 0) this.shared.emissive.setHex(0);
       for (const p of PART_KEYS) if (this.mats[p].emissive.r !== 0) this.mats[p].emissive.setHex(0);
       if (vm && vm.emissive.r !== 0) vm.emissive.setHex(0);
     }

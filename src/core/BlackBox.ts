@@ -4,10 +4,18 @@
 // (laporan pengguna 2026-11-25: host ter-refresh di tengah Eliminasi → semua teman terlempar). BUKAN localStorage (khusus settings).
 // Halaman berikutnya membaca catatan sesi sebelumnya; bila berakhir tidak normal (di tengah match / room online), menu utama
 // menampilkan ringkasan sebabnya + tombol "Salin laporan" (teks polos, tanpa nama pemain).
+// Diagnosa performa jarak jauh (2026-12-01): entri 'perf' tiap 60 s selama match (FPS, refresh, % tepat waktu, 1% low, GPU/CPU,
+// preset, resolusi internal, skala, batas FPS, stutter + sebab) + catatan stutter terakhir (core/HitchLog) di bagian tersendiri.
+import { XCFG } from '../config/extraConfig';
+import { HC_LEGEND } from './HitchLog';
 
 const KEY = 'studwarfare.blackbox.v1';
 const KEY_PREV = 'studwarfare.blackbox.prev.v1';
 const MAX = 80;
+/** Panjang maksimum pesan satu entri (entri 'perf' ±350–450 karakter, terpanjang ±590; 80 entri × 640 ≈ 51 KB sessionStorage). */
+export const MSG_MAX = 640;
+/** Catatan stutter terakhir yang disimpan per sesi (= yang diingat HitchLog). */
+export const HITCH_MAX = XCFG.hitch.records;
 
 export interface BBEntry { t: number; k: string; m: string }
 export interface BBState {
@@ -32,11 +40,29 @@ export interface BBSession {
   /** detak terakhir (ms epoch) — perkiraan waktu halaman berhenti bila crash */
   beat: number;
   info: string;
+  /** Catatan stutter terakhir (teks, terlama → terbaru; ≤ HITCH_MAX). Tidak ada di sesi versi lama. */
+  hitches?: string[];
 }
 
 const two = (n: number) => String(n).padStart(2, '0');
 /** Jam lokal HH:MM:SS. */
 export const clock = (t: number) => { const d = new Date(t); return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`; };
+
+/** " · fungsi@berkas:baris ← …" dari err.stack (format Chrome "at f (url:l:c)" & Safari/Firefox "f@url:l:c"; maks `max` bingkai,
+ *  berkas tanpa alamat situs/kueri). '' bila tidak ada tumpukan. Murni (diuji). */
+export function stackBrief(err: unknown, max = 4): string {
+  const st = err && typeof (err as { stack?: unknown }).stack === 'string' ? (err as { stack: string }).stack : '';
+  const out: string[] = [];
+  for (const raw of st.split('\n')) {
+    const l = raw.trim();
+    const m = /^at (?:(.+?) \()?(.+?):(\d+)(?::\d+)?\)?$/.exec(l) ?? /^(.*?)@(.+?):(\d+)(?::\d+)?$/.exec(l);
+    if (!m) continue;
+    const file = m[2].split(/[?#]/)[0].split('/').pop() ?? '';
+    out.push(`${(m[1] || '?').slice(0, 64)}@${file.slice(0, 48)}:${m[3]}`);
+    if (out.length >= max) break;
+  }
+  return out.length ? ' · ' + out.join(' ← ') : '';
+}
 
 export function newSession(t = Date.now()): BBSession {
   return { start: t, entries: [], state: { inMatch: false, role: 'offline', mode: '', map: '', match: 0, room: false }, closed: false,
@@ -79,11 +105,16 @@ export function reportText(prev: BBSession | null, cur: BBSession): string {
     const why = endSummary(s);
     if (why) out.push(`sebab berakhir: ${why}`);
     for (const e of s.entries) out.push(`${clock(e.t)} ${e.k}${e.m ? ': ' + e.m : ''}`);
+    const h = s.hitches ?? [];
+    if (h.length) { out.push(`stutter terakhir (${h.length}, terlama → terbaru):`); for (const l of h) out.push('  ' + l); }
     return out.join('\n');
   };
   const parts = ['Stud Warfare — laporan teknis'];
   if (prev) parts.push(sec('Sesi sebelumnya', prev));
   parts.push(sec('Sesi ini', cur));
+  // keterangan sebab stutter sekali saja, bila ada data performa
+  const perf = (s: BBSession | null) => !!s && (!!s.hitches?.length || s.entries.some(e => e.k === 'perf'));
+  if (perf(prev) || perf(cur)) parts.push(HC_LEGEND);
   return parts.join('\n\n');
 }
 
@@ -96,7 +127,9 @@ const read = (k: string): BBSession | null => {
     const raw = store()?.getItem(k);
     if (!raw) return null;
     const s = JSON.parse(raw) as BBSession;
-    return s && Array.isArray(s.entries) && s.state ? s : null;
+    if (!s || !Array.isArray(s.entries) || !s.state) return null;
+    if (s.hitches !== undefined && !(Array.isArray(s.hitches) && s.hitches.every(l => typeof l === 'string'))) delete s.hitches;
+    return s;
   } catch { return null; }
 };
 
@@ -105,6 +138,8 @@ export class BlackBox {
   prev: BBSession | null;
   readonly cur: BBSession;
   private lastLog = new Map<string, number>();
+  /** Dipanggil tepat sebelum laporan disusun (Game: perbarui catatan stutter terbaru). */
+  onReport: (() => void) | null = null;
 
   constructor(t = Date.now()) {
     const s = store();
@@ -125,8 +160,17 @@ export class BlackBox {
       this.lastLog.set(key, t);
     }
     const e = this.cur.entries;
-    e.push({ t, k, m: m.length > 240 ? m.slice(0, 240) + '…' : m });
+    e.push({ t, k, m: m.length > MSG_MAX ? m.slice(0, MSG_MAX) + '…' : m });
     if (e.length > MAX) e.splice(0, e.length - MAX);
+    this.save();
+  }
+
+  /** Catatan stutter terakhir (core/HitchLog) — disimpan bersama sesi agar ikut laporan walau halaman di-refresh/crash. */
+  setHitches(lines: readonly string[]) {
+    const h = lines.slice(-HITCH_MAX).map(l => (l.length > MSG_MAX ? l.slice(0, MSG_MAX) + '…' : l));
+    const old = this.cur.hitches ?? [];
+    if (h.length === old.length && h.every((l, i) => l === old[i])) return;   // tidak berubah → tanpa tulis ulang
+    this.cur.hitches = h;
     this.save();
   }
 
@@ -148,13 +192,19 @@ export class BlackBox {
     return p && why ? { when: clock(p.beat), text: why } : null;
   }
   dismissPrev() { this.prev = null; try { store()?.removeItem(KEY_PREV); } catch { /* abaikan */ } }
-  report() { return reportText(this.prev, this.cur); }
+  report() {
+    try { this.onReport?.(); } catch { /* laporan tetap bisa disalin walau pengisi gagal */ }
+    return reportText(this.prev, this.cur);
+  }
 
   private save() { try { store()?.setItem(KEY, JSON.stringify(this.cur)); } catch { /* penyimpanan penuh/diblokir: catatan tetap di memori */ } }
 
   /** Pasang pencatat global (dipanggil sekali di main.ts): error JS, promise ditolak, tab tersembunyi, halaman berakhir, detak 5 s. */
   install() {
-    addEventListener('error', (e) => this.log('error', `${e.message} @ ${(e.filename || '').split('/').pop()}:${e.lineno}`, 2000));
+    // + ringkasan tumpukan panggilan: error pertama yang "meracuni" mesin lain (mis. panic wasm Rapier "unreachable" → setelahnya
+    // "recursive use of an object…") hanya bisa dilacak dari pemanggilnya
+    addEventListener('error', (e) => this.log('error', `${e.message} @ ${(e.filename || '').split('/').pop()}:${e.lineno}`
+      + stackBrief((e as ErrorEvent).error), 2000));
     addEventListener('unhandledrejection', (e) => this.log('error', 'promise: ' + String((e as PromiseRejectionEvent).reason), 2000));
     document.addEventListener('visibilitychange', () => this.log('tab', document.hidden ? 'tersembunyi' : 'terlihat'));
     addEventListener('pagehide', () => this.closing());

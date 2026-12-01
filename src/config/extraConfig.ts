@@ -377,6 +377,16 @@ export const XCFG = {
     // kekasaran material PBR (0 = cermin, 1 = doff)
     rough: { top: 0.62, side: 0.82, bottom: 0.9, book: 0.78, plain: 0.95, tile: 0.28, metal: 0.32, wood: 0.5, weapon: 0.45 },
     bloom: { strength: 0.42, radius: 0.5, threshold: 0.85 },
+    // GTAO / SSAO (ULTRA, core/PostFX.ts). scale = resolusi kerja GTAO relatif buffer layar: G-buffer normal + kedalaman, AO & denoise
+    // dihitung di scale × scale lalu di-upsample bilinear saat dicampur ke gambar (resolusi penuh). Riwayat: 0.5 ("GTAO setengah
+    // resolusi", disetujui pengguna 2026-12-01) ternyata membuat AO lebih GELAP, bukan sekadar lebih lembut → 0.75 (keputusan pengguna
+    // 2026-12-01 "ikuti saran"). Terukur 12 tampilan Lonceng / Brick Hall / Apex, 1717×965 ULTRA, dibanding GTAO resolusi penuh:
+    //   0.5  → PSNR 36.1 dB, 3.98% piksel beda ≥ 8 level, pass ao 3.2–3.7 ms (Iris Xe)
+    //   0.75 → PSNR 46.1 dB, 0.54% piksel beda ≥ 8 level, pass ao 5.7–7.0 ms
+    //   1.0  → acuan, pass ao 9.8–12.8 ms
+    // Parameter denoise GTAOPass (radius 8 piksel kerja) tetap: relatif pola derau 5 × 5 piksel kerja sama dengan dulu.
+    // blend = GTAOPass.blendIntensity (nilai lama, dulu tertulis langsung di PostFX).
+    ssao: { scale: 0.75, blend: 0.85 },
     grade: { vignette: 0.32, saturation: 1.07, contrast: 1.05, warmth: 0.025 },
     dust: { count: 560, size: 0.055, opacity: 0.55 },
     shaft: { opacity: 0.11 },
@@ -475,22 +485,125 @@ export const XCFG = {
     silentAfk: 10,        // host: tanpa perintah sama sekali dari teman selama ini → dimainkan bot (tab teman berhenti total)
     ice: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'],
   },
+  // ── diagnosa jarak jauh (laporan teman pengguna 2026-12-01: Radeon 890M + RTX 4060, layar 165 Hz G-Sync — ULTRA 43 FPS / "kadang
+  //    tersendat" di ±120 FPS). Detektor stutter core/HitchLog.ts → entri 'perf' kotak hitam tiap 60 s + catatan stutter terakhir di
+  //    "Salin laporan teknis" + baris overlay F3. Hanya diagnosa: tidak mengubah gameplay maupun gambar.
+  hitch: {
+    window: 120,          // interval frame terakhir untuk median bergulir (= "frame normal" saat main)
+    every: 8,             // median dihitung ulang tiap n frame (sort salinan buffer tetap, tanpa alokasi)
+    minFrames: 30,        // median belum ada (awal match / setelah pause): hanya frame > coldMs yang dihitung stutter
+    coldMs: 100,
+    // stutter: interval > max(factor × median, median + vsyncs × refresh, floorMs) − tol × refresh. refresh dijepit ≤ median
+    // (taksiran refresh yang salah — mis. "layar 41 Hz" di layar 165 Hz — tidak melonggarkan ambang tanpa batas); − ½ vsync karena
+    // interval terkuantisasi kelipatan vsync (jitter cap waktu tidak membuat frame tepat di batas berkedip masuk-keluar)
+    factor: 2,
+    vsyncs: 2,
+    tol: 0.5,
+    floorMs: 20,          // frame < 20 ms (> 50 FPS sesaat) tidak dihitung stutter walau 2× median (layar 144–240 Hz)
+    maxMs: 5000,          // interval > 5 s = jeda (laptop tidur / debugger / tab dibekukan), bukan stutter
+    cpuShare: 0.5,        // sebab "CPU": kerja frame sebelumnya (JS + submit render) ≥ 50% interval; selain itu "luar-frame"
+    physicsSteps: 2,      // sebab "fisika": ≥ 2 langkah fisika di frame sebelumnya DAN > ceil(median / langkah) (mengejar ketertinggalan)
+    records: 16,          // catatan stutter terakhir yang disimpan (kotak hitam, laporan teknis)
+    perfEvery: 60,        // detik per entri 'perf' kotak hitam (selama match)
+    flushMinS: 10,        // match selesai: jendela perf yang belum genap perfEvery tetap dicatat bila ≥ 10 s
+    // Long Animation Frames (Chrome ≥ 123: frame thread utama > 50 ms + skrip terlamanya): stutter ≥ loafMs tanpa frame panjang yang
+    // tumpang-tindih = thread utama tidak tertahan > 50 ms → waktunya hilang di GPU / compositor / OS (bukan JS / GC / layout)
+    loafMs: 60,
+    loafKeep: 32,         // frame panjang terakhir yang disimpan untuk dicocokkan dengan catatan stutter
+  },
   // ── kehalusan frame (laporan pengguna "FPS 60–80 tapi tidak terasa 60–80"; perubahan §2.3 disetujui pengguna).
   //    Resolusi dinamis GDD memakai ambang layar 60 Hz (17.5 / 13 ms): di layar 90 Hz game diam di 60–80 FPS dengan frame
   //    berselang-seling 1–2 vsync (judder). Kini target = interval vsync × batas FPS. Nilai GDD tetap dipakai: CFG.render.dynRes
-  //    (min 0.6, max 1.0, langkah 0.1, jeda 2 s) dan waktu baik 4 s dari kode §2.3.
+  //    (min 0.6, max 1.0, langkah 0.1, jeda 2 s) dan waktu baik 4 s dari kode §2.3 — 4 s hanya bila timer GPU memberi sampel valid
+  //    (atau lantai laju baru dipasang); tanpa timer yang valid 10 s (goodTimeBlind, MENYIMPANG dari GDD, disetujui pengguna
+  //    2026-12-01: percobaan naik buta lebih jarang).
   pacing: {
     fpsCaps: [1, 2, 3],   // pembagi refresh: ikut layar / ½ / ⅓ — selalu rata (60 di layar 90 Hz pasti berselang-seling 1–2 vsync)
+    // TARGET RESOLUSI OTOMATIS di layar refresh tinggi (keputusan pengguna 2026-12-01: "usahakan resolusi jangan turun"; laporan teman:
+    // RTX 4060 ULTRA 90–132 FPS di layar 165 Hz G-Sync → dulu dianggap telat terhadap 165 FPS (6.06 ms) → skala turun ke ±0.7).
+    // Browser tidak bisa mendeteksi G-Sync / VRR, jadi aturannya menurut refresh: layar ≥ minHz → resolusi otomatis mengejar
+    // refresh ÷ div (165 Hz → 82.5 FPS = 12.1 ms, 144 → 72, 120 → 60, 240 → 120); batas FPS pemain yang sudah ½ / ⅓ tetap dipakai
+    // bila lebih panjang. Layar < minHz (60 / 90 / 100 Hz) tidak berubah. Statistik "tepat waktu" F3 & kotak hitam tetap terhadap target
+    // TAMPILAN (refresh × batas FPS) — hanya keputusan resolusi (FramePacing.dynTargetMs) yang memakai target ini.
+    // "refresh" di sini = refresh PANEL (FramePacing.panelMs: tercepat yang teramati, lebih lambat hanya dengan bukti terkuantisasi), bukan
+    // taksiran sekarang: di layar VRR taksiran bisa mengikuti laju GPU yang stabil (110 / 120 FPS) → dulu target melompat 2× dan berkedip
+    // di sekitar minHz (review 2026-12-02)
+    highRefresh: { minHz: 115, div: 2 },
     lateDown: 0.05,       // turun bila > 5% frame (±1 s terakhir) telat ≥ 1 vsync ...
     gpuBusy: 0.5,         // ... dan GPU memang berat (p90 > 50% target); telat karena lonjakan CPU tidak diobati dengan resolusi
     gpuOver: 0.95,        // atau p90 GPU sendiri > 95% target (pasti segera telat)
     lateGood: 0.01,       // waktu "baik" untuk naik: ≤ 1% frame telat
-    goodTime: 4,          // detik (GDD §2.3)
-    // naik hanya bila prediksi CPU (p50) + GPU (p90, ∝ jumlah piksel) di skala berikutnya ≤ target: di Chrome kerja JS lalu GPU
-    // praktis berurutan dalam satu interval vsync (terukur Iris Xe HIGH: CPU 4–5 ms + GPU 7–8.5 ms → telat di 90 Hz)
-    budget: 1.0,
+    goodTime: 4,          // detik (GDD §2.3) — naik DENGAN timer GPU (prediksi di bawah memutuskan)
+    // ── laporan teman pengguna 2026-12-01 (layar 165 Hz G-Sync, Radeon 890M + RTX 4060, Chrome ANGLE D3D11): timer GPU ada tetapi
+    //    tidak pernah / jarang memberi sampel valid, refresh terbaca 41 Hz saat GPU-bound, skala tidak turun / naik-turun (tiap ganti
+    //    skala = semua render target pasca-proses dibuat ulang = tersendat). Disetujui pengguna: naik lebih jarang & konservatif.
+    // naik hanya bila prediksi CPU (p50) + GPU (p90, ∝ jumlah piksel) di skala berikutnya ≤ budget × target: di Chrome kerja JS lalu
+    // GPU praktis berurutan dalam satu interval vsync (terukur Iris Xe HIGH: CPU 4–5 ms + GPU 7–8.5 ms → telat di 90 Hz).
+    // 1.0 → 0.9: sisa 10% agar naik yang "pas-pasan" tidak langsung turun lagi (2 kali buat ulang render target)
+    budget: 0.9,
+    goodTimeBlind: 10,    // detik tanpa frame telat sebelum MENCOBA naik tanpa timer GPU yang valid (dulu = goodTime 4)
     failWindow: 6,        // turun lagi ≤ 6 s setelah naik = level itu terlalu berat → diblok sementara (backoff berlipat)
-    backoff: { start: 15, max: 120, reset: 30 },
+    backoff: { start: 30, max: 240, reset: 60 },   // detik (dulu 15 / 120 / 30): percobaan naik yang gagal makin jarang
+    // timer GPU (EXT_disjoint_timer_query_webgl2) hanya dipakai bila memberi sampel valid BARU — di GPU hibrida / VRR hasilnya bisa
+    // selalu 'disjoint' atau tidak pernah tersedia (overlay teman: "GPU …" terus). Tanpa sampel = perilaku tanpa timer (turun bila telat)
+    gpuMinSamples: 30,    // sampel valid minimum ...
+    gpuWindowMs: 3000,    // ... dalam ms terakhir (dulu: 30 sampel kapan pun → sampel jarang/lama tetap dipakai, atau tidak pernah)
+    gpuStaleMs: 3000,     // ekstensi ada & dipakai tetapi tanpa sampel valid selama ini → GpuTimer.stale (overlay: "GPU n/a")
+    gpuQueryWait: 60,     // frame: hasil query timer tertua yang tidak kunjung tersedia selama ini dibuang (antrean tidak macet)
+    statsEvery: 0.1,      // detik: statistik CPU/GPU/frame untuk keputusan dihitung ulang (bukan sort tiap frame)
+    // LANTAI LAJU: frame tetap telat di skala minimum dan TIDAK lebih cepat dibanding saat mulai turun → resolusi bukan penyebab
+    // (Hemat Energi Chrome / Mode Daya Rendah iPhone membatasi rAF 30 Hz, layar 120 → 60 Hz tanpa timer GPU, beban GPU yang tidak
+    // bergantung piksel) → laju itu (kelipatan vsync) jadi batas bawah target (FramePacing.floorMs) → resolusi boleh naik lagi
+    floor: {
+      hold: 4,            // detik di skala minimum & masih telat sebelum dinilai
+      gain: 0.1,          // "membaik" = median interval frame ≥ 10% lebih pendek dari saat mulai turun → memang GPU → tanpa lantai
+      settle: 30,         // detik skala stabil → titik awal penurunan dilupakan (penurunan berikutnya dinilai dari awal lagi)
+      // median & persentil frame untuk keputusan ini: frame TERBARU sejak beban berganti (FramePacing.markLoad, match mulai) — dulu 60
+      // frame terakhir apa pun → penurunan pertama di awal match mencatat median frame MENU (6 ms) → "tidak membaik" → lantai palsu
+      frames: 60,         // frame terbaru yang dinilai ...
+      minFrames: 30,      // ... minimal sebanyak ini sejak beban berganti (kurang → belum dinilai)
+      // nilai lantai = kelipatan vsync terkecil yang membuat persentil `pct` frame di skala minimum tepat waktu (batas telat = lantai
+      // + ½ vsync). Dulu median dibulatkan: beban CPU yang berselang-seling 2–3 vsync (median 2 vsync) → lantai = target → ditolak →
+      // resolusi diam di minimum padahal resolusi tidak menolong (review 2026-12-02, layar 165 Hz tanpa timer GPU)
+      pct: 0.95,
+      // lantai dilepas bila ±1 s frame SETELAH lantai dipasang tepat waktu (≤ lateGood telat) terhadap target TANPA lantai (throttle
+      // berakhir / beban CPU hilang). Dulu ≥ 20% tick < 0.8 × lantai → beban 2–3 vsync melepasnya dalam ±0.5 s → turun lagi
+      clearS: 1,
+    },
+    // TAKSIRAN REFRESH dari interval callback rAF (tick, termasuk yang dilewati batas FPS). Dulu persentil 10 tick: saat GPU kalah cepat
+    // dari layar Chrome memperlambat rAF ke laju GPU → SEMUA tick ±4–5 vsync → "layar 41 Hz" di layar 165 Hz → frame dianggap tepat
+    // waktu → resolusi tidak turun. Kini LENGKET: kadens lebih cepat langsung dipakai; lebih lambat hanya dengan bukti kuat — tick
+    // bukan kelipatan bulat refresh lama (layar diganti), atau beban CPU + GPU jauh di bawah interval (layar / throttle memang lambat).
+    // Timestamp rAF Chrome = waktu vsync → saat GPU-bound interval = k × vsync (k = 3, 4, 5 …) → tetap kelipatan refresh lama.
+    refresh: {
+      every: 30,          // tick antar-taksiran
+      minTicks: 60,       // tick minimum sebelum taksiran pertama (sebelumnya nilai awal 60 Hz)
+      window: 120,        // tick terbaru yang dianalisis (±0.7 s di 165 Hz, 2 s di 60 Hz)
+      fastPct: 0.1,       // kadens cepat = median cluster di sekitar persentil 10 tick (p10 sendiri bias ke bawah oleh jitter)
+      clusterFrac: 0.08,  // setengah lebar cluster = 8% p10 (minimal 2 × tolMin)
+      tolFrac: 0.06,      // toleransi "kelipatan bulat" = 6% basis (min tolMin, maks 20% basis)
+      tolMin: 0.3,        // ms: jitter timestamp rAF ±0.1–0.3 ms
+      kMax: 24,           // tick > 24 × basis tidak dinilai (jeda tab / lonjakan besar)
+      minInf: 0.25,       // kelipatan dinilai hanya bila ≥ 25% tick (min 8) dalam rentang itu
+      mMax: 6,            // basis dicari sebagai kadens cepat ÷ 1..6 (GPU-bound: tick 3/4/5 × vsync → basis = vsync)
+      minMs: 2.5,         // tick < 2.5 ms (> 400 Hz) diabaikan
+      slowMaxMs: 1000 / 48, // tanpa bukti beban ringan, basis lebih lambat dari 48 Hz dibagi ke rentang layar wajar (24.2 ms → 12.1)
+      consistent: 0.9,    // basis sah bila ≥ 90% tick yang dinilai = kelipatannya
+      rest: 0.8,          // ... dan basis F ÷ k (k ≥ 2) hanya bila ≥ 80% tick yang BUKAN kelipatan F juga kelipatannya (bukan kebetulan)
+      // basis TERSIRAT F ÷ k (k ≥ 2) yang lebih CEPAT dari taksiran hanya dipakai bila taksiran belum pernah diisi dari tick, atau tidak
+      // teramati lagi (< seenMin tick dalam toleransinya) dan kadens cepat tidak lebih cepat darinya. Review 2026-12-02: dua kadens
+      // nyata berasio (k+1):k (layar 90 ↔ 60 / 120 ↔ 90 Hz, menu 165 Hz → VRR 110 / 66 FPS) dijelaskan basis F ÷ k → "layar 180–360 Hz"
+      // SELAMANYA (semua tick kelipatan bulatnya, tidak pernah ada bukti "lebih lambat") → resolusi turun permanen, batas FPS ½ mati
+      seenMin: 8,
+      single: 0.95,       // ... ≥ 95% bila semua tick SATU nilai (bisa juga GPU-bound stabil di layar VRR → bukti lebih ketat)
+      inconsistent: 0.5,  // refresh lama dianggap salah bila < 50% tick = kelipatannya
+      eps: 0.02,          // beda ≤ 2% = penghalusan (jitter, 59.94 Hz), bukan perubahan
+      holdMulti: 1.5,     // detik bukti: tick di beberapa kelipatan basis baru (mis. 165 → 60 Hz dengan beban berat: 33.3 / 50 ms)
+      holdSingle: 3,      // detik bukti: tick satu nilai yang bukan kelipatan refresh lama (mis. 165 → 60 Hz, beban ringan)
+      holdLight: 1.5,     // detik bukti: CPU p90 + GPU p90 ≤ lightFrac × interval (layar / throttle browser memang lebih lambat)
+      lightFrac: 0.5,
+      gpuHeavyFrac: 0.7,  // tick satu nilai & GPU p90 > 70% nilai itu → bisa laju GPU di layar VRR → bukan bukti
+    },
   },
 } as const;
 

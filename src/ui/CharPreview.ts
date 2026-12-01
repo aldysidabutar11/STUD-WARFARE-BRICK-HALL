@@ -9,6 +9,7 @@ import { BlockyCharacter, type AnimState, type Team } from '../entities/BlockyCh
 import type { Variant } from '../entities/CharacterArt';
 import { WEAPON_MATERIAL, createOpticMesh, weaponModel } from '../combat/WeaponModels';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { opaqueSort } from '../core/renderSort';
 
 /** Pose santai: senapan diturunkan (low-ready) — lengan tidak menutupi badan & wajah, pakaian terlihat utuh. */
 const IDLE: AnimState = { speed: 0, sprinting: false, crouchT: 0, airborne: false, pitch: 0, reload: -1, throwPose: NaN,
@@ -113,6 +114,7 @@ export class CharPreview {
       r.toneMapping = THREE.ACESFilmicToneMapping;
       r.toneMappingExposure = XCFG.gfx.exposure;
       r.setClearColor(0x000000, 0);
+      r.setOpaqueSort(opaqueSort);   // urutan bagian karakter bermaterial bersama = seperti di match (core/renderSort)
       this.canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); });
       // pantulan lingkungan studio HANYA untuk material senjata PBR (logam tanpa lingkungan tampak hitam); bukan scene.environment
       const pm = new THREE.PMREMGenerator(r);

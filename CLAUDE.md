@@ -94,7 +94,10 @@
   badan saat mundur menempel dinding). `CameraRig.nearBody`; pemain sendiri = layer 1 dimatikan (C4 di punggung ikut disembunyikan),
   rekan yang ditonton = `char.setVisible(false)`. Angka spring arm GDD (0.25 / 0.3 / 0.6 / 8 u/s) tidak diubah. Lihat "Menonton rekan".
 - Resolusi dinamis §2.3 sadar refresh layar (disetujui pengguna): ambang GDD 17.5/13 ms mengasumsikan layar 60 Hz (di 90 Hz game diam
-  di 60–80 FPS dengan judder). Target = vsync × batas FPS; min/max/langkah/jeda 2 s/waktu baik 4 s tetap nilai GDD (lihat "Kehalusan frame").
+  di 60–80 FPS dengan judder). Target = vsync × batas FPS; min/max/langkah/jeda 2 s tetap nilai GDD. Syarat NAIK diubah (disetujui pengguna
+  2026-12-01, "jeda lebih panjang supaya tidak naik-turun terus"): waktu baik 4 s hanya dengan timer GPU valid, tanpa timer 10 s
+  (`goodTimeBlind`), prediksi ≤ 0.9 × target (`budget`, dulu 1.0), backoff 30 → 240 s (dulu 15 → 120). Lihat "Kehalusan frame" &
+  "Performa ULTRA, resolusi otomatis & diagnosa".
 - Preset ULTRA di luar §15 (CFG.render.presets tetap verbatim): `presetOf()` di src/config/presets.ts; tipe `Preset` dilebarkan jadi interface.
 - Lempar granat jauh `CFG.grenade.overSpeed` GDD 24 → 34 u/s (disetujui pengguna 2026-11-26; lihat "Lemparan & garis lintasan").
   Batas masak bot §11.8 2.0 → `XCFG.bots.grenadeCookMax` 2.8 s ikut menyesuaikan (rumus & konstanta lain GDD tetap).
@@ -360,10 +363,10 @@
     (22.2 ms) berselang-seling (judder); FPS rata-rata 70 tapi terasa patah. Resolusi dinamis GDD §2.3 (17.5/13 ms) dirancang untuk 60 Hz
     → di zona 60–80 FPS tidak pernah turun. MEDIUM: GPU ±6 ms → 90 FPS, ≥ 99% tepat waktu.
   - Resolusi dinamis sadar refresh (disetujui pengguna; `DynResController` murni + `DynamicResolution`, angka XCFG.pacing): target = vsync
-    (FramePacing, ditaksir dari SETIAP callback rAF) × batas FPS. Turun 0.1 bila > 5% frame (±1 s) telat ≥ 1 vsync DAN GPU p90 > 50% target
-    (telat karena CPU tidak diobati resolusi), atau GPU p90 > 95% target. Naik bila ≤ 1% telat selama 4 s DAN prediksi CPU p50 + GPU p90 ×
-    (piksel berikut / piksel kini) ≤ target — di Chrome JS lalu GPU praktis berurutan per vsync (terukur HIGH: CPU 4–5 + GPU 7–8.5 ms).
-    Naik yang gagal (turun lagi ≤ 6 s) memblok level itu 15 → 30 → … 120 s (reset setelah level baru bertahan 30 s). Tanpa timer GPU:
+    (FramePacing; sejak 2026-12-01 taksiran LENGKET tahan GPU-bound, lihat "Performa ULTRA, resolusi otomatis & diagnosa") × batas FPS. Turun 0.1 bila > 5% frame (±1 s) telat ≥ 1 vsync DAN GPU p90 > 50% target
+    (telat karena CPU tidak diobati resolusi), atau GPU p90 > 95% target. Naik bila ≤ 1% telat selama 4 s (tanpa timer GPU valid 10 s) DAN
+    prediksi CPU p50 + GPU p90 × (piksel berikut / piksel kini) ≤ 0.9 × target — di Chrome JS lalu GPU praktis berurutan per vsync (terukur HIGH: CPU 4–5 + GPU 7–8.5 ms).
+    Naik yang gagal (turun lagi ≤ 6 s) memblok level itu 30 → 60 → … 240 s (reset setelah level baru bertahan 60 s; dulu 15/120/30). Tanpa timer GPU:
     turun karena frame telat, naik dengan mencoba + backoff. GpuTimer.need('dynres'|'stats') — query hanya bila dipakai.
   - Batas FPS (Pengaturan → Grafik, `settings.fpsCap` 1/2/3 = ikut layar / ½ / ⅓ refresh; label menampilkan angka FPS dari refresh
     terdeteksi): GameLoop melewati tick vsync (`capSkips`: jalan bila ≥ (div − 0.5) vsync sejak frame terakhir) → setiap frame tampil sama
@@ -422,6 +425,77 @@
     Skrip lokal (scratchpad, bisa hilang): pw/ab_check.js (flag shadow|prepass|strict|post|all|neg), depth_check.js, ab_ring.js,
     ab_target.js (± neg), perf_prof.js (GPU per pass), perf_parts.js (atribusi + profil CPU), perf_ab.js, pass_time.js, overdraw.js,
     fps_real.js, opt_robust.js, kc_ab.js, post_neg.js. Dijaga tests/renderOpt.test.ts.
+
+- Performa ULTRA, resolusi otomatis & diagnosa (laporan pengguna 2026-12-01: laptop teman Radeon 890M iGPU + RTX 4060, layar 165 Hz
+  G-Sync, Chrome 158 — iGPU ULTRA Lonceng 43 FPS dengan F3 "layar 41 Hz / tepat waktu 98% / res ×1.0" walau skala Otomatis; RTX ULTRA
+  90–132 FPS, "GPU …", kadang tersendat; "gas kerjakan semua", dikerjakan lewat workflow 8 agen + verifikasi & 2 reviewer). Terukur
+  sebelumnya (Iris Xe 1717×965 TDM): ULTRA Lonceng GPU 33–35 ms = gtao 17–18, viewmodel 3.7 (HIGH 0.09), bloom 4.6 (HIGH 0.66).
+  - Rantai ULTRA (`core/PostFX.ts`): dulu KEDUA buffer EffectComposer ber-MSAA 4× → tiap pass layar penuh (salin/campur GTAO, viewmodel,
+    bloom, output) menulis 4 sampel + resolve warna & kedalaman (di ANGLE resolve kedalaman lewat shader). Kini SATU target MSAA `ms`
+    (HalfFloat, `resolveDepthBuffer: false`) hanya untuk scene & viewmodel: scene → resolve → AoPass (GTAOPass di 0.75 resolusi
+    `XCFG.gfx.ssao.scale`, campur AO resolusi penuh, blend `XCFG.gfx.ssao.blend` 0.85) → VmPass (kuad pengisi texelFetch menyalin hasil
+    AO ke SEMUA sampel ms, lalu viewmodel di atasnya dalam satu render → kaca optik & efek aditif bercampur persis seperti dulu) →
+    ResolveCopyPass → bloom/output/grading/ekor gabungan tanpa MSAA. Perutean buffer eksplisit (`route`). Kuad pengisi
+    'postfx-msaa-fill' tinggal di vmScene saat ULTRA (hanya tampil di VmPass; kode yang menelusuri vmScene abaikan). HIGH/MEDIUM/LOW
+    identik (A/B byte). Saklar uji di konsol `__ctx.engine.post`: `testLegacyChain(on)` (rantai lama), `testAoFull(on)`,
+    `testExactBloom(on)`, getter `chain`. A/B dalam satu halaman saja (derau denoise GTAO acak per muat). Logika murni `chainPlan` /
+    `scaledSize` di tests/postfx.test.ts. Terukur: ULTRA Lonceng GPU 33–35 → 12–13 ms (−63%; ao 3.1–3.5, vm 1.8, bloom 0.9), CPU −1 ms;
+    rantai baru + GTAO penuh + bloom exact = rantai lama identik 18/18 (0 byte); bloom bawaan beda ≤ 1 LSB di tepi MSAA senjata.
+    Skala AO = 0.75 (keputusan pengguna 2026-12-01 "ikuti saran"): ½ terbukti membuat AO ULTRA lebih GELAP, bukan sekadar lebih lembut
+    (PSNR 36 dB, 3.4–4% piksel ≥ 8 level, fasad Lonceng −12% — buffer AO-nya sendiri lebih gelap). 0.75 (GTAO 1288×724 dari 1717×965):
+    PSNR 47–49 dB vs penuh, 0.4–0.53% piksel ≥ 8, bias −0.12 level; ao 6.0–7.4 ms (½ 3.6, penuh 10.5–13.4) → ULTRA Lonceng total
+    15.7–17.4 ms (dulu 33–35).
+    Ikut diperbaiki: uniform vignette `uAspect` diisi dari frame pertama (dulu 1 sampai resize pertama → elips).
+  - Taksiran refresh (`core/FramePacing.ts`, XCFG.pacing.refresh): dulu persentil 10 interval rAF → saat GPU kalah cepat Chrome
+    memperlambat rAF ke laju GPU sehingga refresh terbaca = laju GPU (41 Hz di layar 165 Hz) dan semua frame "tepat waktu" → resolusi
+    otomatis diam. Kini LENGKET: kadens lebih cepat langsung diterima (basis = kadens cepat ÷ k); lebih lambat hanya dengan bukti
+    (interval bukan kelipatan 1.5–3 s, atau beban ringan dari timer GPU valid 1.5 s); basis < 48 Hz tanpa bukti beban ringan dibagi ke
+    rentang wajar; basis F/k (k ≥ 2) harus juga menjelaskan ≥ 80% tick yang bukan kelipatan F (`rest`; dulu bisa terkunci ke ½ interval
+    vsync = 330 Hz di layar 165). Lantai laju (`floor`): di skala minimum masih telat ≥ 4 s dan laju tidak membaik → target = laju itu
+    (kelipatan vsync), dilepas bila tick kembali cepat (throttle 30 Hz Hemat Energi / Mode Daya Rendah).
+  - Resolusi otomatis (`core/DynamicResolution.ts`): timer GPU dianggap tidak ada bila < 30 sampel valid dalam 3 s atau 3 s tanpa sampel;
+    `changes` + `lastChange {t, from, to}` untuk diagnosa. `core/GpuTimer.ts`: bug LAMA — begin() menolak query saat > 6 menunggu dan
+    end()/poll hanya jalan bila query aktif → setelah satu lonjakan GPU timer mati sepanjang sesi ("GPU …" teman RTX). Kini hasil dibaca
+    tiap frame; query tertua dibuang bila tak tersedia `gpuQueryWait` 60 frame (`lostCount`, overlay "hilang N"); getter `stale`.
+    Terukur (Iris Xe 90 Hz): GPU-bound 3 vsync → layar tetap 88.5–90.1 Hz (dulu 29.7), tepat waktu jujur 4–7%, skala 0.6 dalam ±4 s;
+    ULTRA Otomatis 40 s: 89–90 FPS di skala 0.7, lonjakan 7 (dulu 858 = 33%, 65 FPS); HIGH stabil 1.0 tanpa osilasi.
+  - Target resolusi di layar refresh tinggi (keputusan pengguna 2026-12-01 "usahakan resolusi jangan turun"; VRR/G-Sync tidak bisa
+    dideteksi browser): XCFG.pacing.highRefresh { minHz 115, div 2 } → di panel ≥ 115 Hz resolusi otomatis mengejar ½ refresh PANEL
+    (165 → 83 FPS, 144 → 72, 120 → 60, 240 → 120); batas FPS ½/⅓ → target yang lebih panjang; panel < 115 Hz identik dengan sebelumnya.
+    FramePacing: `panelMs` (refresh panel = tercepat yang teramati, melambat hanya dengan bukti terkuantisasi — tahan VRR yang mengikuti
+    laju GPU, tanpa kedip di sekitar 115 Hz), `dynDiv`, `dynBaseMs`, `dynTargetMs`, `lateFracFor(target, n)`; SEMUA keputusan resolusi
+    (lateFrac, gpuBusy/gpuOver, budget naik, reset ceiling, lantai laju) memakai `dynTargetMs` (`fillDynResSample`), sedangkan "tepat waktu"
+    F3 / kotak hitam tetap terhadap target tampilan (jujur soal ritme frame). F3: "skala otomatis ×s  target N FPS" + garis BIRU di grafik;
+    "layar N Hz (panel M)" bila beda. Basis F÷k (k ≥ 2) yang lebih cepat dari taksiran hanya dipakai di awal sesi atau bila taksiran tidak
+    lagi terlihat (`refresh.seenMin` 8 tick) — dulu kadens campuran 3:2 / 4:3 mengunci taksiran 2–4× terlalu cepat (330 Hz di 165).
+    Lantai laju = kelipatan vsync terkecil yang membuat p95 frame tepat waktu (`floor.pct` 0.95), hanya bila memperpanjang target, lepas
+    setelah ±1 s frame tepat waktu tanpa lantai (`floor.clearS`); statistik lantai hanya dari frame sejak `markLoad()` (dipanggil
+    Game.startMatch → frame menu tidak lagi memicu lantai palsu). Terukur (simulasi 165 Hz di layar 90 Hz): 90 FPS → skala tetap ×1
+    (target lama: turun ke 0.6–0.8); GPU-bound berat → tetap turun ke 0.6 dalam ±8 s; beban CPU tanpa timer → lantai, skala kembali 1.0
+    ±26 s (dulu 0.6 permanen). Catatan (tidak diubah, perlu keputusan): di layar 90 Hz HIGH Lonceng bisa berhenti di 0.8 karena aturan naik
+    (prediksi CPU p50 + GPU p90 × rasio piksel ≤ 0.9 × target) pesimis — frame nyata di 1.0 umumnya tetap tepat waktu.
+  - Diagnosa jarak jauh (`core/HitchLog.ts`, XCFG.hitch, wiring `Game.bbPerf`): detektor stutter murni (frame > max(2 × median,
+    median + 2 vsync), sebab: CPU / langkah fisika / ganti skala / program shader baru / resize / event game / tab / "luar-frame"; Long
+    Animation Frames untuk frame > 50 ms dengan skrip terlama; hanya frame yang berakhir setelah match hidup). Entri 'perf' kotak hitam tiap
+    60 s (+ "akhir match"): fps (frame main saja), layar Hz, % tepat waktu, 1% low, GPU avg/p90 (jendela sama), CPU, preset, W×H @pr, dpr,
+    skala + perubahan + sebab, batas FPS, stutter + sebab, thread utama > 50 ms, memori. Laporan teknis: baris info + ukuran layar/dpr/thread
+    CPU, bagian "stutter terakhir" (≤ 16). Error JS di kotak hitam membawa ringkasan stack (`stackBrief`). Batas pesan kotak hitam 240 → 640.
+    Overlay F3: baris GPU ringkas + preset, baris "render W×H @pr  skala otomatis/tetap ×s  stutter 60 s N", "GPU tanpa sampel (valid N,
+    disjoint M)". Timer GPU aktif sepanjang match (pemakai 'blackbox'). Antrean pemanasan `warmNext` dijeda selama match (dulu frame beku
+    ±350 ms di detik pertama match pertama). Dijaga tests/hitchLog.test.ts, tests/blackbox.test.ts, tests/smoothness.test.ts.
+  - Biaya JS per frame (identik byte per byte / bit per bit): `core/SceneMatrices.ts` — matriks dunia dihitung SEKALI per frame di
+    Engine.render, hanya rantai yang terlihat (`scene.matrixWorldAutoUpdate` mati selama render); `core/renderSort.ts` — `opaqueSort` =
+    painterSortStable three + kunci material virtual (bagian tubuh karakter balok berbagi satu material `BlockyCharacter.shared`,
+    `userData.sortMatId`); `physics.step()` (Physics.stepWorld) tanpa pemetaan ulang O(n) Rapier. Terukur: JS HIGH −0.6 ms (−16%), ULTRA
+    −1.1 ms (−21%), langkah fisika median 1.0 → 0.7 ms; A/B gambar 84/84 + killcam 12/12, Rapier bit-identik (tests/cpuFrame.test.ts).
+    ATURAN: (1) jangan membaca `.matrixWorld` objek yang mungkin tersembunyi tanpa updateMatrixWorld dulu; rig karakter HIDUP yang
+    disembunyikan (killcam, menonton rekan) diperbarui eksplisit di Game.render (hitbox raycast membaca matrixWorld langsung); objek yang
+    bergerak di onBeforeRender memperbarui matrixWorld-nya sendiri. (2) Renderer baru yang menggambar karakter wajib
+    `setOpaqueSort(opaqueSort)` (CharPreview sudah). (3) Loop game memakai `physics.step()`, bukan `world.step()`; upgrade Rapier → periksa
+    test 'Physics.stepWorld' (memakai anggota internal Rapier 0.21).
+  - Skrip lokal (scratchpad, bisa hilang): pw/v_*.js (v_perf_prof, v_perf_hitch, v_ab_ultra, v_aomean, v_dynres, v_diag, v_loaf, v_stale,
+    v_ctx, v_warmq, v_qa_play), ab_ultra.js, perf_ultra.js, perf_hitch.js, perf_trace.js, perf_cpu.js; log di pw/verify/.
+    Belum diuji di perangkat teman (890M / RTX 4060 / 165 Hz G-Sync) — butuh F3 & laporan teknis baru dari teman.
 
 - Mode HP (permintaan pengguna 2026-11-30: "dibuka dari browser HP → tampilan & kontrol langsung versi HP" + ide gyroscope; keputusan
   pengguna: aim assist HANYA terhadap bot, room bebas campur PC + HP; "gas kerjakan semua"). Angka di `XCFG.touch`, tata letak tombol di
@@ -1370,7 +1444,7 @@
 
 ## Status
 - Fase selesai: 0–8 (MVP lengkap) + fitur pasca-MVP di atas.
-- Verifikasi otomatis: 749 test Vitest / 46 file (test vector §16.1, validator map/nav v2 + spawn 2 lantai + atap ruang bawah, rebind/settings/
+- Verifikasi otomatis: 870 test Vitest / 49 file (test vector §16.1, validator map/nav v2 + spawn 2 lantai + atap ruang bawah, rebind/settings/
   Eliminasi/medali, garis bidik ADS, tempo gerak/pegas/arah langkah, slot senjata/migrasi tombol/pisau/buang-ambil, keyframe pisau, kunci mouse/alt-tab/controller, crosshair kustom, bake cahaya,
   kehalusan frame/interpolasi fisika/material viewmodel, resolusi dinamis sadar refresh/batas FPS, room/lobby, codec jaringan/antrean
   perintah/interpolasi/validasi pesan host, multi-map (tests/maps.test.ts: tiap MapDef), Steel Yard (tests/steelyard.test.ts, Rapier:

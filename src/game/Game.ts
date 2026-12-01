@@ -10,6 +10,7 @@ import { MELEES, X_ORDER } from '../config/weaponsExtra';
 import { physics } from '../physics/Physics';
 import { Engine } from '../core/Engine';
 import { blackbox } from '../core/BlackBox';
+import { HitchLog, newHitchFrame, perfLine, shortGpuName, type GpuState, type HitchWindow } from '../core/HitchLog';
 import { GameLoop } from '../core/GameLoop';
 import { Input } from '../core/Input';
 import { PAD, keyLabel } from '../core/Bindings';
@@ -135,7 +136,12 @@ export class Game {
   private mlog = { knife: 0, nade: 0, flash: 0, longest: 0 };
   /** match_key (seed) yang hasilnya sudah dikirim — sekali per match. */
   private lbSent = -1;
-  private bbPerfT = 0; private bbFrames = 0;
+  private bbPerfT = 0;
+  /** Detektor stutter + statistik frame per jendela perf (core/HitchLog): kotak hitam, laporan teknis, overlay F3. hIn = masukan
+   *  per frame yang dipakai ulang (tanpa alokasi); gpuShort = nama GPU ringkas untuk overlay. */
+  readonly hitch = new HitchLog();
+  private readonly hIn = newHitchFrame();
+  private gpuShort = '?';
   // ── pindah host & AFK (permintaan pengguna 2026-11-25: host ditelepon / keluar mendadak → game tetap jalan untuk semua)
   /** Online: susunan match yang sedang berjalan (host & klien) — bahan pindah host & bergabung ulang. */
   private netStart: NetStart | null = null;
@@ -275,7 +281,10 @@ export class Game {
       const gpu = String(dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
       const build = [...document.querySelectorAll<HTMLScriptElement>('script[type="module"][src]')]
         .map(sc => sc.src.split('/').pop() ?? '').find(n => n.startsWith('index-')) ?? 'dev';   // produksi: index-HASH.js
-      blackbox.info(`versi ${build} · preset ${this.settings.preset} · GPU ${gpu} · ${navigator.userAgent}`);
+      this.gpuShort = shortGpuName(gpu);
+      // layar & thread CPU: membaca resolusi internal / pixel ratio di entri 'perf' (tanpa data pribadi)
+      blackbox.info(`versi ${build} · preset ${this.settings.preset} · GPU ${gpu} · layar ${screen.width}×${screen.height}`
+        + ` dpr ${+devicePixelRatio.toFixed(2)} · ${navigator.hardwareConcurrency || '?'} thread CPU · ${navigator.userAgent}`);
     }
     ctx.settings = this.settings;
     ctx.debug = { god: false, noclip: false, showNav: false, botLabels: false, dmgNumbers: false, colliders: false, slowmo: false };
@@ -351,6 +360,8 @@ export class Game {
       voices: () => ctx.audio.voiceCount,
       dynScale: () => engine.dynRes.scale,
       pacing: engine.pacing, gpu: engine.gpu, cpuMs: () => this.cpuMs,
+      gpuName: () => this.gpuShort, preset: () => engine.presetName, dynAuto: () => engine.dynRes.enabled,
+      stutters: () => this.hitch.recent(performance.now()),
       playerInfo: () => {
         const p = ctx.player;
         if (!p) return '';
@@ -459,11 +470,23 @@ export class Game {
       else if (e.victimId === p.id) this.buzz(XCFG.touch.haptic.hurt);
     });
     bus.on('kill', (e) => { const p = ctx.player; if (p && e.killerId === p.id && e.victimId !== p.id) this.buzz(XCFG.touch.haptic.kill, true); });
+    // detektor stutter: kejadian game & tab/fokus = calon sebab frame tersendat; laporan teknis selalu memuat catatan terbaru
+    this.hitch.attach(bus); this.hitch.attachDom(window, document);
+    blackbox.onReport = () => blackbox.setHitches(this.hitch.lines(performance.timeOrigin, performance.now()));
+    // frame panjang thread utama (Long Animation Frames, Chrome ≥ 123): catatan stutter tahu apakah JS / GC / layout yang menahan
+    // (+ skrip terlamanya) atau waktunya hilang di GPU / compositor. Callback hanya untuk frame > 50 ms.
+    try {
+      if (PerformanceObserver.supportedEntryTypes?.includes('long-animation-frame')) {
+        new PerformanceObserver((l) => { for (const en of l.getEntries()) this.hitch.addLongFrame(en); }).observe({ type: 'long-animation-frame' });
+        this.hitch.longFrames = true;
+      }
+    } catch { /* browser tanpa PerformanceObserver / Long Animation Frames: catatan tanpa keterangan thread utama */ }
     ctx.match.onResults = () => this.onResults();
     ctx.match.onRoundStart = (r) => this.onRoundStart(r);
     this.loop = new GameLoop({
       beginFrame: () => {
         this.frameT0 = performance.now();
+        this.hitchFrame();
         this.input.beginFrame(); if (this.input.actPressed('jump')) this.jumpLatch = true;
       },
       fixedUpdate: (dt) => this.fixedUpdate(dt),
@@ -479,7 +502,15 @@ export class Game {
     const warm: [Team, Variant][] = [['blue', 'm'], ['red', 'm'], ['blue', 'f'], ['red', 'f'], ['blue', 'v'], ['red', 'v']];
     // karakter operator pilihan pemain (atlas dibuat sekali, ±50 ms) — karakter operator lain dibuat saat pertama dipakai
     if (isSkin(this.settings.charVariant)) warm.push(['blue', this.settings.charVariant], ['red', this.settings.charVariant]);
-    const warmNext = () => { const w = warm.shift(); if (!w) return; if (w[1] === 'v') vennyTemplate(w[0]); else characterArt(w[0], w[1]); setTimeout(warmNext, 120); };
+    // tiap item sinkron (atlas ±40 ms, templat Venny ±350 ms) → ditunda selama match: dulu match yang dimulai ±2 s setelah boot
+    // (autostart / pemain cepat) mendapat 2 frame beku 344–389 ms di detik pertamanya. Karakter yang dibutuhkan match dibangun saat
+    // entitasnya dibuat (layar muat); sisanya disiapkan lagi begitu kembali ke menu.
+    const warmNext = () => {
+      if (this.inMatch) { setTimeout(warmNext, 1000); return; }
+      const w = warm.shift(); if (!w) return;
+      if (w[1] === 'v') vennyTemplate(w[0]); else characterArt(w[0], w[1]);
+      setTimeout(warmNext, 120);
+    };
     setTimeout(warmNext, 400);
     // ?autostart=1|tdm|elim|practice untuk uji otomatis (tanpa pointer lock)
     const auto = new URLSearchParams(location.search).get('autostart');
@@ -706,6 +737,9 @@ export class Game {
     if (engine.gfx.pbr) engine.prepass.setup(ctx.map.group);
     ctx.props = new Props(sc, ctx.map.shelves, engine.preset.shadowMap > 0, def.props);
     ctx.breakables.load(def.breakables ?? [], ctx.map.group, engine.gfx.pbr);
+    // semua matriks dunia sah sekali, termasuk mesh map yang tersembunyi sejak awal (Engine.render selanjutnya hanya menghitung rantai
+    // yang terlihat — core/SceneMatrices; mis. ShadowCache membaca matriks mesh map saat membangun cache bayangan)
+    sc.updateMatrixWorld();
     physics.world.step(); // query pipeline Rapier baru valid setelah step pertama
     if (engine.gfx.env) this.captureEnvironment(def);
     ctx.nav = new NavGraph(def.nav);
@@ -813,7 +847,8 @@ export class Game {
     blackbox.state({ inMatch: true, role, mode, map: this.loadedId ?? '?', match: this.matchNo, room: role !== 'offline' });
     blackbox.log('match-mulai', `#${this.matchNo} ${mode} · ${this.loadedId ?? '?'} · peran ${role}`
       + (role === 'host' ? ` · ${this.host?.connected ?? 0} teman tersambung` : '') + (resume ? ' · DILANJUTKAN dari cadangan' : ''));
-    this.bbPerfT = performance.now(); this.bbFrames = 0;
+    this.bbPerfT = performance.now(); this.hitch.resetWindow(this.bbPerfT);
+    this.engine.dynRes.markLoad();             // lantai laju resolusi otomatis menilai frame match, bukan frame menu sebelumnya
     this.loop.setKeepAlive(role === 'host');   // tab host di belakang → simulasi tetap jalan
     ctx.hud.setVisible(true);
     this.applyVisual();
@@ -867,7 +902,7 @@ export class Game {
 
   /** Bersihkan match (entitas, efek, replikasi) tanpa memilih menu. */
   private endMatch(keepLock = false) {
-    if (this.inMatch) blackbox.log('match-selesai', `#${this.matchNo}`);
+    if (this.inMatch) { this.bbPerf(true); blackbox.log('match-selesai', `#${this.matchNo}`); }
     this.inMatch = false; this.paused = false; this.stress = null;
     this.afkOn = false; if (!keepLock) this.awaySince = -1;
     this.loop.timeScale = 1; this.slowmoEnd = 0;
@@ -1253,6 +1288,7 @@ export class Game {
   }
 
   private onResults() {
+    this.bbPerf(true);   // jendela perf terakhir (belum genap 60 s) sebelum layar hasil — teman biasanya menyalin laporan setelah ini
     blackbox.log('hasil', `#${this.matchNo} selesai normal (layar hasil)`);
     blackbox.state({ inMatch: false, room: this.onlineRoom() });
     this.loop.timeScale = 1;
@@ -1877,16 +1913,60 @@ export class Game {
     return el;
   }
 
-  /** Kotak hitam: cuplikan performa tiap 60 s selama match (FPS, memori JS, sumber daya GPU, teman tersambung). */
-  private bbPerf() {
-    this.bbFrames++;
-    const t = performance.now(), span = t - this.bbPerfT;
-    if (span < 60_000) return;
+  /** Kotak hitam: cuplikan performa tiap XCFG.hitch.perfEvery s selama match — perfLine: FPS, refresh, % tepat waktu, 1% low,
+   *  GPU/CPU, preset, resolusi internal & pixel ratio, mode/skala resolusi (+ target resolusi otomatis bila ≠ target tampilan),
+   *  batas FPS, stutter + sebab teratas, memori JS, sumber
+   *  daya GPU, teman — dari frame MAIN saja (pause/layar hasil tidak dihitung) + catatan stutter terakhir. final = match selesai:
+   *  jendela yang belum genap tetap dicatat bila ≥ flushMinS s. Jendela tanpa frame main dilewati (tidak memenuhi 80 entri). */
+  private bbPerf(final = false) {
+    const t = performance.now(), H = XCFG.hitch;
+    if (t - this.bbPerfT < (final ? H.flushMinS : H.perfEvery) * 1000) return;
+    const win = this.hitch.window(t);
+    this.bbPerfT = t; this.hitch.resetWindow(t);
+    if (!win.frames) return;
+    // dipanggil dari update(): GameLoop tidak menangkap error → bug diagnosa tidak boleh menghentikan loop game
+    try { this.bbPerfLog(win, t, final); }
+    catch (err) { console.warn('[perf] entri kotak hitam gagal', err); blackbox.log('error', 'entri perf: ' + String(err).slice(0, 160)); }
+  }
+
+  private bbPerfLog(win: HitchWindow, t: number, final: boolean) {
+    const e = this.engine, r = e.renderer, cv = r.domElement, g = e.gpu;
     const mem = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory;
-    const info = this.engine.renderer.info.memory;
-    blackbox.log('perf', `${Math.round(this.bbFrames * 1000 / span)} fps · memori JS ${mem ? Math.round(mem.usedJSHeapSize / 1048576) + ' MB' : '?'}`
-      + ` · geometri ${info.geometries} · tekstur ${info.textures}` + (ctx.net.role === 'host' ? ` · teman ${this.host?.connected ?? 0}` : ''));
-    this.bbPerfT = t; this.bbFrames = 0;
+    // diagnosa opsional GpuTimer / FramePacing (dibaca defensif): timer aktif tanpa sampel valid ('stale') + hitungan hasil query,
+    // berapa kali taksiran refresh berubah, lantai laju
+    const gx = g as unknown as { stale?: unknown; validCount?: unknown; disjointCount?: unknown; lostCount?: unknown };
+    const px = e.pacing as unknown as { refreshChanges?: unknown; floorMs?: unknown };
+    // sebab perubahan skala terakhir — hanya bila perubahan itu memang yang terakhir teramati (bukan ganti setelan skala tetap)
+    const lc = (e.dynRes as unknown as { lastChange?: { from?: unknown; to?: unknown; why?: unknown } }).lastChange;
+    const why = lc && lc.from === this.hitch.lastFrom && lc.to === this.hitch.lastTo ? lc.why : '';
+    const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : -1);
+    const gpu: GpuState = !g.available ? 'n/a' : !g.enabled ? 'off' : gx.stale === true ? 'stale' : 'ok';
+    blackbox.log('perf', perfLine({
+      gpuValid: num(gx.validCount), gpuDisjoint: num(gx.disjointCount), gpuLost: num(gx.lostCount), refreshChanges: num(px.refreshChanges),
+      floorMs: Math.max(0, num(px.floorMs)), lastWhy: typeof why === 'string' ? why : '',
+      win, refreshHz: 1000 / e.pacing.refreshMs, capDiv: e.pacing.div, gpu, gpuP90: win.gpuP90,
+      preset: e.presetName, bufW: cv.width, bufH: cv.height, pixelRatio: r.getPixelRatio(), dpr: devicePixelRatio,
+      cssW: innerWidth, cssH: innerHeight, auto: e.dynRes.enabled, scale: e.dynRes.scale,
+      resTargetMs: e.dynRes.enabled && e.pacing.dynTargetDiffers ? e.pacing.dynTargetMs : 0,   // layar ≥ 115 Hz: target resolusi ½ refresh
+      lastFrom: this.hitch.lastFrom, lastTo: this.hitch.lastTo,
+      memMB: mem ? mem.usedJSHeapSize / 1048576 : -1, geometries: r.info.memory.geometries, textures: r.info.memory.textures,
+      friends: ctx.net.role === 'host' ? this.host?.connected ?? 0 : -1, final,
+    }));
+    blackbox.setHitches(this.hitch.lines(performance.timeOrigin, t));
+  }
+
+  /** Detektor stutter (core/HitchLog), awal tiap frame: interval sejak frame sebelumnya + keadaan yang bisa menjadi sebabnya
+   *  (langkah fisika, program shader baru, skala/ukuran resolusi, killcam). Frame MAIN = match berjalan, tidak pause, bukan layar
+   *  hasil, konteks WebGL ada. Timer GPU ikut aktif selama match (juga saat skala resolusi tetap) agar entri 'perf' punya waktu GPU. */
+  private hitchFrame() {
+    const e = this.engine, r = e.renderer, cv = r.domElement, g = e.gpu, f = this.hIn;
+    g.need('blackbox', this.inMatch);
+    f.now = this.frameT0; f.interval = this.loop.lastFrameMs; f.refresh = e.pacing.refreshMs; f.target = e.pacing.targetMs;
+    f.cpuPrev = this.cpuMs; f.fixedIndex = ctx.fixedIndex; f.programs = r.info.programs?.length ?? 0;
+    f.bufW = cv.width; f.bufH = cv.height; f.scale = e.dynRes.scale; f.killcam = this.killcam.active;
+    f.gpuMs = g.count > 0 && (g as unknown as { stale?: unknown }).stale !== true ? g.avgMs : -1; f.visible = !document.hidden;
+    f.live = this.inMatch && !this.paused && ctx.match.state !== 'RESULTS' && !e.contextLost;
+    this.hitch.frame(f);
   }
 
   /** Peta lingkungan ditangkap ulang TANPA karakter & balok tubuh (sama seperti saat memuat map, sebelum ada entitas). */
@@ -2228,7 +2308,7 @@ export class Game {
     }
     // 3. timer sumbu granat → world.step() → props, mayat
     ctx.grenades.fixedUpdate(dt);
-    physics.world.step();
+    physics.step();   // = world.step() tanpa pemetaan ulang O(n collider) Rapier (Physics.step)
     ctx.grenades.postStep(); ctx.drops.postStep(); ctx.bomb.postStep();
     this.hostRep?.afterStep();                                              // senjata remote + snapshot 20 Hz
     if (this.clientRep && this.cmd && p) this.clientRep.afterStep(this.cmd, p);   // simpan prediksi + kirim perintah
@@ -2407,6 +2487,11 @@ export class Game {
   }
 
   private render() {
+    // rig yang HIDUP tapi tersembunyi (killcam memutar ulang = semua rig asli; rekan yang ditonton dari matanya): Engine.render hanya
+    // menghitung matriks rantai yang terlihat (core/SceneMatrices), padahal raycast hitbox (Ballistics.castShot, Melee, tembakan
+    // remote di host) di fixedUpdate frame berikutnya membaca matrixWorld hitbox langsung → dihitung di sini dengan pose animasi
+    // frame ini, persis seperti dulu (scene.updateMatrixWorld three menghitung semua node)
+    for (const e of ctx.entities) if (e.alive && !e.char.root.visible) e.char.root.updateMatrixWorld(true);
     this.engine.render();
     ctx.hud.snapFlash(this.engine.renderer.domElement);   // "bayangan" layar saat kena flash (salin kanvas tepat setelah render)
   }
