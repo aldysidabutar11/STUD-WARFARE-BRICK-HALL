@@ -72,7 +72,7 @@ import { MatchManager, isRoundMode, type GameMode, type MatchOptions } from './M
 import { BombSystem } from '../combat/C4Bomb';
 import { BombBots } from './BombBots';
 import { BOMB_CFG } from '../config/bombConfig';
-import { bombZoneName, isSwapRound } from './BombRules';
+import { bombZoneName } from './BombRules';
 import { SpawnSystem } from './SpawnSystem';
 import { BotDirector } from './BotDirector';
 import { Killcam } from './Killcam';
@@ -1213,15 +1213,11 @@ export class Game {
     }
   }
 
-  /** Bomb Mission: banner awal ronde — peran pemain (menyerang / bertahan) + tugasnya. Ronde sesudah tukar sisi: judul "TUKAR SISI"
-   *  + tim kita sekarang apa (tim pindah basis & peran; penyerang selalu dari basis penyerang) — dulu hanya awalan kecil di sub-judul
-   *  → Merah yang bertahan di babak 2 mengira salah spawn (laporan pemain 2026-12-01). Peran juga tetap tampil di kotak skor (Hud). */
+  /** Bomb Mission: banner awal ronde — peran pemain (menyerang / bertahan) + tugasnya. Peran juga tetap tampil di kotak skor (Hud). */
   private bombRoundBanner(round: number, title = `RONDE ${round}`) {
-    const p = ctx.player, att = ctx.match.attackers, s = ctx.teams.scores, swapped = isSwapRound(round);
+    const p = ctx.player, att = ctx.match.attackers, s = ctx.teams.scores;
     const role = !p ? '' : p.team === att ? 'MENYERANG — tanam bom di A atau B' : 'BERTAHAN — jaga A & B, jinakkan bom';
-    const who = swapped && p ? `${p.team === 'red' ? 'MERAH' : 'BIRU'} sekarang ` : '';
-    const score = swapped ? '' : `  ·  BIRU ${s.blue} — ${s.red} MERAH`;   // ronde tukar sisi: kalimat peran saja (skor ada di bar atas)
-    ctx.hud.showBanner(swapped ? 'TUKAR SISI' : title, '#f5cd30', `${who}${role}${score}`);
+    ctx.hud.showBanner(title, '#f5cd30', `${role}  ·  BIRU ${s.blue} — ${s.red} MERAH`);
   }
 
   /** Nama area di posisi (radar, pesan cepat, callout bot); Bomb Mission: basis dinamai menurut peran (bombZoneName). */
@@ -1235,8 +1231,7 @@ export class Game {
     const win = !!p && w === p.team;
     if (this.mode === 'bomb') {
       const why = { detonated: 'BOM MELEDAK', defused: 'BOM DIJINAKKAN', time: 'WAKTU HABIS', elim: 'TIM LAWAN HABIS' }[ctx.match.roundReason ?? 'elim'];
-      const half = ctx.match.halftimeNow && s.blue < BOMB_CFG.match.winRounds && s.red < BOMB_CFG.match.winRounds ? '  ·  TUKAR SISI' : '';
-      ctx.hud.showBanner(win ? 'RONDE MENANG' : 'RONDE KALAH', win ? '#7dff9a' : '#ff6b5e', `${why}  ·  BIRU ${s.blue} — ${s.red} MERAH${half}`);
+      ctx.hud.showBanner(win ? 'RONDE MENANG' : 'RONDE KALAH', win ? '#7dff9a' : '#ff6b5e', `${why}  ·  BIRU ${s.blue} — ${s.red} MERAH`);
       ctx.audio.playUi(R.stinger(win ? 'win' : 'lose'), 0.7);
       return;
     }

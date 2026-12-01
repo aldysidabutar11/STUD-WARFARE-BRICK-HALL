@@ -1,11 +1,11 @@
 // src/game/MatchManager.ts — aturan TDM & state match (GDD §1.3, §12)
 // + mode Eliminasi berbasis ronde dan Latihan menembak (pasca-MVP "mode Elimination")
 // + Bomb Mission (dokumen pengguna; aturan murni game/BombRules.ts, C4 combat/C4Bomb.ts): COUNTDOWN = freeze 5 s, PLAYING = ronde
-//   120 s (setelah C4 ditanam: timeLeft = sumbu 40 s), ROUND_END 5 s (+ 4 s banner tukar sisi setelah ronde 4), first to 5.
+//   120 s (setelah C4 ditanam: timeLeft = sumbu 40 s), ROUND_END 5 s, first to 5; Merah selalu menyerang (tanpa tukar sisi).
 import { CFG } from '../config/gameConfig';
 import { XCFG } from '../config/extraConfig';
 import { BOMB_CFG } from '../config/bombConfig';
-import { attackersOf, bombRoundResult, shouldSwapSides, type RoundReason } from './BombRules';
+import { attackersOf, bombRoundResult, type RoundReason } from './BombRules';
 import { bus, type MatchStateName } from '../core/EventBus';
 import { newStats } from '../entities/Entity';
 import type { MatchSave } from '../net/Migration';
@@ -112,8 +112,6 @@ export class MatchManager {
   get roundsToWin() { return this.opts.mode === 'bomb' ? BOMB_CFG.match.winRounds : this.opts.roundsToWin; }
   /** Bomb Mission: tim penyerang ronde ini. */
   get attackers() { return attackersOf(Math.max(1, this.round)); }
-  /** Bomb Mission: ronde yang baru selesai = ronde tukar sisi (banner + jeda ekstra). */
-  get halftimeNow() { return this.opts.mode === 'bomb' && this.state === 'ROUND_END' && shouldSwapSides(this.round); }
 
   set(s: MatchStateName) {
     this.state = s;
@@ -176,8 +174,7 @@ export class MatchManager {
       case 'ROUND_END': {
         this.roundEndT += realDt;
         const s = ctx.teams.scores, n = this.roundsToWin, over = s.blue >= n || s.red >= n;
-        const wait = this.opts.mode === 'bomb'
-          ? BOMB_CFG.match.roundEndDelay + (!over && shouldSwapSides(this.round) ? BOMB_CFG.match.halftimeDelay : 0) : XCFG.elim.roundEnd;
+        const wait = this.opts.mode === 'bomb' ? BOMB_CFG.match.roundEndDelay : XCFG.elim.roundEnd;
         if (this.roundEndT < wait) break;
         if (over) this.end(); else this.beginRound();
         break;

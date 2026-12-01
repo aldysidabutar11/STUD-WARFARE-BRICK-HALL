@@ -176,6 +176,73 @@ const rotRange = (a: number, b: number): [number, number] => [-b, -a];
 
 export const BOS_BOXES: Box[] = ROWS.map(rotBox);
 
+// ───────────────────────── bentuk collider = visual (sapuan kedalaman 2026-12-01: dinding tak terlihat)
+type V3t = [number, number, number];
+/** Rangka lokal balok (= visual emit.ts frameOf): L = sumbu panjang, T = sumbu tebal; part(l0, y0, t0, l1, y1, t1) → balok dunia. */
+export function bosFrame(b: Box) {
+  const alongX = b.max[0] - b.min[0] >= b.max[2] - b.min[2];
+  const L0 = alongX ? b.min[0] : b.min[2], L1 = alongX ? b.max[0] : b.max[2];
+  const T0 = alongX ? b.min[2] : b.min[0], T1 = alongX ? b.max[2] : b.max[0];
+  const part = (l0: number, y0: number, t0: number, l1: number, y1: number, t1: number): { min: V3t; max: V3t } =>
+    alongX ? { min: [l0, y0, t0], max: [l1, y1, t1] } : { min: [t0, y0, l0], max: [t1, y1, l1] };
+  return { alongX, L0, L1, T0, T1, part };
+}
+/** Pagar o_rail: balustrade kaca (panel kaca terlihat — tetap padat) atau jeruji besi (celah). */
+export const bosRailKind = (b: Box): 'glass' | 'iron' => (b.id.startsWith('RAIL_V') ? 'glass' : 'iron');
+/** Dinding kaca o_glass: tebal rangka f, kaca buram sampai frostTop di atas lantai. Pot tanaman o_planter: bibir & tanah. */
+export const BOS_GLASSWALL = { f: 0.12, frostTop: 6.2 };
+export const BOS_PLANTER = { rim: 0.12, soil: 0.2 };
+export interface BosPart { tag: string; min: V3t; max: V3t }
+/** Bagian bentuk = SATU sumber visual (emit.ts) & collider: pagar jeruji besi, set sofa, meja marmer, rak TV, H-beam, dinding kaca, pot
+ *  tanaman. barrier = balok utuh jadi pembatas BARRIER (gerak / granat seperti dulu) + bagian STATIC (peluru & garis pandang lewat celah
+ *  yang terlihat); tanpa barrier = bagian STATIC saja (tapak sama). null = balok penuh biasa. */
+export function bosColShape(b: Box): { barrier: boolean; parts: BosPart[] } | null {
+  const F = bosFrame(b), y0 = b.min[1], y1 = b.max[1], { L0, L1, T0, T1 } = F, tm = (T0 + T1) / 2;
+  const [x0, , z0] = b.min, [x1, , z1] = b.max;
+  const P = (tag: string, l0: number, ya: number, t0: number, l1: number, yb: number, t1: number): BosPart => ({ tag, ...F.part(l0, ya, t0, l1, yb, t1) });
+  const W = (tag: string, ax: number, ay: number, az: number, bx: number, by: number, bz: number): BosPart => ({ tag, min: [ax, ay, az], max: [bx, by, bz] });
+  switch (b.style) {
+    case 'o_rail': {
+      if (bosRailKind(b) === 'glass') return null;
+      const parts = [P('top', L0, y1 - 0.1, T0, L1, y1, T1)], posts = Math.max(1, Math.round((L1 - L0) / 2.5));
+      for (let i = 0; i <= posts; i++) { const l = L0 + (L1 - L0) * i / posts; parts.push(P('post', Math.max(L0, l - 0.06), y0, tm - 0.07, Math.min(L1, l + 0.06), y1, tm + 0.07)); }
+      parts.push(P('sill', L0, y0 + 0.05, tm - 0.05, L1, y0 + 0.15, tm + 0.05));
+      for (let l = L0 + 0.3; l < L1 - 0.1; l += 0.32) parts.push(P('bar', l - 0.025, y0 + 0.15, tm - 0.025, l + 0.025, y1 - 0.1, tm + 0.025));
+      return { barrier: true, parts };
+    }
+    case 'o_sofaO': case 'o_sofaY': case 'o_sofaG':   // dua sofa berhadapan (sandaran di L0 & L1) + meja di tengah
+      return { barrier: true, parts: [
+        P('back', L0, y0, T0, L0 + 0.7, y1, T1), P('back', L1 - 0.7, y0, T0, L1, y1, T1),
+        P('seat', L0 + 0.7, y0, T0, L0 + 2.0, y0 + 1.25, T1), P('seat', L1 - 2.0, y0, T0, L1 - 0.7, y0 + 1.25, T1),
+        P('leg', L0 + 2.0, y0, T0 + 0.6, L1 - 2.0, y0 + 0.9, T1 - 0.6), P('top', L0 + 1.9, y0 + 0.9, T0 + 0.3, L1 - 1.9, y0 + 1.05, T1 - 0.3),
+        P('base', L0 + 2.0, y0, T0, L1 - 2.0, y0 + 0.25, T1)] };
+    case 'o_marble':   // kaki panel (masuk 0.3) + daun marmer
+      return { barrier: true, parts: [W('leg', x0 + 0.3, y0, z0 + 0.3, x1 - 0.3, y1 - 0.15, z1 - 0.3), W('top', x0, y1 - 0.15, z0, x1, y1, z1)] };
+    case 'o_tv':       // konsol media + badan TV (masuk 0.25 dari kedua muka)
+      return { barrier: true, parts: [P('console', L0, y0, T0, L1, y0 + 1.2, T1), P('tv', L0 + 0.05, y0 + 1.2, T0 + 0.25, L1 - 0.05, y1, T1 - 0.25)] };
+    case 'o_hbeam': {  // dua sayap + badan + pelat dasar
+      const cz = (z0 + z1) / 2;
+      return { barrier: true, parts: [W('flange', x0, y0, z0, x0 + 0.14, y1, z1), W('flange', x1 - 0.14, y0, z0, x1, y1, z1),
+        W('web', x0 + 0.14, y0, cz - 0.06, x1 - 0.14, y1, cz + 0.06), W('base', x0 - 0.1, y0, z0 - 0.1, x1 + 0.1, y0 + 0.08, z1 + 0.1)] };
+    }
+    case 'o_glass': {  // kaca buram (bawah) & bening (atas) tipis di tengah + rangka setebal balok (bawah, atas, palang tengah, tiang)
+      const f = BOS_GLASSWALL.f, split = Math.min(y1 - f, y0 + BOS_GLASSWALL.frostTop);
+      const parts = [P('frost', L0 + f / 2, y0 + f, tm - 0.04, L1 - f / 2, split, tm + 0.04)];
+      if (split < y1 - f - 0.05) parts.push(P('clear', L0 + f / 2, split, tm - 0.03, L1 - f / 2, y1 - f, tm + 0.03));
+      parts.push(P('frame', L0, y0, T0, L1, y0 + f, T1), P('frame', L0, y1 - f, T0, L1, y1, T1), P('frame', L0, split - 0.05, T0 + 0.08, L1, split + 0.05, T1 - 0.08));
+      const n = Math.max(1, Math.round((L1 - L0) / 2.6));
+      for (let i = 0; i <= n; i++) { const l = L0 + (L1 - L0) * i / n; parts.push(P('frame', Math.max(L0, l - f / 2), y0, T0, Math.min(L1, l + f / 2), y1, T1)); }
+      return { barrier: true, parts };
+    }
+    case 'o_planter': {   // badan padat sampai permukaan tanah + bibir setebal rim (dulu tutup tak terlihat 0.2 u di atas tanah)
+      const r = BOS_PLANTER.rim, s = y1 - BOS_PLANTER.soil;
+      return { barrier: false, parts: [W('body', x0, y0, z0, x1, s, z1), W('rim', x0, s, z0, x1, y1, z0 + r), W('rim', x0, s, z1 - r, x1, y1, z1),
+        W('rim', x0, s, z0 + r, x0 + r, y1, z1 - r), W('rim', x1 - r, s, z0 + r, x1, y1, z1 - r)] };
+    }
+  }
+  return null;
+}
+
 /** Batas area bermain (dalam dinding luar). */
 export const BOS_BOUNDS = { x: [-26, 26] as [number, number], z: [-38, 38] as [number, number] };
 
@@ -189,6 +256,8 @@ export const BOS_STAIRS: Stair[] = [
   { id: 'SERV', x: rotRange(-26, -18.4), zFoot: -13, zTop: -28, openX: 18.4 },
 ];
 
+/** Penampang pegangan miring (visual `beam()` = collider `shared.beamCollider`): lebar mendatar w × tebal h tegak lurus kemiringan. */
+export const BOS_HANDRAIL = { w: 0.12, h: 0.1 };
 /** Pagar miring (convexHull tipis setinggi 1.2 di atas ramp) — garis a → b (game). */
 export const BOS_SLOPED_RAILS: { id: string; a: [number, number, number]; b: [number, number, number] }[] = [
   { id: 'HR_F1_N', a: [14, 1.2, 12.1], b: [21.5, 6.2, 12.1] },        // sisi ceruk (bukaan) flight 1

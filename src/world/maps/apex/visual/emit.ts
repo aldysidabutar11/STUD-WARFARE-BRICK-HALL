@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import type { Geo, V3 } from '../../steelyard/visual/geo';
 import { hashStr } from '../../steelyard/visual/geo';
 import { makeRng, type Rng } from '../../../../core/Rng';
-import { AP_D2, AP_D2_STAIRS, AP_SHAPE, AP_SLOPED_RAILS, NACELLES, REACTORS, VTOL_NOSE, jerseyProfile, toD2, toGame, type D2Box } from '../layout';
+import { AP_D2, AP_D2_STAIRS, AP_SHAPE, AP_SLOPED_RAILS, NACELLES, REACTORS, VTOL_NOSE, apRailParts, jerseyProfile, toD2, toGame, type D2Box } from '../layout';
 import { C, type ApMat } from './materials';
 import { SIGN_UV } from './textures';
 
@@ -386,18 +386,9 @@ EMIT.x_gen = (g, b, rng) => {
   g.color(0x3a3f45); g.box('metal', x0 + 0.4, y1, z0 + 0.4, x1 - 0.4, y1 + 0.05, z1 - 0.4, { skip: { ny: true } });
 };
 /** Pagar pengaman kuning: tiang tiap ±2 u + rel atas & tengah, di dalam tapak. */
-EMIT.x_rail = (g, b) => {
-  const alongX = b.x[1] - b.x[0] >= b.z[1] - b.z[0], [x0, x1] = b.x, [z0, z1] = b.z, y0 = b.y[0], y1 = b.y[1];
+EMIT.x_rail = (g, b) => {   // bagian = collider (layout.apRailParts)
   g.color(C.yellow);
-  if (alongX) {
-    const cz = (z0 + z1) / 2, n = Math.max(1, Math.round((x1 - x0) / 2));
-    for (let i = 0; i <= n; i++) { const x = Math.min(x1 - 0.06, Math.max(x0 + 0.06, x0 + (i / n) * (x1 - x0))); g.box('paint', x - 0.06, y0, cz - 0.06, x + 0.06, y1, cz + 0.06, { skip: { ny: true } }); }
-    g.box('paint', x0, y1 - 0.1, z0, x1, y1, z1); g.box('paint', x0, y0 + 0.55, cz - 0.04, x1, y0 + 0.63, cz + 0.04);
-  } else {
-    const cx = (x0 + x1) / 2, n = Math.max(1, Math.round((z1 - z0) / 2));
-    for (let i = 0; i <= n; i++) { const z = Math.min(z1 - 0.06, Math.max(z0 + 0.06, z0 + (i / n) * (z1 - z0))); g.box('paint', cx - 0.06, y0, z - 0.06, cx + 0.06, y1, z + 0.06, { skip: { ny: true } }); }
-    g.box('paint', x0, y1 - 0.1, z0, x1, y1, z1); g.box('paint', cx - 0.04, y0 + 0.55, z0, cx + 0.04, y0 + 0.63, z1);
-  }
+  for (const p of apRailParts(b)) g.box('paint', p.x[0], p.y[0], p.z[0], p.x[1], p.y[1], p.z[1], p.tag === 'post' ? { skip: { ny: true } } : {});
 };
 /** Kolom baja (di bawah menara): profil gelap + pita hazard di kaki + lampu sorot bawah menara. */
 EMIT.x_pillar = (g, b) => {
@@ -772,7 +763,8 @@ function emitStairs(g: Geo) {
     const yaw = Math.atan2(-dz, dx), pitch = Math.atan2(dy, Math.hypot(dx, dz));
     g.color(C.yellow);
     g.push(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(0, yaw, pitch, 'YZX')).setPosition(A[0], A[1], A[2]));
-    g.box('paint', 0, -0.06, -0.06, len, 0.06, 0.06);
+    const hr = AP_SHAPE.handrail / 2;   // penampang = collider (shared.beamCollider)
+    g.box('paint', 0, -hr, -hr, len, hr, hr);
     g.pop();
     const n = Math.max(2, Math.round(len / 2.4));
     for (let i = 0; i <= n; i++) {

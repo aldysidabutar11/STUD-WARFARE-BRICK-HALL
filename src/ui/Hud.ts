@@ -17,7 +17,6 @@ import { Crosshair } from './Crosshair';
 import { KillStars, killEarnsStar } from './KillStars';
 import { BOMB_CFG } from '../config/bombConfig';
 import { isRoundMode } from '../game/MatchManager';
-import { isSwapRound } from '../game/BombRules';
 
 /** Nama pemain dari jaringan → teks aman di innerHTML (nama juga sudah dibersihkan cleanName). */
 const escHtml = (t: string) => t.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -439,14 +438,12 @@ export class Hud {
       const tstr = (isRoundMode(mode) ? `R${m.round} · ` : '') + (planted ? `C4 ${ctx.bomb.site ?? ''} ${fmtTime(Math.ceil(ctx.bomb.fuseLeft))}` : fmtTime(Math.ceil(tl)));
       this.set('tl', tstr, () => (this.score.children[4].textContent = tstr));
       this.set('c4live', planted, () => this.score.classList.toggle('c4', planted));
-      // Bomb Mission: peran tim kita ronde ini, selalu tampil (banner awal ronde hilang saat ronde mulai; sesudah tukar sisi Merah
-      // BERTAHAN dari basis bertahan) — warna PERAN, bukan warna tim; ronde pertama sesudah tukar sisi berdenyut
+      // Bomb Mission: peran tim kita, selalu tampil (banner awal ronde hilang saat ronde mulai) — warna PERAN, bukan warna tim
       const p = ctx.player, role = mode === 'bomb' && p ? (p.team === m.attackers ? 'atk' : 'def') : '';
-      const swap = !!role && isSwapRound(m.round);
-      this.set('role', `${role}|${swap}`, () => {
+      this.set('role', role, () => {
         const el = this.score.children[5] as HTMLElement;
         el.textContent = role === 'atk' ? 'MENYERANG' : role === 'def' ? 'BERTAHAN' : '';
-        el.className = `role ${role}${swap ? ' swap' : ''}`;
+        el.className = `role ${role}`;
       });
     }
     if (isRoundMode(mode)) {

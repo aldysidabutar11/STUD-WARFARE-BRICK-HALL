@@ -192,6 +192,81 @@ const ROWS: Row[] = [
 
 export const MV_BOXES: Box[] = ROWS.map(([id, cat, style, x0, x1, y0, y1, z0, z1]) => ({ id, cat, style, min: [x0, y0, z0], max: [x1, y1, z1] }));
 
+/** Bentuk collider = visual (sapuan kedalaman 2026-12-01) — SATU sumber dengan emit.ts: pilar marmer (alas & kepala penuh, batang masuk
+ *  0.15), meja (badan masuk 0.1 di bawah daun), pintu brankas bundar (cakram 24-sisi, bukan persegi 6.2 × 6.2). Balok utuh = BARRIER
+ *  (gerak seperti dulu), bagian / hull = STATIC. tag untuk warna visual. */
+export const MV_SHAPE = { colInset: 0.15, colCap: 0.55, deskTop: 0.14, vaultSides: 24 };
+export function mvColShape(b: Box): { boxes: { tag: string; k?: number; min: [number, number, number]; max: [number, number, number] }[]; hulls: Float32Array[] } | null {
+  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max;
+  const B = (tag: string, ax: number, ay: number, az: number, bx: number, by: number, bz: number) =>
+    ({ tag, min: [ax, ay, az] as [number, number, number], max: [bx, by, bz] as [number, number, number] });
+  if (b.style === 'm_barr') {   // barikade papan Spawn Merah: inti (masuk 0.15), tiang tiap 2.2, papan selang-seling setengah tebal
+    const alongX = x1 - x0 >= z1 - z0, L0 = alongX ? x0 : z0, L1 = alongX ? x1 : z1, T0 = alongX ? z0 : x0, T1 = alongX ? z1 : x1, tm = (T0 + T1) / 2;
+    const P = (tag: string, l0: number, ya: number, t0: number, l1: number, yb: number, t1: number, k?: number) => (alongX
+      ? { tag, k, min: [l0, ya, t0] as [number, number, number], max: [l1, yb, t1] as [number, number, number] }
+      : { tag, k, min: [t0, ya, l0] as [number, number, number], max: [t1, yb, l1] as [number, number, number] });
+    const boxes = [P('core', L0, y0, T0 + 0.15, L1, y1, T1 - 0.15)];
+    for (let l = L0; l < L1 - 0.1; l += 2.2) boxes.push(P('post', l, y0, T0, Math.min(L1, l + 0.3), y1, T1));
+    let k = 0;
+    for (let y = y0 + 0.2; y < y1 - 0.1; y += 0.55, k++) {
+      const side = k % 2 === 0 ? T0 : tm + 0.05;
+      boxes.push(P('plank', L0 - 0.05, y, side, L1 + 0.05, Math.min(y1, y + 0.42), side + (tm - T0) - 0.05, k));
+    }
+    return { boxes, hulls: [] };
+  }
+  if (b.style === 'm_col') {
+    const e = MV_SHAPE.colInset, top = y1 - MV_SHAPE.colCap;
+    const boxes = [B('base', x0, y0, z0, x1, y0 + 0.35, z1), B('band', x0 + 0.05, y0 + 0.35, z0 + 0.05, x1 - 0.05, y0 + 0.5, z1 - 0.05),
+      B('shaft', x0 + e, y0 + 0.5, z0 + e, x1 - e, top, z1 - e)];
+    if (top > 3.4) boxes.push(B('ring', x0 + e - 0.03, 3.2, z0 + e - 0.03, x1 - e + 0.03, 3.35, z1 - e + 0.03));
+    boxes.push(B('cap', x0 + 0.05, top, z0 + 0.05, x1 - 0.05, top + 0.2, z1 - 0.05), B('head', x0, top + 0.2, z0, x1, y1, z1));
+    return { boxes, hulls: [] };
+  }
+  if (b.style === 'm_desk') {
+    const t = MV_SHAPE.deskTop;
+    return { boxes: [B('body', x0 + 0.1, y0, z0 + 0.1, x1 - 0.1, y1 - t, z1 - 0.1), B('band', x0 + 0.08, y1 - t - 0.1, z0 + 0.08, x1 - 0.08, y1 - t, z1 - 0.08),
+      B('foot', x0 + 0.08, y0, z0 + 0.08, x1 - 0.08, y0 + 0.12, z1 - 0.08), B('top', x0, y1 - t, z0, x1, y1, z1)], hulls: [] };
+  }
+  if (b.style === 'm_vdoor') {   // cakram sumbu X (dari x0 + 0.2 sampai x1) + cincin gelap & hub di muka depan
+    const v = mvVaultDisc(b), hull = (r: number, xa: number, xb: number, n: number) => {
+      const p: number[] = [];
+      for (let i = 0; i < n; i++) { const a = (i / n) * 2 * Math.PI; for (const x of [xa, xb]) p.push(x, v.cy - Math.cos(a) * r, v.cz + Math.sin(a) * r); }
+      return new Float32Array(p);
+    };
+    const ex = x1 + 0.4, l = v.r * 0.55;
+    return {
+      boxes: [B('handle', ex - 0.06, v.cy - l, v.cz - 0.07, ex + 0.06, v.cy + l, v.cz + 0.07), B('handle', ex - 0.06, v.cy - 0.07, v.cz - l, ex + 0.06, v.cy + 0.07, v.cz + l),
+        B('hinge', x0, y0, v.cz - 0.6, x0 + 0.6, y0 + 0.75, v.cz + 0.6), B('hinge', x0, y1 - 0.75, v.cz - 0.6, x0 + 0.6, y1, v.cz + 0.6)],
+      hulls: [hull(v.r, x0 + 0.2, x1, MV_SHAPE.vaultSides), hull(v.r * 0.82, x1, x1 + 0.08, MV_SHAPE.vaultSides), hull(v.r * 0.3, x1, x1 + 0.35, 12)],
+    };
+  }
+  return null;
+}
+/** Cakram pintu brankas (= visual emit.ts vaultDoor): pusat (cy, cz) & jari-jari. */
+export function mvVaultDisc(b: Box) {
+  const [, y0, z0] = b.min, [, y1, z1] = b.max;
+  return { cy: (y0 + y1) / 2, cz: (z0 + z1) / 2, r: Math.min(z1 - z0, y1 - y0) / 2 };
+}
+
+/** Pagar balkon marmer-emas 1.2 (m_rail): alas marmer, pegangan emas, lis marmer di bawahnya, baluster tiap ±0.6 (ujung lebih tebal) —
+ *  SATU sumber visual (emit.ts rail) & collider (STATIC; balok utuh = BARRIER → peluru & garis pandang lewat celah baluster,
+ *  permintaan pengguna 2026-12-01). tag: 0 alas, 1 pegangan emas, 2 lis, 3 baluster. */
+export function mvRailParts(b: Box): { tag: 0 | 1 | 2 | 3; min: [number, number, number]; max: [number, number, number] }[] {
+  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, alongX = x1 - x0 >= z1 - z0;
+  const L0 = alongX ? x0 : z0, L1 = alongX ? x1 : z1, tm = alongX ? (z0 + z1) / 2 : (x0 + x1) / 2;
+  const part = (tag: 0 | 1 | 2 | 3, l0: number, ya: number, t0: number, l1: number, yb: number, t1: number) => alongX
+    ? { tag, min: [l0, ya, t0] as [number, number, number], max: [l1, yb, t1] as [number, number, number] }
+    : { tag, min: [t0, ya, l0] as [number, number, number], max: [t1, yb, l1] as [number, number, number] };
+  const out = [part(0, L0, y0, tm - 0.16, L1, y0 + 0.16, tm + 0.16), part(1, L0, y1 - 0.14, tm - 0.13, L1, y1, tm + 0.13),
+    part(2, L0, y1 - 0.22, tm - 0.1, L1, y1 - 0.14, tm + 0.1)];
+  const n = Math.max(1, Math.round((L1 - L0) / 0.6));
+  for (let i = 0; i <= n; i++) {
+    const l = L0 + (L1 - L0) * i / n, w = i === 0 || i === n ? 0.12 : 0.075;
+    out.push(part(3, Math.max(L0, l - w), y0 + 0.16, tm - w, Math.min(L1, l + w), y1 - 0.22, tm + w));
+  }
+  return out;
+}
+
 /** Batas area bermain (dalam dinding luar). */
 export const MV_BOUNDS = { x: [-72, 72] as [number, number], z: [-64, 64] as [number, number] };
 
@@ -294,6 +369,56 @@ export const MV_SKYLIGHTS: { x: number; z: number; size: number }[] = [
   { x: 39, z: 2, size: 8 }, { x: 53, z: 2, size: 8 }, { x: 39, z: 20, size: 8 }, { x: 53, z: 20, size: 8 },
   { x: 39, z: 38, size: 8 }, { x: 53, z: 38, size: 8 },
 ];
+/** Plafon global Y 16…16.8 berlubang di skylight — SATU sumber petak visual (emit.ts flat) & collider (mvCeilParts). Petak 2 u + garis
+ *  potong di tepi skylight: Atrium B (x 35/43/49/57) tidak sejajar grid 2 u → dulu petak plafon menutup 1 u tepi lubangnya (bingkai emas
+ *  1 u di luar bukaan) dan collider = balok plafon penuh → di bawah 14 skylight peluru & granat tertahan 0.7 u di bawah kaca. */
+export const MV_CEIL = { y0: 16, y1: 16.8, glass: 16.7 };
+export const mvInSky = (x: number, z: number) => MV_SKYLIGHTS.some(s => Math.abs(x - s.x) < s.size / 2 && Math.abs(z - s.z) < s.size / 2);
+/** Garis potong petak plafon: grid 2 u dari tepi batas + tepi semua skylight. */
+export function mvCeilCuts(): { x: number[]; z: number[] } {
+  const cut = (a: number, b: number, extra: number[]) => {
+    const v: number[] = [];
+    for (let t = a; t < b - 1e-6; t += 2) v.push(t);
+    v.push(b, ...extra.filter(e => e > a + 1e-6 && e < b - 1e-6));
+    return [...new Set(v.map(q => Math.round(q * 1000) / 1000))].sort((p, q) => p - q);
+  };
+  return {
+    x: cut(MV_BOUNDS.x[0], MV_BOUNDS.x[1], MV_SKYLIGHTS.flatMap(s => [s.x - s.size / 2, s.x + s.size / 2])),
+    z: cut(MV_BOUNDS.z[0], MV_BOUNDS.z[1], MV_SKYLIGHTS.flatMap(s => [s.z - s.size / 2, s.z + s.size / 2])),
+  };
+}
+type V3m = [number, number, number];
+/** Bagian skylight (= visual emit.ts skylights): bingkai emas di bawah plafon, kisi kaca, dinding sumur, kaca (tutup collider). */
+export function mvSkylightParts(s: { x: number; z: number; size: number }): { tag: 'frame' | 'bar' | 'well' | 'glass'; min: V3m; max: V3m }[] {
+  const h = s.size / 2, x0 = s.x - h, x1 = s.x + h, z0 = s.z - h, z1 = s.z + h, { y0, glass, y1 } = MV_CEIL;
+  const P = (tag: 'frame' | 'bar' | 'well' | 'glass', ax: number, ay: number, az: number, bx: number, by: number, bz: number) =>
+    ({ tag, min: [ax, ay, az] as V3m, max: [bx, by, bz] as V3m });
+  const out = [
+    P('frame', x0, y0 - 0.25, z0 - 0.3, x1, y0, z0), P('frame', x0, y0 - 0.25, z1, x1, y0, z1 + 0.3),
+    P('frame', x0 - 0.3, y0 - 0.25, z0 - 0.3, x0, y0, z1 + 0.3), P('frame', x1, y0 - 0.25, z0 - 0.3, x1 + 0.3, y0, z1 + 0.3),
+  ];
+  for (const t of [1 / 3, 2 / 3]) {
+    out.push(P('bar', x0 + s.size * t - 0.06, y0 + 0.3, z0, x0 + s.size * t + 0.06, glass, z1));
+    out.push(P('bar', x0, y0 + 0.3, z0 + s.size * t - 0.06, x1, glass, z0 + s.size * t + 0.06));
+  }
+  out.push(P('well', x0 - 0.05, y0, z0 - 0.05, x0, glass, z1 + 0.05), P('well', x1, y0, z0 - 0.05, x1 + 0.05, glass, z1 + 0.05),
+    P('well', x0, y0, z0 - 0.05, x1, glass, z0), P('well', x0, y0, z1, x1, glass, z1 + 0.05), P('glass', x0, glass, z0, x1, y1, z1));
+  return out;
+}
+/** Collider plafon (pengganti balok CEIL utuh): pelat berlubang (petak = visual) + kaca, kisi & bingkai tiap skylight. */
+export function mvCeilParts(): { min: V3m; max: V3m }[] {
+  const { x, z } = mvCeilCuts(), { y0, y1 } = MV_CEIL, out: { min: V3m; max: V3m }[] = [];
+  for (let i = 0; i + 1 < x.length; i++) {
+    let start: number | null = null;
+    for (let j = 0; j + 1 <= z.length; j++) {
+      const solid = j + 1 < z.length && !mvInSky((x[i] + x[i + 1]) / 2, (z[j] + z[j + 1]) / 2);
+      if (solid && start === null) start = z[j];
+      if (!solid && start !== null) { out.push({ min: [x[i], y0, start], max: [x[i + 1], y1, z[j]] }); start = null; }
+    }
+  }
+  for (const s of MV_SKYLIGHTS) for (const p of mvSkylightParts(s)) if (p.tag !== 'well') out.push({ min: p.min, max: p.max });
+  return out;
+}
 /** Jendela melengkung dinding Barat West Long, 10 buah tiap 8 u (bake: sumber langit + titik jatuh matahari; visual: kusen & kaca). */
 export const MV_WINDOWS: { x: number; z: number; y: readonly [number, number]; width: number; v: number }[] =
   [-44, -36, -28, -20, -12, -4, 4, 12, 20, 28].map(z => ({ x: -72, z, y: [1.4, 10.6] as const, width: 5, v: 0.85 }));

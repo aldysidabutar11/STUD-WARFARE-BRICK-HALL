@@ -17,6 +17,40 @@ export function cuboidCollider(min: ArrayLike<number>, max: ArrayLike<number>, r
   return physics.world.createCollider(desc);
 }
 
+/** Bagian padat pagar berjeruji / berbaluster (koordinat dunia): balok sejajar sumbu & titik hull (convexHull). */
+export interface RailParts { boxes: { min: ArrayLike<number>; max: ArrayLike<number> }[]; hulls: Float32Array[] }
+
+/** Collider pagar berjeruji / berbaluster (permintaan pengguna 2026-12-01: peluru menembus celah tiang, semua map): balok UTUH = pembatas
+ *  BARRIER (menahan karakter, granat & benda lepas — gerak tetap mulus menyusuri pagar, lompat pagar tidak berubah), bagian yang
+ *  TERLIHAT (tiang, baluster, pegangan, ambang) = STATIC → peluru & garis pandang lewat celahnya dan kena tiangnya. */
+export function railColliders(whole: { min: ArrayLike<number>; max: ArrayLike<number> }, parts: RailParts, out: RAPIER.Collider[] = []): RAPIER.Collider[] {
+  const w = physics.world, { min, max } = whole;
+  const hx = (max[0] - min[0]) / 2, hy = (max[1] - min[1]) / 2, hz = (max[2] - min[2]) / 2;
+  out.push(w.createCollider(RAPIER.ColliderDesc.cuboid(hx, hy, hz).setTranslation(min[0] + hx, min[1] + hy, min[2] + hz)
+    .setCollisionGroups(GROUPS.BARRIER)));
+  for (const b of parts.boxes) out.push(cuboidCollider(b.min, b.max));
+  for (const h of parts.hulls) {
+    const d = RAPIER.ColliderDesc.convexHull(h);
+    if (!d) throw new Error('[pagar] hull gagal');
+    out.push(w.createCollider(d.setCollisionGroups(GROUPS.STATIC)));
+  }
+  return out;
+}
+
+/** Collider STATIC balok miring a → b (pegangan tangga) = balok visualnya: penampang w mendatar (tegak lurus arah) × h tegak lurus
+ *  kemiringan (di bidang tegak) — basis sama dengan `beam()` visual Boston & pegangan Apex. KOTAK berputar, bukan convexHull: sinar
+ *  Rapier ke hull panjang-tipis meleset sampai ±0.02 u di luar permukaan (toleransi GJK; pegangan 9 u "menebal"), kotak eksak. */
+export function beamCollider(a: ArrayLike<number>, b: ArrayLike<number>, w: number, h: number): RAPIER.Collider {
+  const d = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]), L = d.length();
+  d.normalize();
+  const up = Math.abs(d.y) > 0.95 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+  const side = new THREE.Vector3().crossVectors(d, up).normalize(), up2 = new THREE.Vector3().crossVectors(side, d).normalize();
+  const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(d, up2, side));
+  return physics.world.createCollider(RAPIER.ColliderDesc.cuboid(L / 2, h / 2, w / 2)
+    .setTranslation((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2)
+    .setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }).setCollisionGroups(GROUPS.STATIC));
+}
+
 /** Collider statis untuk semua balok (termasuk style 'hidden'); kembalikan daftar untuk dilepas di dispose(). */
 export function addBoxColliders(boxes: readonly Box[], out: RAPIER.Collider[] = []): RAPIER.Collider[] {
   for (const b of boxes) out.push(cuboidCollider(b.min, b.max, b.rotY ?? 0));

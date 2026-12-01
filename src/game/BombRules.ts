@@ -46,21 +46,12 @@ export function beepInterval(left: number): number {
   return B.c4.beepIntervals[B.c4.beepIntervals.length - 1].interval;
 }
 
-/** Tim penyerang pada ronde ke-n (1…): babak 1 = firstAttackers, setelah tukar sisi = lawannya. */
-export function attackersOf(round: number): TeamColor {
-  const first = B.firstAttackers, other: TeamColor = first === 'red' ? 'blue' : 'red';
-  return round <= B.match.halfTimeRound ? first : other;
-}
+/** Tim penyerang pada ronde ke-n (1…): SELALU B.attackers (Merah) — tanpa tukar sisi (keputusan pengguna 2026-12-01). */
+export const attackersOf = (_round: number): TeamColor => B.attackers;
 export const roleOf = (team: TeamColor, round: number): BombRole => (attackersOf(round) === team ? 'att' : 'def');
 
-/** Tukar sisi tepat setelah ronde ke-halfTimeRound selesai. */
-export const shouldSwapSides = (completedRounds: number) => completedRounds === B.match.halfTimeRound;
-/** Ronde pertama sesudah tukar sisi (penanda peran di HUD berdenyut, banner "TUKAR SISI"). */
-export const isSwapRound = (round: number) => round === B.match.halfTimeRound + 1;
-
-/** Nama area di Bomb Mission: basis map dinamai menurut PERAN — kelompok slot 'red' selalu basis penyerang, 'blue' basis bertahan,
- *  sedangkan TIM bertukar sisi sesudah ronde 4. Dulu Merah yang bertahan di babak 2 muncul di area berlabel "Spawn Biru" (Meridian
- *  Vault) → dikira salah spawn (laporan pemain 2026-12-01). Map lain memakai nama tempat yang netral. */
+/** Nama area di Bomb Mission: basis map dinamai menurut PERAN — kelompok slot 'red' = basis penyerang, 'blue' = basis bertahan
+ *  (Meridian Vault berlabel "Spawn Merah/Biru"; map bom lain memakai nama tempat yang netral). */
 export function bombZoneName(name: string): string {
   return name === 'Spawn Merah' ? 'Spawn Penyerang' : name === 'Spawn Biru' ? 'Spawn Bertahan' : name;
 }

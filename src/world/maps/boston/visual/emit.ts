@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { stairFrame, type Box } from '../../../MapData';
 import { Geo, hashStr, type BoxOpts, type V3 } from '../../steelyard/visual/geo';
 import { makeRng } from '../../../../core/Rng';
-import { BOS_LAMPS, BOS_PLANT_RINGS, BOS_SLOPED_RAILS, BOS_STAIRS } from '../layout';
+import { BOS_HANDRAIL, BOS_LAMPS, BOS_PLANTER, BOS_PLANT_RINGS, BOS_SLOPED_RAILS, BOS_STAIRS, bosColShape, bosRailKind, type BosPart } from '../layout';
 import type { BosMat } from './materials';
 
 // ───────────────────────── palet (hex sRGB)
@@ -83,33 +83,27 @@ function flat(g: Geo, x0: number, x1: number, z0: number, z1: number, y: number,
 
 // ───────────────────────── kaca & pagar
 /** Dinding kaca berbingkai hitam: frosted bawah (privasi) + bening atas, kusen keliling, tiang tengah tiap ±2.6 u. */
-function glassWall(g: Geo, b: Box, frostTop: number) {
-  const { L0, L1, T0, T1, put } = frameOf(b), y0 = b.min[1], y1 = b.max[1], f = 0.12, tm = (T0 + T1) / 2;
-  const split = Math.min(y1 - f, y0 + frostTop);
-  put(g, 'glassF', L0 + f / 2, y0 + f, tm - 0.04, L1 - f / 2, split, tm + 0.04, C.frost);
-  if (split < y1 - f - 0.05) put(g, 'glassC', L0 + f / 2, split, tm - 0.03, L1 - f / 2, y1 - f, tm + 0.03, C.clear);
-  put(g, 'metal', L0, y0, T0, L1, y0 + f, T1, C.black);
-  put(g, 'metal', L0, y1 - f, T0, L1, y1, T1, C.black);
-  put(g, 'metal', L0, split - 0.05, T0 + 0.08, L1, split + 0.05, T1 - 0.08, C.black);
-  const n = Math.max(1, Math.round((L1 - L0) / 2.6));
-  for (let i = 0; i <= n; i++) {
-    const l = L0 + (L1 - L0) * i / n, a = Math.max(L0, l - f / 2), c = Math.min(L1, l + f / 2);
-    put(g, 'metal', a, y0, T0, c, y1, T1, C.black);
-  }
+/** Gambar bagian bentuk (layout.bosColShape = collider) dengan bucket & warna per tag. */
+function parts(g: Geo, ps: readonly BosPart[], look: (p: BosPart) => [K, number, BoxOpts?, number?]) {
+  for (const p of ps) { const [key, col, o, mul] = look(p); bx(g, key, p.min[0], p.min[1], p.min[2], p.max[0], p.max[1], p.max[2], col, o ?? {}, mul ?? 1); }
+}
+
+function glassWall(g: Geo, b: Box) {   // bagian = collider (layout.bosColShape o_glass)
+  parts(g, bosColShape(b)!.parts, p => p.tag === 'frost' ? ['glassF', C.frost] : p.tag === 'clear' ? ['glassC', C.clear] : ['metal', C.black]);
 }
 
 /** Pagar: 'glass' = balustrade kaca (tiang + pegangan) — konsisten dengan collider padat; 'iron' = jeruji besi hitam. */
-function railing(g: Geo, b: Box, kind: 'glass' | 'iron') {
+function railing(g: Geo, b: Box) {
+  if (bosRailKind(b) === 'iron') { parts(g, bosColShape(b)!.parts, () => ['metal', C.black]); return; }   // jeruji = collider
   const { L0, L1, T0, T1, put } = frameOf(b), y0 = b.min[1], y1 = b.max[1], tm = (T0 + T1) / 2;
   put(g, 'metal', L0, y1 - 0.1, T0, L1, y1, T1, C.black);                       // pegangan atas
-  const posts = Math.max(1, Math.round((L1 - L0) / (kind === 'glass' ? 2 : 2.5)));
+  const posts = Math.max(1, Math.round((L1 - L0) / 2));
   for (let i = 0; i <= posts; i++) {
     const l = L0 + (L1 - L0) * i / posts;
     put(g, 'metal', Math.max(L0, l - 0.06), y0, tm - 0.07, Math.min(L1, l + 0.06), y1, tm + 0.07, C.black);
   }
-  if (kind === 'glass') { put(g, 'glassC', L0, y0 + 0.08, tm - 0.025, L1, y1 - 0.1, tm + 0.025, C.clear); return; }
-  put(g, 'metal', L0, y0 + 0.05, tm - 0.05, L1, y0 + 0.15, tm + 0.05, C.black);   // ambang bawah
-  for (let l = L0 + 0.3; l < L1 - 0.1; l += 0.32) put(g, 'metal', l - 0.025, y0 + 0.15, tm - 0.025, l + 0.025, y1 - 0.1, tm + 0.025, C.black);
+  put(g, 'metal', L0, y0, tm - 0.06, L1, y0 + 0.08, tm + 0.06, C.black);           // jepit dasar kaca (dulu celah 0.08 tembus pandang)
+  put(g, 'glassC', L0, y0 + 0.08, tm - 0.025, L1, y1 - 0.1, tm + 0.025, C.clear);
 }
 
 // ───────────────────────── perabot
@@ -127,9 +121,10 @@ function plantCluster(g: Geo, x0: number, z0: number, x1: number, z1: number, y:
 function planter(g: Geo, b: Box) {
   const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max;
   bx(g, 'wood', x0, y0, z0, x1, y1, z1, C.woodDark, { skip: { ny: true, py: true } });
-  bx(g, 'wood', x0, y1 - 0.12, z0, x1, y1, z0 + 0.12, C.woodDark); bx(g, 'wood', x0, y1 - 0.12, z1 - 0.12, x1, y1, z1, C.woodDark);
-  bx(g, 'wood', x0, y1 - 0.12, z0, x0 + 0.12, y1, z1, C.woodDark); bx(g, 'wood', x1 - 0.12, y1 - 0.12, z0, x1, y1, z1, C.woodDark);
-  bx(g, 'plaster', x0 + 0.12, y1 - 0.25, z0 + 0.12, x1 - 0.12, y1 - 0.2, z1 - 0.12, C.soil, { skip: { ny: true } });
+  const r = BOS_PLANTER.rim, s = y1 - BOS_PLANTER.soil;   // = collider (layout.bosColShape o_planter)
+  bx(g, 'wood', x0, y1 - r, z0, x1, y1, z0 + r, C.woodDark); bx(g, 'wood', x0, y1 - r, z1 - r, x1, y1, z1, C.woodDark);
+  bx(g, 'wood', x0, y1 - r, z0, x0 + r, y1, z1, C.woodDark); bx(g, 'wood', x1 - r, y1 - r, z0, x1, y1, z1, C.woodDark);
+  bx(g, 'plaster', x0 + r, s - 0.05, z0 + r, x1 - r, s, z1 - r, C.soil, { skip: { ny: true } });
   const tall = y1 - y0 > 3;                                       // dinding tanaman (taman vertikal) setinggi 4.0
   plantCluster(g, x0 + 0.1, z0 + 0.1, x1 - 0.1, z1 - 0.1, y1 - 0.2, tall ? 0.6 : 1.1, hashStr(b.id));
   if (tall) {                                                     // daun di kedua muka panjang
@@ -198,16 +193,9 @@ function crates(g: Geo, b: Box, col: number) {
 }
 
 /** Sofa booth: dua bangku berhadapan (sandaran di kedua ujung) + meja di tengah, semuanya di dalam tapak 2.4 u. */
-function sofa(g: Geo, b: Box, col: number) {
-  const { L0, L1, T0, T1, put } = frameOf(b), y0 = b.min[1], y1 = b.max[1];
-  // sumbu panjang = arah berhadapan; sandaran di L0 & L1
-  put(g, 'fabric', L0, y0, T0, L0 + 0.7, y1, T1, col, { sub: 2 }, 0.9);
-  put(g, 'fabric', L1 - 0.7, y0, T0, L1, y1, T1, col, { sub: 2 }, 0.9);
-  put(g, 'fabric', L0 + 0.7, y0, T0, L0 + 2.0, y0 + 1.25, T1, col);
-  put(g, 'fabric', L1 - 2.0, y0, T0, L1 - 0.7, y0 + 1.25, T1, col);
-  put(g, 'wood', L0 + 2.0, y0, T0 + 0.6, L1 - 2.0, y0 + 0.9, T1 - 0.6, C.woodDark);                   // kaki meja (panel)
-  put(g, 'marble', L0 + 1.9, y0 + 0.9, T0 + 0.3, L1 - 1.9, y0 + 1.05, T1 - 0.3, 0xffffff);              // daun meja
-  put(g, 'wood', L0 + 2.0, y0, T0, L1 - 2.0, y0 + 0.25, T1, C.woodDark);                                // alas
+function sofa(g: Geo, b: Box, col: number) {   // sumbu panjang = arah berhadapan; sandaran di L0 & L1 — bagian = collider (bosColShape)
+  parts(g, bosColShape(b)!.parts, p => p.tag === 'back' ? ['fabric', col, { sub: 2 }, 0.9] : p.tag === 'seat' ? ['fabric', col]
+    : p.tag === 'top' ? ['marble', 0xffffff] : ['wood', C.woodDark]);
 }
 
 function counter(g: Geo, b: Box, base: number) {
@@ -219,8 +207,8 @@ function counter(g: Geo, b: Box, base: number) {
 
 function tvStand(g: Geo, b: Box) {
   const { L0, L1, T0, T1, put } = frameOf(b), y0 = b.min[1], y1 = b.max[1], tm = (T0 + T1) / 2;
-  put(g, 'wood', L0, y0, T0, L1, y0 + 1.2, T1, C.woodDark, { skip: { ny: true } });                     // konsol media
-  put(g, 'metal', L0 + 0.05, y0 + 1.2, T0 + 0.25, L1 - 0.05, y1, T1 - 0.25, C.black);                   // badan TV
+  // konsol media + badan TV = collider (bosColShape o_tv)
+  parts(g, bosColShape(b)!.parts, p => p.tag === 'console' ? ['wood', C.woodDark, { skip: { ny: true } }] : ['metal', C.black]);
   put(g, 'glow', L0 + 0.2, y0 + 1.4, T0 + 0.24, L1 - 0.2, y1 - 0.2, T0 + 0.25, C.screen, {}, 0.8);     // layar depan
   put(g, 'glow', L0 + 0.2, y0 + 1.4, T1 - 0.25, L1 - 0.2, y1 - 0.2, T1 - 0.24, C.screen, {}, 0.8);     // layar belakang
   put(g, 'metal', L0 - 0.02, y0 + 0.1, tm - 0.1, L0 + 0.3, y0 + 0.3, tm + 0.1, C.black);                // roda
@@ -242,12 +230,8 @@ function column(g: Geo, b: Box) {
   bx(g, 'plaster', x0 - 0.08, y1 - 0.35, z0 - 0.08, x1 + 0.08, y1, z1 + 0.08, C.white, { skip: { py: true } });
 }
 
-function hBeam(g: Geo, b: Box) {
-  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, cz = (z0 + z1) / 2;
-  bx(g, 'metal', x0, y0, z0, x0 + 0.14, y1, z1, C.black);
-  bx(g, 'metal', x1 - 0.14, y0, z0, x1, y1, z1, C.black);
-  bx(g, 'metal', x0 + 0.14, y0, cz - 0.06, x1 - 0.14, y1, cz + 0.06, C.black);
-  bx(g, 'metal', x0 - 0.1, y0, z0 - 0.1, x1 + 0.1, y0 + 0.08, z1 + 0.1, C.black);
+function hBeam(g: Geo, b: Box) {   // sayap, badan, pelat dasar = collider (bosColShape o_hbeam)
+  parts(g, bosColShape(b)!.parts, () => ['metal', C.black]);
 }
 
 function lockerWall(g: Geo, b: Box) {
@@ -286,7 +270,7 @@ function stairs(g: Geo) {
   }
   // pegangan miring + tiang
   for (const r of BOS_SLOPED_RAILS) {
-    beam(g, 'metal', r.a, r.b, 0.12, 0.1, C.black);
+    beam(g, 'metal', r.a, r.b, BOS_HANDRAIL.w, BOS_HANDRAIL.h, C.black);   // = collider (shared.beamCollider)
     const n = Math.max(2, Math.round(Math.hypot(r.b[0] - r.a[0], r.b[2] - r.a[2]) / 2));
     for (let i = 0; i <= n; i++) {
       const t = i / n, x = r.a[0] + (r.b[0] - r.a[0]) * t, y = r.a[1] + (r.b[1] - r.a[1]) * t, z = r.a[2] + (r.b[2] - r.a[2]) * t;
@@ -482,9 +466,9 @@ export function emitBoston(g: Geo, boxes: readonly Box[]) {
         }
         break;
       case 'o_conc': bx(g, 'conc', x0, y0, z0, x1, y1, z1, C.conc, { skip: { ny: true }, ...SUB }); break;
-      case 'o_glass': glassWall(g, b, 6.2); break;
+      case 'o_glass': glassWall(g, b); break;
       case 'o_frame': bx(g, 'metal', x0, y0, z0, x1, y1, z1, C.black); break;
-      case 'o_rail': railing(g, b, b.id.startsWith('RAIL_V') ? 'glass' : 'iron'); break;
+      case 'o_rail': railing(g, b); break;
       case 'o_col': column(g, b); break;
       case 'o_hbeam': hBeam(g, b); break;
       case 'o_wood':
@@ -495,9 +479,8 @@ export function emitBoston(g: Geo, boxes: readonly Box[]) {
           bx(g, 'wood', x0 - 0.04, y1 - 0.12, z0 - 0.04, x1 + 0.04, y1, z1 + 0.04, C.woodDark, { skip: { ny: true } });
         }
         break;
-      case 'o_marble':
-        bx(g, 'metal', x0 + 0.3, y0, z0 + 0.3, x1 - 0.3, y1 - 0.15, z1 - 0.3, 0x3a3d42, { skip: { ny: true } });
-        bx(g, 'marble', x0, y1 - 0.15, z0, x1, y1, z1, 0xffffff, { skip: { ny: true } });
+      case 'o_marble':   // kaki panel + daun = collider (bosColShape)
+        parts(g, bosColShape(b)!.parts, p => p.tag === 'leg' ? ['metal', 0x3a3d42, { skip: { ny: true } }] : ['marble', 0xffffff, { skip: { ny: true } }]);
         break;
       case 'o_locker': lockerWall(g, b); break;
       case 'o_counter': counter(g, b, b.id === 'RECEPTION' ? C.woodDark : C.woodLight); break;

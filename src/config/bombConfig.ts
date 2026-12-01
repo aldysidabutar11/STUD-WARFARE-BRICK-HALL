@@ -2,12 +2,11 @@
 // Mission" §8.1; bukan GDD). Zona bom per map ada di MapDef.bombSites (Meridian Vault: layout.ts MV_SITES).
 export const BOMB_CFG = {
   match: {
-    winRounds: 5,               // first to 5 ronde
-    halfTimeRound: 4,           // tukar sisi setelah ronde ke-4 (maks 9 ronde)
+    winRounds: 5,               // first to 5 ronde (maks 9 ronde). Tanpa tukar sisi (keputusan pengguna 2026-12-01; dokumen: tukar
+                                // sisi setelah ronde 4 — dihapus karena Merah yang bertahan di babak 2 mengira salah spawn)
     freezeTime: 5.0,            // detik persiapan awal ronde (gerak terkunci; L = loadout)
     roundTime: 120.0,           // durasi ronde sebelum C4 ditanam
     roundEndDelay: 5.0,         // jeda pasca-ronde sebelum ronde berikutnya
-    halftimeDelay: 4.0,         // tambahan jeda banner "TUKAR SISI" setelah ronde ke-4
   },
   c4: {
     plantTime: 4.0,             // detik menahan E di zona A/B
@@ -32,6 +31,7 @@ export const BOMB_CFG = {
     unreachableAfter: 1.5,
   },
   score: { plant: 200, defuse: 200 },
-  /** Penyerang babak pertama (dokumen: Merah/Rebels dari Barat Laut). */
-  firstAttackers: 'red' as 'red' | 'blue',
+  /** Tim penyerang SETIAP ronde (dokumen: Merah/Rebels dari Barat Laut; keputusan pengguna 2026-12-01: Merah selalu menyerang &
+   *  membawa C4, tanpa tukar sisi). */
+  attackers: 'red' as 'red' | 'blue',
 } as const;

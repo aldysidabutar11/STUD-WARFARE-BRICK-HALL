@@ -16,7 +16,7 @@ import { buildDecor } from './Decor';
 import * as SM from './SurfaceMaps';
 import { LightField, bakedMaterial, brickHallBake } from './LightBake';
 import type { BuiltMap } from './maps/types';
-import { disposeTree, removeColliders } from './maps/shared';
+import { disposeTree, railColliders, removeColliders } from './maps/shared';
 
 export interface ShelfInfo { index: number; id: string; cx: number; cz: number; alongX: boolean }
 export type { BuiltMap };
@@ -97,7 +97,13 @@ export function buildBrickHall(scene: THREE.Scene, preset: Preset, presetName: P
       continue;
     }
     if (b.id === 'CEILING') { cuboid(b.min, b.max); emitCeiling(solid, STY.ceiling); continue; }
-    if (b.cat === 'rail') { cuboid(b.min, b.max); emitRail(solid, b, STY.rail); continue; }
+    if (b.cat === 'rail') {   // pagar: balok utuh BARRIER + palang & baluster STATIC → peluru lewat celah baluster
+      const n0 = cols.length;
+      railColliders(b, { boxes: railParts(b), hulls: [] }, cols);
+      colliders += cols.length - n0;
+      emitRail(solid, b, STY.rail);
+      continue;
+    }
     if (b.cat === 'shelf') { shelves.push(emitShelf(solid, b, STY.shelf, shelves.length, (mn, mx) => cuboid(mn, mx))); continue; }
     cuboid(b.min, b.max);
     const sty = b.style === 'teampanel' ? TEAM_PANEL[(b.min[2] + b.max[2]) / 2 < 0 ? 'blue' : 'red'] : STY[b.style as Exclude<Style, 'hidden' | OutdoorStyle>];
@@ -273,19 +279,30 @@ function emitCeiling(b: MeshBuckets, mats: SlotMats) {
   }
 }
 
-/** Pagar: palang atas + palang bawah + baluster 0.12 × 1.05 setiap 0.6 (collider = balok penuh, §4.2). */
-function emitRail(b: MeshBuckets, r: Box, mats: SlotMats) {
+/** Bagian pagar (GDD §4.2; §6 baluster 0.12 × 1.05 setiap ±0.6): palang atas 0.15, palang bawah 0.08, baluster — SATU sumber visual
+ *  (emitRail) & collider. Collider: balok utuh BARRIER + bagian ini STATIC (keputusan pengguna 2026-12-01: peluru menembus celah
+ *  baluster; GDD §10.1 menaruh pagar di STATIC padat → dulu ±80% bidang pagar = dinding tak terlihat). */
+export function railParts(r: Box): { kind: 'top' | 'bottom' | 'post'; min: [number, number, number]; max: [number, number, number] }[] {
   const alongX = r.max[0] - r.min[0] > r.max[2] - r.min[2];
   const y0 = r.min[1], y1 = r.max[1];
-  b.addBox([r.min[0], y1 - 0.15, r.min[2]], [r.max[0], y1, r.max[2]], mats);
-  b.addBox([r.min[0], y0, r.min[2]], [r.max[0], y0 + 0.08, r.max[2]], mats, { bottom: true });
+  const out: ReturnType<typeof railParts> = [
+    { kind: 'top', min: [r.min[0], y1 - 0.15, r.min[2]], max: [r.max[0], y1, r.max[2]] },
+    { kind: 'bottom', min: [r.min[0], y0, r.min[2]], max: [r.max[0], y0 + 0.08, r.max[2]] },
+  ];
   const len = alongX ? r.max[0] - r.min[0] : r.max[2] - r.min[2];
   const n = Math.max(1, Math.floor(len / 0.6));
   const cx = (r.min[0] + r.max[0]) / 2, cz = (r.min[2] + r.max[2]) / 2;
   for (let i = 0; i < n; i++) {
     const t = (i + 0.5) * (len / n);
     const x = alongX ? r.min[0] + t : cx, z = alongX ? cz : r.min[2] + t;
-    b.addBox([x - 0.06, y0 + 0.08, z - 0.06], [x + 0.06, y1 - 0.15, z + 0.06], mats, { bottom: true, top: true });
+    out.push({ kind: 'post', min: [x - 0.06, y0 + 0.08, z - 0.06], max: [x + 0.06, y1 - 0.15, z + 0.06] });
+  }
+  return out;
+}
+function emitRail(b: MeshBuckets, r: Box, mats: SlotMats) {
+  for (const p of railParts(r)) {
+    if (p.kind === 'top') b.addBox(p.min, p.max, mats);
+    else b.addBox(p.min, p.max, mats, p.kind === 'bottom' ? { bottom: true } : { bottom: true, top: true });
   }
 }
 

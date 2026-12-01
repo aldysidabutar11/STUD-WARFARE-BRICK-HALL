@@ -10,7 +10,10 @@ import { stairFrame } from '../../../MapData';
 import type { Geo, V3 } from '../../steelyard/visual/geo';
 import { hashStr } from '../../steelyard/visual/geo';
 import { makeRng, type Rng } from '../../../../core/Rng';
-import { BELL_PROFILE, CAROUSEL, FOUNTAIN, FOUNTAIN_JET, LC_HULLS, LC_STAIRS, RINK, TREE_C, TREE_TIERS, type LcHull } from '../layout';
+import {
+  BELL_PROFILE, CAROUSEL, FOUNTAIN, FOUNTAIN_JET, LC_BALUS, LC_CATH_IN, LC_FIREPIT, LC_HORSE_PARTS, LC_HULLS, LC_STAIRS, RINK, TREE_C, TREE_TIERS, lcBalusParts,
+  lcCathTrusses, lcSleighProfile, type LcHull,
+} from '../layout';
 import { SIGN_UV } from './textures';
 import { C, faceBox, faceQuad, garland, giftBox, icicles, lantern, stringLights, timberFrame, windowAt, wreath, type K, type Side } from './deco';
 
@@ -469,9 +472,9 @@ EMIT.l_stall = (g, b, rng) => {
     else if (k < 0.8) { g.color(C.white); g.prismY('paint', px, pz, 0.08, y1 - 0.95, y1 - 0.45, 6); g.color(C.warm, 2); g.boxC('glow', px, y1 - 0.38, pz, 0.07, 0.12, 0.07); }
     else { g.color(C.red, 1.2); g.prismY('paint', px, pz, 0.18, y1 - 0.95, y1 - 0.6, 8); }
   }
-  // tiang sudut sampai pelat atap
+  // tiang sudut dari konter sampai pelat atap (dulu mulai di y1 = melayang ±0.95 u di atas konter; = collider layout.lcColShape)
   g.color(C.woodDark);
-  for (const [sx, sz] of [[x0 + 0.1, z0 + 0.1], [x1 - 0.1, z0 + 0.1], [x0 + 0.1, z1 - 0.1], [x1 - 0.1, z1 - 0.1]] as const) g.box('wood', sx - 0.1, y1, sz - 0.1, sx + 0.1, 4.6, sz + 0.1);
+  for (const [sx, sz] of [[x0 + 0.1, z0 + 0.1], [x1 - 0.1, z0 + 0.1], [x0 + 0.1, z1 - 0.1], [x1 - 0.1, z1 - 0.1]] as const) g.box('wood', sx - 0.1, y1 - 0.95, sz - 0.1, sx + 0.1, 4.6, sz + 0.1);
   lantern(g, (x0 + x1) / 2, 4.15, (z0 + z1) / 2, 0.75);
   lamp((x0 + x1) / 2, 3.4, (z0 + z1) / 2, 2.4, 0.95);
 };
@@ -528,23 +531,17 @@ EMIT.l_gift = (g, b, rng) => {
 };
 
 // ───────────────────────── sungai: langkan, bordes, jembatan, tongkang, es
-EMIT.l_balus = (g, b, rng) => {
-  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, alongX = x1 - x0 >= z1 - z0;
-  g.color(C.granite); g.box('stone', x0, y0, z0, x1, 0.18, z1);
-  g.color(C.graniteLight); g.box('stone', x0 - 0.04, y1 - 0.16, z0 - 0.04, x1 + 0.04, y1, z1 + 0.04);
-  const L = alongX ? x1 - x0 : z1 - z0, n = Math.max(1, Math.round(L / 0.55));
-  g.color(C.granite);
-  for (let i = 0; i < n; i++) {
-    const c = (alongX ? x0 : z0) + ((i + 0.5) * L) / n;
-    if (alongX) g.prismY('stone', c, (z0 + z1) / 2, 0.16, 0.18, y1 - 0.16, 6, { rTop: 0.12, top: false });
-    else g.prismY('stone', (x0 + x1) / 2, c, 0.16, 0.18, y1 - 0.16, 6, { rTop: 0.12, top: false });
+EMIT.l_balus = (g, b, rng) => {   // bagian = collider (layout.lcBalusParts)
+  const [x0, , z0] = b.min, [x1, , z1] = b.max, alongX = x1 - x0 >= z1 - z0, P = lcBalusParts(b), B = LC_BALUS;
+  for (const q of P.boxes.filter(q => q.tag !== 'pillar')) {
+    g.color(q.tag === 'top' ? C.graniteLight : C.granite);
+    g.box('stone', q.min[0], q.min[1], q.min[2], q.max[0], q.max[1], q.max[2]);
   }
-  const pn = Math.max(1, Math.round(L / 4));
-  for (let i = 0; i <= pn; i++) {
-    const c = (alongX ? x0 : z0) + (i * L) / pn;
+  g.color(C.granite);
+  for (const p of P.posts) g.prismY('stone', p.x, p.z, B.r0, p.y0, p.y1, B.n, { rTop: B.r1, top: false });
+  for (const q of P.boxes.filter(q => q.tag === 'pillar')) {
     g.color(C.granite);
-    if (alongX) g.box('stone', Math.max(x0, c - 0.25), y0, z0 - 0.02, Math.min(x1, c + 0.25), y1 + 0.12, z1 + 0.02);
-    else g.box('stone', x0 - 0.02, y0, Math.max(z0, c - 0.25), x1 + 0.02, y1 + 0.12, Math.min(z1, c + 0.25));
+    g.box('stone', q.min[0], q.min[1], q.min[2], q.max[0], q.max[1], q.max[2]);
   }
   // es menjuntai di sisi sungai
   const riverSide = (z0 + z1) / 2 > 10 ? z0 - 0.02 : z1 + 0.02;
@@ -594,6 +591,7 @@ EMIT.l_pier = (g, b) => {
     const xi = xe + dir * 0.6;
     quadOut(g, 'stone', [xe, y0, cz], [xi, y0, z0], [xi, y1, z0], [xe, y1, cz], [-dir, 0, -1]);
     quadOut(g, 'stone', [xi, y0, z1], [xe, y0, cz], [xe, y1, cz], [xi, y1, z1], [-dir, 0, 1]);
+    triOut(g, 'stone', [xe, y1, cz], [xi, y1, z0], [xi, y1, z1], [0, 1, 0]);   // tutup atas (dulu terbuka; = hull collider)
   }
   g.color(0xd6ecf8); g.box('ice', x0 - 0.3, y0, z0 - 0.3, x1 + 0.3, y0 + 0.25, z1 + 0.3);
 };
@@ -638,11 +636,13 @@ EMIT.l_boat = (g, b, rng) => {
   g.color(0x3a2a1e); g.box('wood', x0, y0, z0, x1, y0 + 2.0, z1, { grain: alongX ? 0 : 2 });
   g.color(C.red); g.box('paint', x0 - 0.02, y0 + 1.6, z0 - 0.02, x1 + 0.02, y0 + 1.85, z1 + 0.02);
   // kabin di atas lambung (sisa tinggi sampai atap)
+  // kabin selebar lambung (= collider layout.lcColShape; penghalang garis pandang sepanjang sungai — dulu kabin masuk 0.3 & sisa tapak
+  // balok tak terlihat), atap menjorok 0.1
   const cx0 = x0 + 1.2, cx1 = x1 - 1.6;
-  g.color(0xd8c8a8); g.box('wood', cx0, y0 + 2.0, z0 + 0.3, cx1, y1 - 0.35, z1 - 0.3);
-  g.color(0x5a2a20); g.box('wood', cx0 - 0.2, y1 - 0.35, z0 + 0.1, cx1 + 0.2, y1, z1 - 0.1);
+  g.color(0xd8c8a8); g.box('wood', cx0, y0 + 2.0, z0, cx1, y1 - 0.35, z1);
+  g.color(0x5a2a20); g.box('wood', cx0 - 0.2, y1 - 0.35, z0 - 0.1, cx1 + 0.2, y1, z1 + 0.1);
   for (const side of ['n', 's'] as Side[]) {
-    const plane = side === 'n' ? z1 - 0.3 : z0 + 0.3;
+    const plane = side === 'n' ? z1 : z0;
     for (const s of [cx0 + 1.2, cx1 - 1.2]) { g.color(C.warm, 1.3); faceQuad(g, 'glow', side, plane, s - 0.5, s + 0.5, y0 + 2.7, y0 + 3.7, 0.03); }
   }
   stringLights(g, [x0, y1 + 0.1, cz], [x1, y1 + 0.1, cz], 26, 0.35, rng);
@@ -652,6 +652,10 @@ EMIT.l_boat = (g, b, rng) => {
 EMIT.l_ice = (g, b, rng) => {
   const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max;
   g.color(0xb8dcf0); g.box('ice', x0, y0, z0, x1, y0 + 1.6, z1);
+  // lempeng inti setinggi penuh sepanjang sumbu panjang (= collider layout.lcColShape; penghalang garis pandang sepanjang sungai)
+  g.color(0xc6e4f6);
+  if (x1 - x0 >= z1 - z0) g.box('ice', x0, y0, (z0 + z1) / 2 - 0.25, x1, y1, (z0 + z1) / 2 + 0.25);
+  else g.box('ice', (x0 + x1) / 2 - 0.25, y0, z0, (x0 + x1) / 2 + 0.25, y1, z1);
   // lempeng es tegak bersilang (di dalam tapak)
   for (let i = 0; i < 5; i++) {
     const cx = x0 + 0.5 + rng() * (x1 - x0 - 1), cz = z0 + 0.5 + rng() * (z1 - z0 - 1), w = 0.8 + rng() * 1.2, h = (y1 - y0) * (0.55 + rng() * 0.45);
@@ -739,9 +743,7 @@ EMIT.l_sleigh = (g, b, rng) => {
     for (const l of [L0 + 0.8, (L0 + L1) / 2, L1 - 1.6]) bx(l - 0.06, y0 + 0.14, w + 0.02, l + 0.06, y0 + 0.45, w + 0.16, 'brass');
   }
   // badan: siluet samping (sandaran tinggi di belakang, dudukan rendah, ujung depan melengkung tinggi) diekstrusi selebar kereta
-  const prof: [number, number][] = [[L0 + 0.25, y0 + 0.45], [L1 - 1.25, y0 + 0.45], [L1 - 0.55, y0 + 0.85], [L1 - 0.3, y0 + H * 0.62],
-    [L1 - 0.45, y0 + H * 0.92], [L1 - 0.85, y0 + H * 0.86], [L1 - 0.95, y0 + H * 0.55], [L0 + 1.55, y0 + H * 0.5], [L0 + 1.3, y0 + H * 0.97],
-    [L0 + 0.25, y0 + H * 0.97]];
+  const prof = lcSleighProfile(L0, L1, y0, H);   // = collider (layout.lcColShape l_sleigh: 4 potong cembung)
   g.color(C.red);
   if (alongX) g.extrude('paint', prof, 'xy', W0 + 0.12, W1 - 0.12);
   else g.extrude('paint', prof.map(([l, y]) => [l, y] as [number, number]), 'zy', W0 + 0.12, W1 - 0.12);
@@ -786,8 +788,9 @@ EMIT.l_ctower = (g, b) => {
   for (const [sx, sz] of [[x0, z0], [x1, z0], [x0, z1], [x1, z1]] as const) { g.color(C.granite); ratnaPin(g, sx, y1, sz); }
 };
 function ratnaPin(g: Geo, x: number, y: number, z: number) { g.prismY('stone', x, z, 0.3, y, y + 1.6, 4, { phase: Math.PI / 4, rTop: 0.02 }); }
-function bell(g: Geo, cx: number, cz: number, yMouth: number, s: number) {
-  latheGeo(g, 'brass', cx, cz, BELL_PROFILE.map(([y, r]) => [yMouth + y * s, r * s] as const), 14, true);
+function bell(g: Geo, cx: number, cz: number, yMouth: number, s: number, seg = 14) {
+  latheGeo(g, 'brass', cx, cz, BELL_PROFILE.map(([y, r]) => [yMouth + y * s, r * s] as const), seg, true);
+  g.color(0x2a1d0e); g.disc('brass', cx, yMouth + 0.004, cz, BELL_PROFILE[0][1] * s, seg, -1);   // rongga gelap (dulu mulut terbuka)
 }
 /** Permukaan putar (lonceng, patung): profil [y, r] dari bawah ke atas, normal halus; cap = tutup atas. */
 export function latheGeo(g: Geo, k: K, cx: number, cz: number, prof: readonly (readonly [number, number])[], seg: number, cap = false, uvU = 1) {
@@ -837,7 +840,7 @@ EMIT.l_column = (g, b) => {
   const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, r = (x1 - x0) / 2;
   if (b.id.startsWith('B_COL')) {          // tiang tongkat permen panggung B
     for (let j = 0, y = y0; y < y1; j++, y += 0.5) { g.color(j % 2 ? C.white : C.red); g.prismY('paint', cx, cz, r * 0.9, y, Math.min(y1, y + 0.5), 8, { top: false, phase: j * 0.4 }); }
-    g.color(C.gold); g.prismY('brass', cx, cz, r, y1 - 0.25, y1, 8);
+    g.color(C.gold); g.prismY('brass', cx, cz, r, y1 - 0.25, y1, 8, { bottom: true });   // muka bawah tepi topi (= hull)
     return;
   }
   g.color(C.graniteLight); g.box('stone', x0 - 0.05, y0, z0 - 0.05, x1 + 0.05, 0.5, z1 + 0.05);
@@ -1034,7 +1037,7 @@ const ROOF_STYLE: Partial<Record<string, { gable: K; gableCol: number; roof: num
   l_wroof: { gable: 'wood', gableCol: 0x8e2a24, roof: 0x5a4a40 }, l_stroof: { gable: 'wood', gableCol: C.woodLight, roof: 0x7a3a2a },
   l_workshop: { gable: 'wood', gableCol: 0x8e2a24, roof: 0x4a4e58 }, l_lodge: { gable: 'log', gableCol: 0x9a6a40, roof: 0x4a4e58 },
 };
-function gableRoofZ(g: Geo, h: LcHull, rng: Rng, alongX: boolean) {
+function gableRoofZ(g: Geo, h: LcHull, rng: Rng, alongX: boolean, inner?: { X0: number; X1: number; Z0: number; Z1: number }) {
   const P = (i: number): V3 => [h.pts[i * 3], h.pts[i * 3 + 1], h.pts[i * 3 + 2]];
   const st = ROOF_STYLE[h.style] ?? { gable: 'plaster' as K, gableCol: C.plaster, roof: C.roof };
   if (!alongX) {
@@ -1043,6 +1046,7 @@ function gableRoofZ(g: Geo, h: LcHull, rng: Rng, alongX: boolean) {
     g.color(st.roof); g.quad('roof', a, c, r1, r0, [0, 0, Z, 0, Z, L, 0, L]); g.quad('roof', d, b2, r0, r1, [0, 0, Z, 0, Z, L, 0, L]);
     g.color(st.gableCol); g.tri(st.gable, b2, a, r0); g.tri(st.gable, c, d, r1);
     g.color(C.timber); g.box('timber', r0[0] - 0.2, r0[1] - 0.12, r0[2], r0[0] + 0.2, r0[1] + 0.08, r1[2]);
+    soffit(g, a, b2, d, c, inner);
     icicles(g, false, a[2], c[2], a[0] - 0.02, a[1], rng); icicles(g, false, b2[2], d[2], b2[0] + 0.02, b2[1], rng);
   } else {
     const [a, c, b2, d, r0, r1] = [P(0), P(1), P(2), P(3), P(4), P(5)];      // a(x0,z0) c(x0,z1) b(x1,z0) d(x1,z1) r0(x0) r1(x1)
@@ -1050,8 +1054,22 @@ function gableRoofZ(g: Geo, h: LcHull, rng: Rng, alongX: boolean) {
     g.color(st.roof); g.quad('roof', b2, a, r0, r1, [0, 0, X, 0, X, L, 0, L]); g.quad('roof', c, d, r1, r0, [0, 0, X, 0, X, L, 0, L]);
     g.color(st.gableCol); g.tri(st.gable, a, c, r0); g.tri(st.gable, d, b2, r1);
     g.color(C.timber); g.box('timber', r0[0], r0[1] - 0.12, r0[2] - 0.2, r1[0], r0[1] + 0.08, r0[2] + 0.2);
+    soffit(g, a, b2, d, c);
     icicles(g, true, a[0], b2[0], a[2] - 0.02, a[1], rng); icicles(g, true, c[0], d[0], c[2] + 0.02, c[1], rng);
   }
+}
+/** Muka bawah hull atap (a(x0,z0) b(x1,z0) d(x1,z1) c(x0,z1) setinggi lis, menghadap bawah): dulu atap = selembar quad → lis yang
+ *  menjorok tembus ke langit dari bawah, padahal hull atap pejal (sapuan kedalaman 2026-12-01). inner = ruang dalam terbuka (katedral:
+ *  langit-langit kayu miring sendiri) → soffit hanya di atas dinding & lis. */
+function soffit(g: Geo, a: V3, b: V3, d: V3, c: V3, inner?: { X0: number; X1: number; Z0: number; Z1: number }) {
+  const y = a[1], q = (x0: number, x1: number, z0: number, z1: number) => {
+    if (x1 - x0 > 1e-4 && z1 - z0 > 1e-4) g.quad('timber', [x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1], [x0, z0, x1, z0, x1, z1, x0, z1]);
+  };
+  g.color(C.timber);
+  const [X0, X1, Z0, Z1] = [a[0], b[0], a[2], c[2]];
+  if (!inner) { q(X0, X1, Z0, Z1); return; }
+  void d;
+  q(X0, X1, Z0, inner.Z0); q(X0, X1, inner.Z1, Z1); q(X0, inner.X0, inner.Z0, inner.Z1); q(inner.X1, X1, inner.Z0, inner.Z1);
 }
 function pyramidRoof(g: Geo, h: LcHull, color: number) {
   const P = (i: number): V3 => [h.pts[i * 3], h.pts[i * 3 + 1], h.pts[i * 3 + 2]];
@@ -1093,12 +1111,9 @@ function carouselHull(g: Geo, h: LcHull, rng: Rng) {
   cx /= h.pts.length / 3; cz /= h.pts.length / 3;
   const yaw = Math.atan2(cx - x, cz - z) + Math.PI / 2;
   g.push(new THREE.Matrix4().makeRotationY(yaw).setPosition(cx, 0, cz));
-  g.color(C.white); g.box('paint', -0.3, 1.45, -0.85, 0.3, 2.05, 0.65);
-  g.box('paint', -0.22, 1.9, 0.55, 0.22, 2.55, 0.95);
-  g.color(C.gold); g.box('brass', -0.32, 1.95, -0.3, 0.32, 2.08, 0.2);
-  g.color(C.white); for (const sz of [-0.7, 0.5]) for (const sx of [-0.2, 0.2]) g.box('paint', sx - 0.07, 1.2, sz - 0.07, sx + 0.07, 1.5, sz + 0.07);
-  g.color(C.gold); g.box('brass', -0.05, 0.4, -0.05, 0.05, 7.2, 0.05);
-  g.color(C.red); g.box('fabric', -0.32, 2.05, -0.4, 0.32, 2.15, 0.1);
+  const LOOK: Record<string, [K, number]> = { body: ['paint', C.white], head: ['paint', C.white], leg: ['paint', C.white], saddle: ['brass', C.gold],
+    pole: ['brass', C.gold], blanket: ['fabric', C.red] };
+  for (const [tag, mn, mx] of LC_HORSE_PARTS) { const [k, col] = LOOK[tag]; g.color(col); g.box(k, mn[0], mn[1], mn[2], mx[0], mx[1], mx[2]); }   // = collider
   g.pop();
 }
 function treeHull(g: Geo, h: LcHull, rng: Rng) {
@@ -1153,7 +1168,20 @@ export function emitHull(g: Geo, h: LcHull, rng: Rng) {
   if (h.id === 'CT_SPIRE') { pyramidRoof(g, h, 0x3a4250); return; }
   if (st === 'l_carousel') { carouselHull(g, h, rng); return; }
   if (st === 'l_xtree') { treeHull(g, h, rng); return; }
-  if (st === 'l_pine' || st === 'l_snowbank' || st === 'l_bell' || st === 'l_firepit') return;      // nature.ts / lonceng / api unggun
+  if (st === 'l_bell') {   // lonceng gapura Jembatan Lonceng (dulu hull tanpa visual = lonceng tak terlihat menahan peluru di atas geladak)
+    const yMouth = h.pts[1];
+    g.color(C.gold); bell(g, 0, 10, yMouth, 1, 16);                    // = hull lathe(0, 10, BELL_PROFILE, SEG 16)
+    return;
+  }
+  if (st === 'l_firepit') {   // api unggun Spawn Biru (dulu hull tanpa visual): cincin batu, abu & bara rata di bibir
+    const { x, z, r0, r1, h: fh, n } = LC_FIREPIT;
+    g.color(C.graniteDark); g.prismY('stone', x, z, r0, 0, fh, n, { rTop: r1, top: false });
+    g.color(0x1d1814); g.disc('glow', x, fh, z, r1, n, 1);              // abu gelap tanpa cahaya (bucket batu = ikut shader salju → putih)
+    g.color(0xff7a2a, 2.4); g.disc('glow', x, fh + 0.004, z, r1 * 0.55, n, 1);
+    lamp(x, 1.4, z, 3, 0.9);
+    return;
+  }
+  if (st === 'l_pine' || st === 'l_snowbank') return;      // nature.ts
   if (st === 'l_fountain') {
     const { x, z, r } = FOUNTAIN;
     if (h.id === 'FTN_BASIN') {
@@ -1206,9 +1234,9 @@ export function emitHull(g: Geo, h: LcHull, rng: Rng) {
     triOut(g, 'paint', P(2), P(5), P(3), [0, 1, 0]);
     return;
   }
-  if (h.id === 'ST_ROOF' || h.id === 'BR_E_ROOF_G' || h.id === 'B_ROOF_G' || h.id === 'BS_LODGE_R' || h.id === 'E_HUT_R'
+  if (h.id === 'ST_ROOF' || h.id === 'B_ROOF_G' || h.id === 'BS_LODGE_R' || h.id === 'E_HUT_R'
     || (h.id.endsWith('_G') && st === 'l_stallroof')) { gableRoofZ(g, h, rng, true); return; }
-  if (h.pts.length === 18) gableRoofZ(g, h, rng, false);
+  if (h.pts.length === 18) gableRoofZ(g, h, rng, false, h.id === 'CAT_ROOF' ? LC_CATH_IN : undefined);
 }
 
 // ───────────────────────── tangga & jembatan
@@ -1223,6 +1251,9 @@ export function emitStairs(g: Geo) {
       g.color(wood ? 0x8e2a24 : C.granite);
       const k: K = wood ? 'wood' : 'stone';
       for (const x of [xa, xb]) triOut(g, k, [x, y0, zf], [x, y0, zt], [x, y1, zt], [x === xa ? -1 : 1, 0, 0]);
+      // pangkal di tepi sungai (= hull; dulu terbuka), UV dunia seperti tebing parit
+      if (zt > zf) g.quad(k, [xa, y0, zt], [xb, y0, zt], [xb, y1, zt], [xa, y1, zt], [xa, y0, xb, y0, xb, y1, xa, y1], 4, 2);
+      else g.quad(k, [xb, y0, zt], [xa, y0, zt], [xa, y1, zt], [xb, y1, zt], [xb, y0, xa, y0, xa, y1, xb, y1], 4, 2);
       // tiang lampu di kaki ramp
       for (const x of [xa + 0.3, xb - 0.3]) { g.color(C.iron); g.box('metal', x - 0.1, y0, zf - 0.1 * Math.sign(zt - zf), x + 0.1, 4.2, zf + 0.1 * Math.sign(zt - zf)); lantern(g, x, 4.5, zf, 0.9); }
       lamp((xa + xb) / 2, 2.5, zf, 2.6, 0.85);
@@ -1242,7 +1273,7 @@ export function emitStairs(g: Geo) {
 /** Dalam katedral: langit-langit kayu = muka bawah atap pelana (collider atap = hull CAT_ROOF di atasnya), muka dalam pelana, kuda-kuda
  *  kayu tiap 3.5 u, 3 lampu gantung lilin (sumber bake hangat) + rantai, lampu dinding di antara jendela. Semua di atas kepala. */
 function cathedralInterior(g: Geo, rng: Rng) {
-  const X0 = -58.5, X1 = -39.5, Z0 = -58.5, Z1 = -37.5, YE = 12, YR = 20, CX = (X0 + X1) / 2;
+  const { X0, X1, Z0, Z1, YE, YR } = LC_CATH_IN, CX = (X0 + X1) / 2;   // = collider (layout.lcCathRoofParts)
   g.color(0x7a5236);
   quadOut(g, 'wood', [X0, YE, Z0], [X0, YE, Z1], [CX, YR, Z1], [CX, YR, Z0], [1, -1.2, 0]);
   quadOut(g, 'wood', [X1, YE, Z1], [X1, YE, Z0], [CX, YR, Z0], [CX, YR, Z1], [-1, -1.2, 0]);
@@ -1250,7 +1281,7 @@ function cathedralInterior(g: Geo, rng: Rng) {
   triOut(g, 'plaster', [X0, YE, Z0 + 0.01], [X1, YE, Z0 + 0.01], [CX, YR, Z0 + 0.01], [0, 0, 1]);
   triOut(g, 'plaster', [X0, YE, Z1 - 0.01], [X1, YE, Z1 - 0.01], [CX, YR, Z1 - 0.01], [0, 0, -1]);
   g.color(0x4a2e1c);
-  for (let z = Z0 + 1.75; z < Z1 - 0.5; z += 3.5) {
+  for (const z of lcCathTrusses()) {
     g.box('timber', X0, YE - 0.35, z - 0.18, X1, YE, z + 0.18);                                 // balok tarik
     g.box('timber', CX - 0.18, YE, z - 0.18, CX + 0.18, YR - 0.4, z + 0.18);                     // tiang raja
     for (const [xa, dir] of [[X0, 1], [X1, -1]] as const) {                                      // kaki kuda-kuda miring

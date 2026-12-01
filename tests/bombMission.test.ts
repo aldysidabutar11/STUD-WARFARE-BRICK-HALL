@@ -2,8 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { BOMB_CFG } from '../src/config/bombConfig';
 import {
-  attackersOf, beepInterval, bombRoundResult, bombZoneName, c4Damage, canDefuseFrom, isSwapRound, pickCarrier, roleOf, shouldSwapSides,
-  siteAt,
+  attackersOf, beepInterval, bombRoundResult, bombZoneName, c4Damage, canDefuseFrom, pickCarrier, roleOf, siteAt,
 } from '../src/game/BombRules';
 import { MV_SITES, MV_SPAWNS, mvZoneName } from '../src/world/maps/meridian/layout';
 
@@ -40,15 +39,14 @@ describe('Bomb Mission — test vector dokumen §8.3', () => {
     expect(siteAt(0, 0, 0, MV_SITES)).toBeNull();
     expect(siteAt(46, 0, 20, MV_SITES)).toBeNull();            // lantai dasar di bawah panggung B (Y < 1.5)
   });
-  it('shouldSwapSides(4) = true; tim penyerang: Merah ronde 1–4, Biru ronde 5–9', () => {
-    expect(shouldSwapSides(4)).toBe(true);
-    expect(shouldSwapSides(3)).toBe(false);
-    expect(shouldSwapSides(5)).toBe(false);
-    for (let r = 1; r <= 4; r++) { expect(attackersOf(r)).toBe('red'); expect(roleOf('blue', r)).toBe('def'); }
-    for (let r = 5; r <= 9; r++) { expect(attackersOf(r)).toBe('blue'); expect(roleOf('red', r)).toBe('def'); }
+  it('Merah SELALU menyerang & membawa C4 di semua ronde (keputusan pengguna 2026-12-01: tanpa tukar sisi)', () => {
+    expect(BOMB_CFG.attackers).toBe('red');
+    for (let r = 1; r <= 9; r++) {
+      expect(attackersOf(r)).toBe('red');
+      expect(roleOf('red', r)).toBe('att'); expect(roleOf('blue', r)).toBe('def');
+    }
   });
-  it('tukar sisi terlihat jelas: ronde 5 = ronde tukar sisi; basis dinamai menurut PERAN (laporan pemain 2026-12-01)', () => {
-    expect([1, 4, 5, 6, 9].map(isSwapRound)).toEqual([false, false, true, false, false]);
+  it('basis dinamai menurut PERAN (Meridian "Spawn Merah/Biru" → Penyerang/Bertahan; laporan pemain 2026-12-01)', () => {
     // Meridian: slot kelompok 'red' (basis penyerang) di area "Spawn Merah", 'blue' di "Spawn Biru" → di Bomb Mission dinamai peran
     for (const [g, want] of [['red', 'Spawn Penyerang'], ['blue', 'Spawn Bertahan']] as const) {
       for (const s of [...MV_SPAWNS[g].upper, ...MV_SPAWNS[g].ground]) expect(bombZoneName(mvZoneName(s[0], s[1], s[2]))).toBe(want);
@@ -74,9 +72,10 @@ describe('Bomb Mission — matriks menang lengkap', () => {
     expect(R({})).toBeNull();
     expect(R({ planted: true })).toBeNull();
   });
-  it('first to 5 + tukar sisi setelah ronde 4 → maks 9 ronde, tidak mungkin seri', () => {
+  it('first to 5 → maks 9 ronde, tidak mungkin seri; tanpa jeda / banner tukar sisi', () => {
     expect(BOMB_CFG.match.winRounds * 2 - 1).toBe(9);
-    expect(BOMB_CFG.match.halfTimeRound).toBe(4);
+    expect('halfTimeRound' in BOMB_CFG.match).toBe(false);
+    expect('halftimeDelay' in BOMB_CFG.match).toBe(false);
   });
 });
 

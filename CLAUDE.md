@@ -78,6 +78,14 @@
   host); tembakan teman dikonfirmasi host 30/30 (host strafe, lag compensation) & 23/23 (teman strafe) (pw/hit_online.js); regresi online
   lulus: tanam bom klien 0 koreksi (Apex), granat jatuh 0.01 u dari garis klien, sinkron senjata/amunisi/selongsong, bintang kill.
   Dijaga tests/clickInput.test.ts (kontrol negatif 8/8, skrip lokal negctl_click.py).
+- Pagar berjeruji / berbaluster di SEMUA map (keputusan pengguna 2026-12-01: "peluru menembus celah tiang, berlaku semua map yang punya
+  celah tiang atau pembatas"; menyimpang dari GDD §10.1 yang menaruh pagar Brick Hall di STATIC padat): `shared.railColliders(whole,
+  parts)` = balok UTUH grup BARRIER (menahan karakter, granat, benda lepas — gerak & lompat pagar tidak berubah) + bagian yang TERLIHAT
+  STATIC (peluru, garis pandang, kamera). Bagian = SATU sumber visual & collider: Brick Hall `BrickHallBuilder.railParts` (palang atas,
+  palang bawah, baluster), Meridian `mvRailParts`, Lonceng langkan sungai `lcBalusParts` + `lcBalusHull` (baluster heksagonal), Apex
+  `apRailParts` (D2), Boston jeruji besi `bosColShape` (pagar kaca Boston tetap padat). Pegangan tangga di semua map sudah batang miring
+  tipis (= visual). Pola yang sama (BARRIER utuh + bagian STATIC) dipakai untuk furnitur/pilar yang dibentuk ulang di Boston, Meridian &
+  Lonceng. Dijaga tests/rails.test.ts (sinar tegak lurus sepanjang tiap pagar: celah tembus, tiang kena, balok utuh BARRIER).
 - Rapier: world.step() dijalankan sekali setelah membangun map sebelum raycast/validator; setelah teleport/respawn
   panggil world.propagateModifiedBodyPositionsToColliders().
 - PCFSoftShadowMap deprecated sejak three r186 → HIGH memakai PCFShadowMap + shadow.radius.
@@ -1088,9 +1096,10 @@
   - Engine umum: `NavTemplate.levelTol` (opt-in; `NavGraph.nearest` memilih node selantai ±toleransi — map lama tetap aturan 0/10),
     `SpawnSystem.groupOf` (kelompok slot per tim; Bomb Mission menukar setelah tukar sisi), `MapDef.bombSites`, `XCFG.bots.lanesMeridian`.
   - Mode 'bomb' (angka `src/config/bombConfig.ts` = dokumen §8.1; aturan murni `game/BombRules.ts`; C4 `combat/C4Bomb.ts`): hanya di map
-    berzona bom (play/room memaksa Meridian). COUNTDOWN = freeze 5 s, ronde 120 s, C4 tertanam → timeLeft = sumbu 40 s, ROUND_END 5 s
-    (+ 4 s banner TUKAR SISI setelah ronde 4), first to 5 (maks 9 ronde), skor tim = ronde (`isRoundMode`: tanpa respawn, menonton rekan,
-    pip hidup). Penyerang ronde 1–4 Merah, 5–9 Biru (`attackersOf`). Pembawa bergilir adil (`pickCarrier`). Tahan E (atau tombol 6 =
+    berzona bom (play/room memaksa Meridian). COUNTDOWN = freeze 5 s, ronde 120 s, C4 tertanam → timeLeft = sumbu 40 s, ROUND_END 5 s,
+    first to 5 (maks 9 ronde), skor tim = ronde (`isRoundMode`: tanpa respawn, menonton rekan, pip hidup). Penyerang = MERAH SETIAP ronde
+    (`BOMB_CFG.attackers`, `attackersOf`; keputusan pengguna 2026-12-01: tanpa tukar sisi — dokumen menukar sisi setelah ronde 4, dihapus
+    bersama jeda/banner "TUKAR SISI"). Pembawa bergilir adil (`pickCarrier`). Tahan E (atau tombol 6 =
     C4 di tangan + klik; aksi `bomb` Digit6, setelan lama diisi otomatis) di zona = tanam 4 s; bertahan ≤ 3 u & menghadap ≤ 60° = jinak
     5 s (satu orang); gerak & tembak terkunci selama menanam/menjinakkan (`BombSystem.lockFor`, aturan sama di host & klien → 0 koreksi
     prediksi). C4 jatuh = body Rapier DEBRIS, dipungut penyerang ≤ 2.2 u; diam di tempat tak terjangkau → dipindah ke node terdekat;
@@ -1104,11 +1113,10 @@
     kolom Tanam/Jinak; kartu mode di Atur Match & room (memilih Bomb Mission memilih Meridian; map lain → kembali TDM).
   - Peran selalu terlihat (laporan teman pengguna 2026-12-01: "jadi Merah yang bawa bom kadang spawn di tempat Biru"). BUKAN salah spawn
     (skrip lokal pw/bomb_spawncheck.js 4 map × 7 ronde offline + pw/bomb_online_spawn.js klien online: penyerang SELALU di basis penyerang
-    & membawa C4) — tukar sisi babak 2 dari dokumen pengguna: Merah bertahan dari basis bertahan yang di Meridian berlabel "Spawn Biru",
-    dan peran dulu hanya tampil di banner 5 s saat freeze. Kini: penanda peran di kotak skor (`.score .role`: MENYERANG oranye /
-    BERTAHAN toska — warna PERAN, bukan warna tim; berdenyut di ronde 5), banner ronde 5 berjudul "TUKAR SISI" + "<TIM> sekarang <PERAN>",
-    nama area menurut peran di Bomb Mission (`bombZoneName`: Spawn Merah → Spawn Penyerang, Spawn Biru → Spawn Bertahan; radar, pesan
-    cepat, callout bot lewat `Game.areaName`). Aturan tukar sisi TIDAK diubah (keputusan menghapusnya menunggu pengguna).
+    & membawa C4) — dulu tukar sisi babak 2 (Merah bertahan dari basis berlabel "Spawn Biru"), peran hanya tampil di banner 5 s. Kini:
+    tukar sisi DIHAPUS (keputusan pengguna: Merah selalu menyerang & membawa bom), penanda peran di kotak skor (`.score .role`:
+    MENYERANG oranye / BERTAHAN toska — warna PERAN, bukan warna tim), nama area menurut peran di Bomb Mission (`bombZoneName`: Spawn
+    Merah → Spawn Penyerang, Spawn Biru → Spawn Bertahan; radar, pesan cepat, callout bot lewat `Game.areaName`).
   - Online: bit perintah `H.USE` (32); host `take()` → `e.bombUse` + kunci; event reliable 'bomb' (`BombNet`, `parseBombNet`) saat berubah
     + tiap 0.5 s; 'mstate' membawa alasan ronde; baris 'stats' + plants/defuses; cadangan pindah host `MatchSave.bomb/carried` + statistik
     12 angka (cadangan lama 10 tetap sah), `BombSystem.restore`.
@@ -1362,7 +1370,7 @@
 
 ## Status
 - Fase selesai: 0–8 (MVP lengkap) + fitur pasca-MVP di atas.
-- Verifikasi otomatis: 721 test Vitest / 44 file (test vector §16.1, validator map/nav v2 + spawn 2 lantai + atap ruang bawah, rebind/settings/
+- Verifikasi otomatis: 749 test Vitest / 46 file (test vector §16.1, validator map/nav v2 + spawn 2 lantai + atap ruang bawah, rebind/settings/
   Eliminasi/medali, garis bidik ADS, tempo gerak/pegas/arah langkah, slot senjata/migrasi tombol/pisau/buang-ambil, keyframe pisau, kunci mouse/alt-tab/controller, crosshair kustom, bake cahaya,
   kehalusan frame/interpolasi fisika/material viewmodel, resolusi dinamis sadar refresh/batas FPS, room/lobby, codec jaringan/antrean
   perintah/interpolasi/validasi pesan host, multi-map (tests/maps.test.ts: tiap MapDef), Steel Yard (tests/steelyard.test.ts, Rapier:
@@ -1404,8 +1412,11 @@
   Bomb, nav (node bebas, edge selebar kapsul, validate, nearest per lantai, lane + cermin rute), garis pandang spawn = 0 (node + grid 2 u
   semua tier), permukaan, tanpa lubang (ambang pintu terowongan, grid lantai semua tier, muka terbalik) & visual = collider (sekat kokpit,
   kabin, barrier, truk, konsol, meja, ramp VTOL, barikade) (tests/apex.test.ts), Bomb Mission di 4 map, klik cepat / penyangga klik /
-  sprint-ke-tembak / niat ADS menghentikan sprint (tests/clickInput.test.ts), tukar sisi & nama area menurut peran (tests/bombMission.test.ts), Steel Yard
-  collider game = visual untuk mobil/spool/drum/ban & daun pintu + garis pandang spawn dengan collider game (tests/steelyardShapes.test.ts)) hijau;
+  sprint-ke-tembak / niat ADS menghentikan sprint (tests/clickInput.test.ts), Merah selalu menyerang & nama area menurut peran
+  (tests/bombMission.test.ts), Steel Yard collider game = visual untuk mobil/spool/drum/ban & daun pintu + garis pandang spawn dengan collider
+  game (tests/steelyardShapes.test.ts), pagar semua map tembus di celah + furnitur Boston + pegangan tangga miring Boston/Apex = balok
+  visual (tests/rails.test.ts), properti Lonceng = visual +
+  sungai tanpa garis pandang di semua pita 0.1 u (tests/loncengShapes.test.ts)) hijau;
   typecheck & build hijau;
   di browser (slot senjata): 1/2/3/Q/scroll, tebas 45 & tusuk belakang membunuh dummy, lari pisau 8.91/12.62 u/s (×1.10), buang → jatuh &
   diam di lantai, ambil/tukar menjaga isi magazine, musuh tidak bisa mengambil, respawn kembali ke loadout pilihan, bot granat tetap normal;
@@ -1413,11 +1424,44 @@
   map v2 (TDM, Iris Xe): frame median 11.1 ms (p95 13.1), draw call rata-rata 106 / maks 121, tris maks ±45k;
   Steel Yard: TDM/Eliminasi/Latihan, semua preset, ganti map tanpa reload, room online 2 jendela — lihat "Multi-map & Steel Yard".
 - Belum diverifikasi di perangkat acuan: prosedur 16.3 (Stress Test, panel ` → "Stress Test") di laptop Iris Xe; rasa mouse/gamepad asli.
-- Sapuan "dinding tak terlihat" (pw/map_depth.js <map> 4, 2026-12-01): Arunika & Steel Yard diperbaiki (lihat bagiannya), Apex sebelumnya.
-  Brick Hall: hampir semua temuan = pagar RAIL_* — SESUAI GDD §4.2/§10.1 (pagar = balok STATIC padat 0.3 × 1.2, visual baluster 0.12
-  tiap 0.6 → ±80% bidang pagar celah yang menahan peluru); usulan (menunggu persetujuan): balok pagar grup BARRIER (tetap menahan
-  pemain / granat / benda) + collider STATIC tipis hanya di pegangan, rel bawah & tiap baluster. Boston, Meridian Vault, Lembah
-  Lonceng BELUM dipindai.
+- Sapuan "dinding tak terlihat" (pw/map_depth.js <map> 4 + pw/depth_agg.js <map>, 2026-12-01; pindai dari SALINAN commit lewat
+  `git worktree` + server Vite port lain agar edit tidak memuat ulang halaman pindai): semua 7 map dipindai. Arunika, Steel Yard, Apex —
+  lihat bagiannya. Brick Hall: pagar (lihat "Pagar berjeruji" di Keputusan implementasi). Boston (`layout.bosColShape`, SATU sumber
+  dengan visual/emit.ts): set sofa (balok 2.4 penuh menutupi dudukan & meja), meja marmer (kaki panel masuk 0.3), rak TV, H-beam (sisi
+  terbuka), dinding kaca (collider 0.4 tebal, kaca 0.08 → kini rangka + panel kaca tipis), pot tanaman (tutup 0.2 di atas tanah), pagar
+  jeruji, pegangan tangga miring (collider ±0.1 TEGAK = 2× visual; kini `shared.beamCollider` = balok visual `BOS_HANDRAIL` 0.12 × 0.1,
+  Apex `AP_SHAPE.handrail` juga), pagar kaca Void (celah 0.08 di bawah kaca → jepit dasar logam). ATURAN: balok miring panjang-tipis
+  = kotak berputar (`beamCollider`), BUKAN convexHull — sinar Rapier ke hull panjang-tipis meleset sampai ±0.02 u di luar permukaan
+  (toleransi GJK; terukur di pegangan 9 u), kotak eksak. Meridian (`layout.mvColShape`): pilar marmer (batang masuk 0.15), meja, pintu brankas bundar (dulu persegi 6.2 — sudut padat),
+  barikade papan Spawn Merah (inti masuk 0.15 + tiang + papan selang-seling); plafon = `mvCeilParts` (pelat berlubang + kaca 16.7, kisi,
+  bingkai emas; dulu balok penuh 16 → di bawah 14 skylight peluru/granat tertahan 0.7 u di bawah kaca) dengan garis potong petak di tepi
+  skylight `mvCeilCuts` (Atrium B x 35/43/49/57 tidak sejajar grid 2 u: dulu petak plafon menutup 1 u tepi bukaan, bingkai emas 1 u di luar
+  bukaan → kini bukaan 8 × 8 pas bingkai); lantai hanya dilewati di bawah dinding/massa (dulu di bawah semua balok → celah tembus ke bawah
+  lantai di kaki peti yang mundur 0.09). Lonceng (`layout.lcColShape`, angka = visual/emit.ts, rng visual ditiru):
+  kolom katedral & tiang tongkat permen (prisma), kios (balok padat ±1 u di atas konter), piramida Natal tingkat 2+ (terbuka), pilar
+  jembatan (bertanjung; tutup atas pemecah arus dulu terbuka), tumpukan kayu, patung es, pot pohon raksasa (+ kado), deretan cemara,
+  tongkang, lempeng es, kado, gerobak, air terjun beku (tiang es dari rng visual), kereta luncur (siluet cekung = 4 potong cembung
+  `lcSleighProfile` + lari + lis + karung + kado), ruang lonceng terbuka ST_CLOCK_2 & CT_2; tebing batas = muka batu TRIMESH dari grid
+  visual yang sama (`lcRockFaces` / `lcRockGrid`) + balok BARRIER utuh + inti STATIC 1.35 di belakang pahatan (`cliffColliders`; dulu batu
+  terlihat 0.3…1.2 u di belakang balok — ±1.2 juta titik sapuan; inti hanya sepanjang muka batu: pojok OUT_S di atas BLK = langit);
+  atap katedral = 2 baji + 2 ujung pelana + kuda-kuda + balok bubungan
+  (`lcCathRoofParts`; dulu hull pejal berdasar rata Y 12 = "plafon bening" sampai 8 u di bawah langit-langit kayu di zona A); hull lonceng
+  per pasang cincin (`bellHulls`; profil tidak cembung); bangku & mimbar katedral (zona A), peti 2 tingkat, rusa, nutcracker, konveyor
+  (+ kado), bogie kereta, tongkat permen panggung B (ruas berfase), kuda komidi putar (`LC_HORSE_PARTS` / `lcHorse`: kotak hull =
+  BARRIER, badan/kepala/kaki/tiang = STATIC); SEMUA atap pelana kini punya soffit (muka bawah hull; dulu atap = selembar quad → lis
+  menjorok & langit-langit kios/peron/kanopi B tembus ke langit; katedral: soffit hanya di atas dinding, ruang dalam pakai langit-langit
+  kayu). Atap Jembatan Kayu (gableZ) dulu digambar lewat cabang sumbu X → kedua lereng & pelana menghadap ke dalam = atap tak terlihat
+  dari luar. DULU TANPA VISUAL (collider saja): lonceng gapura Jembatan Lonceng (lonceng tak
+  terlihat menggantung 5.3 u di atas geladak jembatan utama) & api unggun Spawn Biru → kini digambar (= hull). Lubang: pangkal ramp
+  jembatan di tepi sungai terbuka (6 ramp), dinding ujung sungai Timur + gorong-gorong menghadap ke luar (tembus pandang), mulut lonceng
+  terbuka. Visual diubah: tiang kios dulu MELAYANG 0.95 u di atas konter; penghalang garis pandang sungai
+  (desain: tiap pita Z terhalang setinggi mata) dulu sebagian tak terlihat → kabin tongkang selebar lambung & lempeng es inti setinggi
+  penuh (visual = collider, sungai tetap bukan jalur sniper). Dibiarkan: tangga (ramp mulus di atas anak tangga — desain GDD), dinding
+  kontainer bergelombang SY ±0.3 u, ceruk plafon Brick Hall Y 28 (tak terjangkau). Hasil sapuan (tampilan bertanda, 1 node tiap 4):
+  Brick Hall 350 → 42 (sisa = ramp tangga), Boston 291 → 0, Meridian 283 → 5 (ramp), Lonceng 517 → 345 tampilan / titik 1.58 juta →
+  24 ribu (sisa kecil: ramp & tepi siluet, lis fasad stasiun ±0.8, lampu); dijaga tests/rails.test.ts,
+  tests/loncengShapes.test.ts (tebing, katedral, lonceng, api unggun, ramp, ujung sungai, soffit, atap jembatan kayu, kuda), tests/meridian.test.ts
+  (skylight, barikade); kontrol negatif 11/11 + 8/8 (skrip lokal negctl_round2.py / negctl_round3.py).
 - Uji otomatis tanpa pointer lock: http://localhost:5173/?autostart=1 (atau =elim / =practice) + `&map=steelyard|brickhall`
   (+ `&mobile=1` = paksa mode HP; sentuhan lewat CDP Input.dispatchTouchEvent, konteks Playwright isMobile + hasTouch);
   window.__ctx / window.__game tersedia (`__game.prepareMap(id)` ganti map di menu, `__game.mapId`). Catatan: Mulai room menyimpan aturan

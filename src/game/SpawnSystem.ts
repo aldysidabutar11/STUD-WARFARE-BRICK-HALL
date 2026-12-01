@@ -13,8 +13,8 @@ const _eye = new THREE.Vector3();
 const FLOORS: SpawnFloor[] = ['upper', 'ground'];
 
 export class SpawnSystem {
-  /** Kelompok slot spawn untuk tim (bawaan = warnanya). Mode Bomb Mission menukar kelompok setelah tukar sisi (penyerang selalu di
-   *  kelompok slot penyerang map). Hanya host/offline yang memilih slot (klien menerima posisi & arah dari host). */
+  /** Kelompok slot spawn untuk tim (bawaan = warnanya). Mode Bomb Mission: tim penyerang memakai kelompok slot penyerang map ('red')
+   *  & bertahan 'blue'. Hanya host/offline yang memilih slot (klien menerima posisi & arah dari host). */
   groupOf: (team: 'blue' | 'red') => 'blue' | 'red' = t => t;
 
   /**

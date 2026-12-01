@@ -287,6 +287,24 @@ const ROWS: Row[] = [
 ];
 
 export const AP_D2: D2Box[] = ROWS.map(([id, cat, style, x0, x1, y0, y1, z0, z1]) => ({ id, cat, style, x: [x0, x1], y: [y0, y1], z: [z0, z1] }));
+
+/** Pagar pengaman kuning (x_rail, D2): tiang 0.12 tiap ±2 u, rel atas setebal tapak, rel tengah — SATU sumber visual (emit.ts x_rail) &
+ *  collider (STATIC; balok utuh = BARRIER → peluru & garis pandang lewat celah, permintaan pengguna 2026-12-01). Balok D2 [x0,x1,y0,y1,z0,z1];
+ *  tag 'post' = tiang (tanpa muka bawah di visual). */
+export function apRailParts(b: D2Box): { tag: 'post' | 'rail'; x: [number, number]; y: [number, number]; z: [number, number] }[] {
+  const alongX = b.x[1] - b.x[0] >= b.z[1] - b.z[0], [x0, x1] = b.x, [z0, z1] = b.z, y0 = b.y[0], y1 = b.y[1];
+  const out: ReturnType<typeof apRailParts> = [];
+  const L0 = alongX ? x0 : z0, L1 = alongX ? x1 : z1, tm = alongX ? (z0 + z1) / 2 : (x0 + x1) / 2, n = Math.max(1, Math.round((L1 - L0) / 2));
+  const part = (tag: 'post' | 'rail', l0: number, l1: number, ya: number, yb: number, t0: number, t1: number) =>
+    out.push(alongX ? { tag, x: [l0, l1], y: [ya, yb], z: [t0, t1] } : { tag, x: [t0, t1], y: [ya, yb], z: [l0, l1] });
+  for (let i = 0; i <= n; i++) {
+    const l = Math.min(L1 - 0.06, Math.max(L0 + 0.06, L0 + (i / n) * (L1 - L0)));
+    part('post', l - 0.06, l + 0.06, y0, y1, tm - 0.06, tm + 0.06);
+  }
+  part('rail', L0, L1, y1 - 0.1, y1, alongX ? z0 : x0, alongX ? z1 : x1);
+  part('rail', L0, L1, y0 + 0.55, y0 + 0.63, tm - 0.04, tm + 0.04);
+  return out;
+}
 export const AP_BOXES: Box[] = ROWS.map(rowBox);
 
 // ───────────────────────── tangga / ramp (convexHull) — ditulis D2 lalu diputar
@@ -365,7 +383,7 @@ export function jerseyProfile(w: number, h: number): [number, number][] {
 }
 /** Angka bentuk bersama visual (emit.ts) & collider: truk tangki = bevel atas di dalam tapak; konsol = muka miring dari depan (z1, rendah)
  *  ke belakang dekat jendela (z0 + back, tinggi); meja = daun meja setebal `top` menjorok `inset` di atas badan. */
-export const AP_SHAPE = { truckChamfer: 0.6, consoleSlope: 0.5, consoleBack: 0.4, deskInset: 0.2, deskTop: 0.25 } as const;
+export const AP_SHAPE = { truckChamfer: 0.6, consoleSlope: 0.5, consoleBack: 0.4, deskInset: 0.2, deskTop: 0.25, handrail: 0.12 } as const;
 /** Profil truk tangki [a melintang dari tengah, y dari kaki]: persegi penuh tapak, dua sudut atas dibevel. */
 export function truckProfile(w: number, h: number): [number, number][] {
   const c = AP_SHAPE.truckChamfer;

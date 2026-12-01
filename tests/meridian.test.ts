@@ -2,10 +2,12 @@
 // Collider = MV_BOXES + ramp convexHull persis seperti di game (meridianColliders → Rapier); garis pandang & edge memakai raycast Rapier.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { physics } from '../src/physics/Physics';
+import { QUERY } from '../src/physics/groups';
 import { NavGraph } from '../src/world/NavGraph';
 import { distToBoxXZ, stairFrame, stairHeightAt, type Box } from '../src/world/MapData';
 import {
-  MV_BOUNDS, MV_BOXES, MV_ENV_PROBE, MV_MENU_CAM, MV_PRACTICE, MV_PROP_ITEMS, MV_SITES, MV_SPAWNS, MV_STAIRS, mvSurfaceAt, mvZoneName,
+  MV_BOUNDS, MV_BOXES, MV_CEIL, MV_ENV_PROBE, MV_MENU_CAM, MV_PRACTICE, MV_PROP_ITEMS, MV_SITES, MV_SKYLIGHTS, MV_SPAWNS, MV_STAIRS, mvCeilCuts,
+  mvCeilParts, mvColShape, mvInSky, mvRailParts, mvSurfaceAt, mvZoneName,
 } from '../src/world/maps/meridian/layout';
 import { MV_LANES, MV_NAV } from '../src/world/maps/meridian/nav';
 import { meridianColliders } from '../src/world/maps/meridian/colliders';
@@ -202,6 +204,51 @@ describe('Meridian Vault — garis pandang', () => {
   });
 });
 
+describe('Meridian Vault — collider = visual: plafon skylight & barikade papan (sapuan kedalaman 2026-12-01)', () => {
+  // sinar naik dari Y 10; titik di bawah balok lain yang menjulang ke atas Y 10 (pilar setinggi plafon) digeser sepanjang Z
+  const free = (x: number, z: number) => !MV_BOXES.some(q => q.style !== 'm_ceil' && q.max[1] > 10 && x > q.min[0] - 0.05 && x < q.max[0] + 0.05
+    && z > q.min[2] - 0.05 && z < q.max[2] + 0.05);
+  const up = (x: number, z0: number) => {
+    const z = [0, 0.7, -0.7, 1.4, -1.4, 2.1, -2.1].map(dz => z0 + dz).find(q => free(x, q))!;
+    return physics.raycast({ x, y: 10, z }, { x: 0, y: 1, z: 0 }, 10, QUERY.LOS);
+  };
+  it('14 skylight: sinar naik di bukaan kena KACA 16.7 (dulu plafon penuh 16), kisi 16.3, bingkai emas 15.75; di luar bukaan plafon 16', () => {
+    for (const s of MV_SKYLIGHTS) {
+      const h = s.size / 2, bar = s.x - h + s.size / 3;
+      expect(up(s.x + 0.5, s.z + 0.5), `${s.x},${s.z} bukaan`).toBeCloseTo(MV_CEIL.glass - 10, 3);
+      expect(up(bar, s.z + 0.5), `${s.x},${s.z} kisi`).toBeCloseTo(MV_CEIL.y0 + 0.3 - 10, 3);
+      expect(up(s.x + h + 0.15, s.z + 0.5), `${s.x},${s.z} bingkai`).toBeCloseTo(MV_CEIL.y0 - 0.25 - 10, 3);
+      expect(up(s.x + h + 0.6, s.z + 0.5), `${s.x},${s.z} plafon`).toBeCloseTo(MV_CEIL.y0 - 10, 3);
+    }
+  });
+  it('petak plafon visual tepat di tepi skylight (garis potong): tiap petak seluruhnya di dalam atau di luar bukaan', () => {
+    const { x, z } = mvCeilCuts();
+    for (const s of MV_SKYLIGHTS) for (const e of [s.x - s.size / 2, s.x + s.size / 2]) expect(x.some(v => Math.abs(v - e) < 1e-6), `x ${e}`).toBe(true);
+    for (const s of MV_SKYLIGHTS) for (const e of [s.z - s.size / 2, s.z + s.size / 2]) expect(z.some(v => Math.abs(v - e) < 1e-6), `z ${e}`).toBe(true);
+    let holes = 0;
+    for (let i = 0; i + 1 < x.length; i++) for (let j = 0; j + 1 < z.length; j++) {
+      const inC = mvInSky((x[i] + x[i + 1]) / 2, (z[j] + z[j + 1]) / 2), corners = [[x[i] + 1e-3, z[j] + 1e-3], [x[i + 1] - 1e-3, z[j + 1] - 1e-3]];
+      for (const [cx, cz] of corners) expect(mvInSky(cx, cz)).toBe(inC);
+      if (inC) holes++;
+    }
+    expect(holes).toBeGreaterThan(MV_SKYLIGHTS.length * 4 - 1);
+    expect(mvCeilParts().every(p => p.min[0] < p.max[0] && p.min[1] < p.max[1] && p.min[2] < p.max[2])).toBe(true);
+  });
+  it('barikade papan Spawn Merah: di antara papan sinar kena INTI (0.15 di dalam muka), garis pandang menembus barikade tetap tertutup', () => {
+    for (const b of MV_BOXES.filter(q => q.style === 'm_barr')) {
+      const P = mvColShape(b)!, core = P.boxes.find(q => q.tag === 'core')!, plank1 = P.boxes.find(q => q.tag === 'plank' && q.k === 1)!;
+      const alongX = b.max[0] - b.min[0] >= b.max[2] - b.min[2], y = (plank1.min[1] + plank1.max[1]) / 2;
+      // papan k = 1 di setengah belakang → dari muka depan (T0) sinar masuk sampai inti
+      const l = alongX ? (b.min[0] + b.max[0]) / 2 + 1.1 : (b.min[2] + b.max[2]) / 2 + 1.1;
+      const o = alongX ? { x: l, y, z: b.min[2] - 1 } : { x: b.min[0] - 1, y, z: l }, d = alongX ? { x: 0, y: 0, z: 1 } : { x: 1, y: 0, z: 0 };
+      expect(physics.raycast(o, d, 3, QUERY.LOS), b.id).toBeCloseTo(1 + 0.15, 3);
+      expect(alongX ? core.min[2] : core.min[0], b.id).toBeCloseTo((alongX ? b.min[2] : b.min[0]) + 0.15, 6);
+      const far = alongX ? { x: l, y, z: b.max[2] + 1 } : { x: b.max[0] + 1, y, z: l };
+      expect(physics.losBlocked(o.x, o.y, o.z, far.x, far.y, far.z), b.id).toBe(true);
+    }
+  });
+});
+
 describe('Meridian Vault — area, permukaan, latihan, benda', () => {
   it('nama area & permukaan contoh', () => {
     expect(mvZoneName(-62, 0, 0)).toBe('West Long');
@@ -237,6 +284,13 @@ describe('Meridian Vault — area, permukaan, latihan, benda', () => {
     expect(physics.world.colliders.len()).toBe(n + extra.length);
     removeColliders(extra);
     expect(physics.world.colliders.len()).toBe(n);
-    expect(cols.length).toBe(MV_BOXES.length + MV_STAIRS.length);
+    // pagar balkon, pilar, meja, pintu brankas: balok utuh BARRIER (menggantikan kotak STATIC-nya) + bagian STATIC (mvRailParts / mvColShape)
+    const shapeN = MV_BOXES.reduce((n, b) => {
+      if (b.style === 'm_ceil') return n + mvCeilParts().length - 1;   // pengganti balok plafon (tanpa pembatas)
+      if (b.style === 'm_rail') return n + mvRailParts(b).length;
+      const s = mvColShape(b);
+      return n + (s ? s.boxes.length + s.hulls.length : 0);
+    }, 0);
+    expect(cols.length).toBe(MV_BOXES.length + MV_STAIRS.length + shapeN);
   });
 });

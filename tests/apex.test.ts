@@ -7,7 +7,7 @@ import { NavGraph } from '../src/world/NavGraph';
 import { distToBoxXZ, stairFrame, stairHeightAt, type Box } from '../src/world/MapData';
 import {
   AP_BARRIERS, AP_BOMB_SPAWNS, AP_BOUNDS, AP_BOXES, AP_D2, AP_ENV_PROBE, AP_GLASS, AP_HULLS, AP_LEVELS, AP_MENU_CAM, AP_PRACTICE, AP_SITES,
-  AP_SLOPED_RAILS, AP_SPAWNS, AP_STAIRS, NACELLES, REACTORS, apColShape, apSurfaceAt, apZoneName, toD2, toGame,
+  AP_SLOPED_RAILS, AP_SPAWNS, AP_STAIRS, NACELLES, REACTORS, apColShape, apRailParts, apSurfaceAt, apZoneName, toD2, toGame,
 } from '../src/world/maps/apex/layout';
 import { AP_LANES, AP_NAV, _mirrorId } from '../src/world/maps/apex/nav';
 import { apexColliders } from '../src/world/maps/apex/colliders';
@@ -579,6 +579,8 @@ describe('Apex Skyport — area, permukaan, latihan', () => {
     expect(physics.world.colliders.len()).toBe(n);
     // bentuk khusus (apColShape) mengganti 1 balok dengan hull/balok sebanyak bentuknya
     const shapeExtra = AP_D2.reduce((n, b) => { const sh = apColShape(b); return n + (sh ? sh.hulls.length + sh.boxes.length - 1 : 0); }, 0);
-    expect(cols.length).toBe(AP_BOXES.length + shapeExtra + AP_STAIRS.length + AP_HULLS.length + AP_SLOPED_RAILS.length + AP_BARRIERS.length);
+    // pagar kuning: balok utuh BARRIER (menggantikan kotak STATIC-nya) + tiang / rel STATIC (apRailParts)
+    const railParts = AP_D2.filter(b => b.style === 'x_rail').reduce((n, b) => n + apRailParts(b).length, 0);
+    expect(cols.length).toBe(AP_BOXES.length + shapeExtra + AP_STAIRS.length + AP_HULLS.length + AP_SLOPED_RAILS.length + AP_BARRIERS.length + railParts);
   });
 });

@@ -7,10 +7,10 @@ import { NavGraph } from '../src/world/NavGraph';
 import { distToBoxXZ, stairFrame, stairHeightAt, type Box } from '../src/world/MapData';
 import {
   LC_BARRIERS, LC_BOUNDS, LC_BOXES, LC_ENV_PROBE, LC_HULLS, LC_LEVELS, LC_MENU_CAM, LC_PRACTICE, LC_SITES, LC_SNOWMEN, LC_SPAWNS, LC_STAIRS,
-  SNOWMAN_BALLS, lcSurfaceAt, lcZoneName,
+  SNOWMAN_BALLS, LC_HORSE_PARTS, lcBalusParts, lcCathRoofParts, lcColShape, lcRockFaces, lcSurfaceAt, lcZoneName,
 } from '../src/world/maps/lonceng/layout';
 import { LC_LANES, LC_NAV } from '../src/world/maps/lonceng/nav';
-import { loncengColliders } from '../src/world/maps/lonceng/colliders';
+import { bellHulls, loncengColliders } from '../src/world/maps/lonceng/colliders';
 import { removeColliders } from '../src/world/maps/shared';
 import { XCFG } from '../src/config/extraConfig';
 
@@ -313,6 +313,18 @@ describe('Lembah Lonceng — area, permukaan, latihan', () => {
     expect(physics.world.colliders.len()).toBe(n + extra.length);
     removeColliders(extra);
     expect(physics.world.colliders.len()).toBe(n);
-    expect(cols.length).toBe(LC_BOXES.length + LC_STAIRS.length + LC_HULLS.length + LC_SNOWMEN.length * SNOWMAN_BALLS.length + LC_BARRIERS.length);
+    // langkan sungai: balok utuh BARRIER (menggantikan kotak STATIC-nya) + alas / pegangan / tiang + hull baluster (lcBalusParts)
+    const balus = LC_BOXES.reduce((n, b) => {
+      if (b.style === 'l_balus') { const P = lcBalusParts(b); return n + P.boxes.length + P.posts.length; }
+      const s = lcColShape(b);   // properti berbentuk: balok utuh BARRIER + bagian
+      return n + (s ? s.boxes.length + s.hulls.length : 0);
+    }, 0);
+    // tebing batas: balok utuh BARRIER + inti STATIC (+1 per balok) + muka batu trimesh; atap katedral: hull CAT_ROOF → baji, pelana, kuda-kuda
+    const rocks = new Set(lcRockFaces().map(f => f.id)).size + lcRockFaces().length;
+    const cath = lcCathRoofParts(), cathN = cath.hulls.length + cath.boxes.length + cath.beams.length - 1;
+    const bells = LC_HULLS.filter(h => h.style === 'l_bell').reduce((n, h) => n + bellHulls(h.pts).length - 1, 0);
+    const horses = LC_HULLS.filter(h => h.id.startsWith('CAR_HORSE_')).length * LC_HORSE_PARTS.length;
+    expect(cols.length).toBe(LC_BOXES.length + LC_STAIRS.length + LC_HULLS.length + LC_SNOWMEN.length * SNOWMAN_BALLS.length + LC_BARRIERS.length + balus
+      + rocks + cathN + bells + horses);
   });
 });

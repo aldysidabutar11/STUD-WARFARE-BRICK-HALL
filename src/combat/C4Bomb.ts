@@ -83,7 +83,7 @@ export class BombSystem {
   fuseLeft = 0;
   planter = -1; plantT = 0;
   defuser = -1; defuseT = 0;
-  attackers: TeamColor = BOMB_CFG.firstAttackers;
+  attackers: TeamColor = BOMB_CFG.attackers;
   /** Berapa kali tiap entitas membawa C4 (giliran adil; reset per match). */
   readonly carried = new Map<number, number>();
   /** Host: ada perubahan yang perlu disiarkan ke klien. */
@@ -113,7 +113,7 @@ export class BombSystem {
     this.planter = -1; this.plantT = 0; this.defuser = -1; this.defuseT = 0; this.restT = 0;
     this.mesh.visible = false; this.dirty = true;
   }
-  resetMatch() { this.reset(); this.carried.clear(); this.attackers = BOMB_CFG.firstAttackers; }
+  resetMatch() { this.reset(); this.carried.clear(); this.attackers = BOMB_CFG.attackers; }
 
   /** Host/offline awal ronde: tetapkan tim penyerang & pembawa C4 (bergilir adil). */
   startRound(attackers: TeamColor) {

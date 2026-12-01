@@ -4,11 +4,11 @@
 // asap rumah, papan & spanduk, decal zona, latar hutan pinus & lereng salju di luar batas map. Tanpa collider selain yang ada di layout.
 import * as THREE from 'three';
 import type { Box } from '../../../MapData';
-import type { Geo, V3 } from '../../steelyard/visual/geo';
+import type { Geo } from '../../steelyard/visual/geo';
 import { hashStr } from '../../steelyard/visual/geo';
 import { makeRng, type Rng } from '../../../../core/Rng';
 import { vnoise } from '../../steelyard/visual/textures';
-import { LC_BOUNDS, LC_PINES, LC_SITES, LC_SNOWBANKS, LC_SNOWMEN, SNOWMAN_BALLS, pineTiers } from '../layout';
+import { LC_BOUNDS, LC_PINES, LC_SITES, LC_SNOWBANKS, LC_SNOWMEN, SNOWMAN_BALLS, lcRockFaces, lcRockGrid, pineTiers, type LcRockFace } from '../layout';
 import { C, icicles, stringLights, type K } from './deco';
 import { pineSkirt } from './emit';
 import { SIGN_UV } from './textures';
@@ -81,26 +81,21 @@ export function emitRiver(g: Geo, rng: Rng) {
   g.box('stone', xa, -0.25, 15.85, xb, 0.002, 16.0, { skip: { py: true, pz: true } });
   g.box('stone', xa, -0.25, 4.0, xb, 0.002, 4.15, { skip: { py: true, nz: true } });
   icicles(g, true, xa, xb, 15.84, -0.25, rng, 0.9); icicles(g, true, xa, xb, 4.16, -0.25, rng, 0.9);
-  // ujung Barat (di balik air terjun beku) & Timur: dinding batu + gorong-gorong berjeruji
+  // ujung Barat (di balik air terjun beku) & Timur: dinding batu + gorong-gorong berjeruji — menghadap KE sungai (dulu urutan titik
+  // terbalik: dinding ujung Timur & lubang gorong-gorong tembus pandang ke luar map, sapuan kedalaman 2026-12-01)
   g.color(C.granite);
-  g.quad('stone', [-60, -3, 4], [-60, -3, 16], [-60, 0, 16], [-60, 0, 4], [4, -3, 16, -3, 16, 0, 4, 0]);
-  g.quad('stone', [60, -3, 16], [60, -3, 4], [60, 0, 4], [60, 0, 16], [16, -3, 4, -3, 4, 0, 16, 0]);
-  g.color(0x0b0f16); g.quad('paint', [59.98, -3, 13], [59.98, -3, 7], [59.98, -0.6, 7], [59.98, -0.6, 13]);
+  g.quad('stone', [-60, -3, 16], [-60, -3, 4], [-60, 0, 4], [-60, 0, 16], [16, -3, 4, -3, 4, 0, 16, 0]);
+  g.quad('stone', [60, -3, 4], [60, -3, 16], [60, 0, 16], [60, 0, 4], [4, -3, 16, -3, 16, 0, 4, 0]);
+  g.color(0x0b0f16); g.quad('paint', [59.98, -3, 7], [59.98, -3, 13], [59.98, -0.6, 13], [59.98, -0.6, 7]);
   g.color(C.iron); for (let z = 7.4; z < 13; z += 0.6) g.box('metal', 59.7, -3, z - 0.06, 59.95, -0.6, z + 0.06);
   g.color(C.graniteLight); g.box('stone', 59.6, -0.6, 6.6, 60, -0.2, 13.4);
 }
 
-// ───────────────────────── tebing gunung bersalju (dipahat ke dalam balok collider)
-function rockFace(g: Geo, o: V3, u: V3, n: V3, L: number, H: number, depth: number, seed: number) {
-  const nA = vnoise(8, 4, seed), nB = vnoise(32, 12, seed + 1);
-  const nu = Math.max(2, Math.round(L / 2.4)), nv = Math.max(2, Math.round(H / 1.6));
+// ───────────────────────── tebing gunung bersalju (dipahat ke dalam balok; permukaan = collider trimesh, layout.lcRockGrid)
+function rockFace(g: Geo, f: LcRockFace) {
+  const { nu, nv, at } = lcRockGrid(f);
   g.color(0xc4c0bc);
-  g.grid('rock', nu, nv, (s, t) => {
-    const foot = Math.min(1, t / 0.06);
-    const d = (nA(s * L / 40, t) * 0.75 + nB(s * L / 12, t * 3) * 0.35) * depth * foot * foot;
-    const y = t * H - (t > 0.98 ? nB(s * 7, 0.3) * 1.2 : 0);
-    return [o[0] + u[0] * s * L - n[0] * d, y, o[2] + u[2] * s * L - n[2] * d];
-  }, (s, t) => [s * L, t * H]);
+  g.grid('rock', nu, nv, at, (s, t) => [s * f.L, t * f.H]);
 }
 function cliffTop(g: Geo, b: Box) {
   const [x0, , z0] = b.min, [x1, y1, z1] = b.max;
@@ -110,13 +105,7 @@ function cliffTop(g: Geo, b: Box) {
 export function emitCliffs(g: Geo, boxes: readonly Box[]) {
   const by = (id: string) => boxes.find(b => b.id === id)!;
   const W = by('OUT_W'), E = by('OUT_E'), S = by('OUT_S'), SW = by('BLK_SW'), SE = by('BLK_SE'), N = by('OUT_N');
-  rockFace(g, [-60, 0, 84], [0, 0, -1], [1, 0, 0], 168, W.max[1], 1.1, 8411);
-  rockFace(g, [60, 0, -84], [0, 0, 1], [-1, 0, 0], 168, E.max[1], 1.1, 8413);
-  rockFace(g, [-40, 0, -80], [1, 0, 0], [0, 0, 1], 80, S.max[1], 1.1, 8415);
-  rockFace(g, [-40, 0, -64], [0, 0, -1], [1, 0, 0], 16, SW.max[1], 0.9, 8417);
-  rockFace(g, [-60, 0, -64], [1, 0, 0], [0, 0, 1], 20, SW.max[1], 0.9, 8419);
-  rockFace(g, [40, 0, -80], [0, 0, 1], [-1, 0, 0], 16, SE.max[1], 0.9, 8421);
-  rockFace(g, [40, 0, -64], [1, 0, 0], [0, 0, 1], 20, SE.max[1], 0.9, 8423);
+  for (const f of lcRockFaces()) rockFace(g, f);
   for (const b of [W, E, S, SW, SE]) cliffTop(g, b);
   // tanggul salju Utara di belakang kereta (muka Selatan z 80) + puncak
   g.color(C.snow);

@@ -4,7 +4,7 @@
 // membangun map (alokasi bebas).
 import { stairFrame, type Box } from '../../MapData';
 import { Geo, type BoxOpts } from '../steelyard/visual/geo';
-import { MV_BOUNDS, MV_LAMPS, MV_SKYLIGHTS, MV_SITES, MV_STAIRS, MV_WINDOWS } from './layout';
+import { MV_BOUNDS, MV_CEIL, MV_LAMPS, MV_SHAPE, MV_SKYLIGHTS, MV_SITES, MV_STAIRS, MV_WINDOWS, mvCeilCuts, mvColShape, mvInSky, mvRailParts, mvSkylightParts, mvVaultDisc } from './layout';
 import type { MvMat } from './visual';
 
 const C = {
@@ -25,18 +25,24 @@ function bx(g: Geo, key: K, x0: number, y0: number, z0: number, x1: number, y1: 
 }
 
 /** Bidang mendatar dipecah petak 2 u; skip(cx, cz) = lewati petak (tertutup massa / lubang skylight). */
-function flat(g: Geo, key: K, col: number, x0: number, x1: number, z0: number, z1: number, y: number, up: boolean, skip: (cx: number, cz: number) => boolean) {
+/** Petak 2 × 2 lantai / plafon; skip(a, b, c, d) = petak [a, b] × [c, d] tertutup PENUH (dulu: titik tengahnya di dalam balok → sisa petak
+ *  di luar balok yang tidak sejajar grid ikut hilang = celah tembus pandang di kaki peti / barikade / meja & plafon di tepi dinding). */
+function flat(g: Geo, key: K, col: number, x0: number, x1: number, z0: number, z1: number, y: number, up: boolean,
+  skip: (a: number, b: number, c: number, d: number) => boolean, cuts?: { x: number[]; z: number[] }) {
   g.color(col);
-  for (let x = x0; x < x1 - 1e-6; x += 2) for (let z = z0; z < z1 - 1e-6; z += 2) {
-    const a = x, b = Math.min(x1, x + 2), c = z, d = Math.min(z1, z + 2);
-    if (skip((a + b) / 2, (c + d) / 2)) continue;
+  const grid = (p: number, q: number) => { const v: number[] = []; for (let t = p; t < q - 1e-6; t += 2) v.push(t); v.push(q); return v; };
+  const xs = cuts?.x ?? grid(x0, x1), zs = cuts?.z ?? grid(z0, z1);   // cuts: garis potong tambahan (tepi skylight)
+  for (let i = 0; i + 1 < xs.length; i++) for (let j = 0; j + 1 < zs.length; j++) {
+    const a = xs[i], b = xs[i + 1], c = zs[j], d = zs[j + 1];
+    if (skip(a, b, c, d)) continue;
     if (up) g.quad(key, [a, y, d], [b, y, d], [b, y, c], [a, y, c], [a, d, b, d, b, c, a, c], 1, 1, [0, 1, 0]);
     else g.quad(key, [a, y, c], [b, y, c], [b, y, d], [a, y, d], [a, c, b, c, b, d, a, d], 1, 1, [0, -1, 0]);
   }
 }
 
-const inside = (b: Box, x: number, y: number, z: number) =>
-  x > b.min[0] && x < b.max[0] && y > b.min[1] && y < b.max[1] && z > b.min[2] && z < b.max[2];
+/** Petak [a, b] × [c, d] seluruhnya di dalam satu balok (setinggi y). */
+const covers = (list: readonly Box[], a: number, b: number, c: number, d: number, y: number) =>
+  list.some(q => q.min[0] <= a + 1e-6 && q.max[0] >= b - 1e-6 && q.min[2] <= c + 1e-6 && q.max[2] >= d - 1e-6 && y > q.min[1] && y < q.max[1]);
 
 /** Dinding/massa: wainscot navy 0…3.2 di atas lantai, lis emas, plester krem di atasnya; lantai atas (dek/balkon 6.5) juga
  *  mendapat wainscot bila dinding berbatasan dengan ruang tinggi Mid/Atrium. */
@@ -60,14 +66,10 @@ function wall(g: Geo, b: Box) {
 
 /** Pilar marmer persegi (map x2: aula West Long & penyangga balkon Atrium B): umpak marmer + lis emas, batang marmer dengan lis
  *  emas setinggi wainscot, kepala pilar emas. Rupa di dalam tapak collider (umpak & kepala = tapak penuh, batang menjorok 0.15). */
-function column(g: Geo, b: Box) {
-  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, e = 0.15, top = y1 - 0.55;
-  bx(g, 'marble', x0, y0, z0, x1, y0 + 0.35, z1, C.marbleGrey);
-  bx(g, 'gold', x0 + 0.05, y0 + 0.35, z0 + 0.05, x1 - 0.05, y0 + 0.5, z1 - 0.05, C.goldDark);
-  bx(g, 'marble', x0 + e, y0 + 0.5, z0 + e, x1 - e, top, z1 - e, C.marble, SUB);
-  if (top > 3.4) bx(g, 'gold', x0 + e - 0.03, 3.2, z0 + e - 0.03, x1 - e + 0.03, 3.35, z1 - e + 0.03, C.gold);
-  bx(g, 'gold', x0 + 0.05, top, z0 + 0.05, x1 - 0.05, top + 0.2, z1 - 0.05, C.gold);
-  bx(g, 'marble', x0, top + 0.2, z0, x1, y1, z1, C.white);
+function column(g: Geo, b: Box) {   // bagian = collider (layout.mvColShape m_col)
+  const LOOK: Record<string, [K, number, BoxOpts?]> = { base: ['marble', C.marbleGrey], band: ['gold', C.goldDark], shaft: ['marble', C.marble, SUB],
+    ring: ['gold', C.gold], cap: ['gold', C.gold], head: ['marble', C.white] };
+  for (const p of mvColShape(b)!.boxes) { const [k, c, o] = LOOK[p.tag]; bx(g, k, p.min[0], p.min[1], p.min[2], p.max[0], p.max[1], p.max[2], c, o ?? {}); }
 }
 
 /** Ambang pintu (lintel): plester krem + lis emas di tepi bawah. */
@@ -110,34 +112,17 @@ function slab(g: Geo, b: Box) {
 }
 
 /** Pagar balkon: dasar marmer, baluster marmer tiap 0.6 u, pegangan emas. */
-function rail(g: Geo, b: Box) {
-  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, alongX = x1 - x0 >= z1 - z0;
-  const L0 = alongX ? x0 : z0, L1 = alongX ? x1 : z1, tm = alongX ? (z0 + z1) / 2 : (x0 + x1) / 2;
-  const put = (key: K, l0: number, ya: number, t0: number, l1: number, yb: number, t1: number, col: number) =>
-    alongX ? bx(g, key, l0, ya, t0, l1, yb, t1, col) : bx(g, key, t0, ya, l0, t1, yb, l1, col);
-  put('marble', L0, y0, tm - 0.16, L1, y0 + 0.16, tm + 0.16, C.marbleGrey);
-  put('gold', L0, y1 - 0.14, tm - 0.13, L1, y1, tm + 0.13, C.gold);
-  put('marble', L0, y1 - 0.22, tm - 0.1, L1, y1 - 0.14, tm + 0.1, C.marble);
-  const n = Math.max(1, Math.round((L1 - L0) / 0.6));
-  for (let i = 0; i <= n; i++) {
-    const l = L0 + (L1 - L0) * i / n, w = i === 0 || i === n ? 0.12 : 0.075;
-    put('marble', Math.max(L0, l - w), y0 + 0.16, tm - w, Math.min(L1, l + w), y1 - 0.22, tm + w, C.marble);
-  }
+function rail(g: Geo, b: Box) {   // bagian = collider (layout.mvRailParts)
+  const KEY: K[] = ['marble', 'gold', 'marble', 'marble'], COL = [C.marbleGrey, C.gold, C.marble, C.marble];
+  for (const p of mvRailParts(b)) bx(g, KEY[p.tag], p.min[0], p.min[1], p.min[2], p.max[0], p.max[1], p.max[2], COL[p.tag]);
 }
 
 /** Barikade papan kayu (Spawn Merah): tiang + papan mendatar berselang, sedikit miring tidak rata. */
-function planks(g: Geo, b: Box) {
-  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, alongX = x1 - x0 >= z1 - z0;
-  const L0 = alongX ? x0 : z0, L1 = alongX ? x1 : z1, T0 = alongX ? z0 : x0, T1 = alongX ? z1 : x1;
-  const put = (key: K, l0: number, ya: number, t0: number, l1: number, yb: number, t1: number, col: number, mul = 1) =>
-    alongX ? bx(g, key, l0, ya, t0, l1, yb, t1, col, {}, mul) : bx(g, key, t0, ya, l0, t1, yb, l1, col, {}, mul);
-  const tm = (T0 + T1) / 2;
-  put('wood', L0, y0, T0 + 0.15, L1, y1, T1 - 0.15, C.woodDark, 0.6);                       // inti (tapak collider)
-  for (let l = L0; l < L1 - 0.1; l += 2.2) put('wood', l, y0, T0, Math.min(L1, l + 0.3), y1, T1, C.woodDark);
-  let k = 0;
-  for (let y = y0 + 0.2; y < y1 - 0.1; y += 0.55, k++) {
-    const side = k % 2 === 0 ? T0 : tm + 0.05, mul = 0.85 + ((k * 37) % 7) / 20;
-    put('wood', L0 - 0.05, y, side, L1 + 0.05, Math.min(y1, y + 0.42), side + (tm - T0) - 0.05, C.woodBarr, mul);
+function planks(g: Geo, b: Box) {   // bagian = collider (layout.mvColShape m_barr): inti masuk 0.15, tiang, papan selang-seling
+  for (const p of mvColShape(b)!.boxes) {
+    const [x0, y0, z0] = p.min, [x1, y1, z1] = p.max;
+    if (p.tag === 'plank') bx(g, 'wood', x0, y0, z0, x1, y1, z1, C.woodBarr, {}, 0.85 + ((p.k! * 37) % 7) / 20);
+    else bx(g, 'wood', x0, y0, z0, x1, y1, z1, C.woodDark, {}, p.tag === 'core' ? 0.6 : 1);
   }
 }
 
@@ -173,12 +158,9 @@ function crate(g: Geo, b: Box, kind: 'G' | 'R' | 'B') {
 }
 
 /** Meja keamanan / briefing: badan navy berlis emas, puncak marmer. */
-function desk(g: Geo, b: Box) {
-  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, t = 0.14;
-  bx(g, 'plaster', x0 + 0.1, y0, z0 + 0.1, x1 - 0.1, y1 - t, z1 - 0.1, C.navy);
-  bx(g, 'gold', x0 + 0.08, y1 - t - 0.1, z0 + 0.08, x1 - 0.08, y1 - t, z1 - 0.08, C.gold);
-  bx(g, 'gold', x0 + 0.08, y0, z0 + 0.08, x1 - 0.08, y0 + 0.12, z1 - 0.08, C.goldDark);
-  bx(g, 'marble', x0, y1 - t, z0, x1, y1, z1, C.deskTop);
+function desk(g: Geo, b: Box) {   // bagian = collider (layout.mvColShape m_desk)
+  const LOOK: Record<string, [K, number]> = { body: ['plaster', C.navy], band: ['gold', C.gold], foot: ['gold', C.goldDark], top: ['marble', C.deskTop] };
+  for (const p of mvColShape(b)!.boxes) { const [k, c] = LOOK[p.tag]; bx(g, k, p.min[0], p.min[1], p.min[2], p.max[0], p.max[1], p.max[2], c); }
 }
 
 /** Kios / konter marmer: badan marmer, kaki gelap, lis emas. */
@@ -217,13 +199,13 @@ function deposit(g: Geo, b: Box) {
 
 /** Pintu brankas bundar terbuka (daun tebal 1.6 u, radius 2.4) — cakram segi-24 sejajar sumbu X + hub, 12 baut pengunci,
  *  roda pemutar; engsel atas/bawah mengisi sudut tapak collider. */
-function vaultDoor(g: Geo, b: Box) {
-  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, cy = (y0 + y1) / 2, cz = (z0 + z1) / 2, r = Math.min(z1 - z0, y1 - y0) / 2;
+function vaultDoor(g: Geo, b: Box) {   // cakram, cincin & hub = collider (layout.mvColShape m_vdoor)
+  const [x0] = b.min, [x1] = b.max, { cy, cz, r } = mvVaultDisc(b), N = MV_SHAPE.vaultSides;
   g.pushAt(x0, cy, cz, 0, 0, -Math.PI / 2);                  // sumbu Y lokal → +X dunia
   g.color(C.steel);
-  g.prismY('steel', 0, 0, r, 0.2, x1 - x0, 24, { bottom: true, smooth: true });
+  g.prismY('steel', 0, 0, r, 0.2, x1 - x0, N, { bottom: true, smooth: true });
   g.color(C.steelDark);
-  g.prismY('steel', 0, 0, r * 0.82, x1 - x0, x1 - x0 + 0.08, 24, {});
+  g.prismY('steel', 0, 0, r * 0.82, x1 - x0, x1 - x0 + 0.08, N, {});
   g.color(C.steel);
   g.prismY('steel', 0, 0, r * 0.3, x1 - x0, x1 - x0 + 0.35, 12, {});
   g.color(C.gold);
@@ -234,11 +216,9 @@ function vaultDoor(g: Geo, b: Box) {
     g.prismY('steel', Math.cos(a) * r * 0.9, Math.sin(a) * r * 0.9, 0.16, x1 - x0, x1 - x0 + 0.22, 8, {});
   }
   g.pop();
-  const ex = x1 + 0.4, l = r * 0.55;                         // roda pemutar (palang silang)
-  bx(g, 'gold', ex - 0.06, cy - l, cz - 0.07, ex + 0.06, cy + l, cz + 0.07, C.gold);
-  bx(g, 'gold', ex - 0.06, cy - 0.07, cz - l, ex + 0.06, cy + 0.07, cz + l, C.gold);
-  bx(g, 'steel', x0, y0, cz - 0.6, x0 + 0.6, y0 + 0.75, cz + 0.6, C.steelDark);          // engsel bawah & atas (sudut tapak)
-  bx(g, 'steel', x0, y1 - 0.75, cz - 0.6, x0 + 0.6, y1, cz + 0.6, C.steelDark);
+  // roda pemutar (palang silang) & engsel bawah / atas = collider (layout.mvColShape m_vdoor)
+  for (const p of mvColShape(b)!.boxes) bx(g, p.tag === 'handle' ? 'gold' : 'steel', p.min[0], p.min[1], p.min[2], p.max[0], p.max[1], p.max[2],
+    p.tag === 'handle' ? C.gold : C.steelDark);
 }
 
 /** Rangka baja pintu brankas (kusen tebal berpaku keling). */
@@ -290,22 +270,15 @@ function stairs(g: Geo) {
 }
 
 // ───────────────────────── dekorasi
-function skylights(g: Geo) {
+function skylights(g: Geo) {   // bagian = collider (layout.mvSkylightParts / mvCeilParts)
   for (const s of MV_SKYLIGHTS) {
-    const h = s.size / 2, x0 = s.x - h, x1 = s.x + h, z0 = s.z - h, z1 = s.z + h;
+    const h = s.size / 2, x0 = s.x - h, x1 = s.x + h, z0 = s.z - h, z1 = s.z + h, y = MV_CEIL.glass;
     g.color(C.sky);                                                         // langit di balik kaca (emisif)
-    g.quad('glow', [x0, 16.7, z0], [x1, 16.7, z0], [x1, 16.7, z1], [x0, 16.7, z1], undefined, 1, 1, [0, -1, 0]);
-    for (const [a, b, c, d] of [[x0, x1, z0 - 0.3, z0], [x0, x1, z1, z1 + 0.3], [x0 - 0.3, x0, z0 - 0.3, z1 + 0.3], [x1, x1 + 0.3, z0 - 0.3, z1 + 0.3]] as const)
-      bx(g, 'gold', a, 15.75, c, b, 16, d, C.gold);                         // bingkai emas
-    for (const t of [1 / 3, 2 / 3]) {                                       // kisi kaca
-      bx(g, 'plaster', x0 + s.size * t - 0.06, 16.3, z0, x0 + s.size * t + 0.06, 16.7, z1, C.white);
-      bx(g, 'plaster', x0, 16.3, z0 + s.size * t - 0.06, x1, 16.7, z0 + s.size * t + 0.06, C.white);
+    g.quad('glow', [x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1], undefined, 1, 1, [0, -1, 0]);
+    for (const p of mvSkylightParts(s)) {                                   // bingkai emas, kisi kaca, dinding sumur (plafon 16 → kaca)
+      if (p.tag === 'glass') continue;
+      bx(g, p.tag === 'frame' ? 'gold' : 'plaster', p.min[0], p.min[1], p.min[2], p.max[0], p.max[1], p.max[2], p.tag === 'frame' ? C.gold : C.white);
     }
-    // dinding sumur skylight (plafon 16 → kaca 16.7)
-    bx(g, 'plaster', x0 - 0.05, 16, z0 - 0.05, x0, 16.7, z1 + 0.05, C.white);
-    bx(g, 'plaster', x1, 16, z0 - 0.05, x1 + 0.05, 16.7, z1 + 0.05, C.white);
-    bx(g, 'plaster', x0, 16, z0 - 0.05, x1, 16.7, z0, C.white);
-    bx(g, 'plaster', x0, 16, z1, x1, 16.7, z1 + 0.05, C.white);
   }
 }
 
@@ -377,13 +350,15 @@ function decals(g: Geo) {
 /** Semua geometri Meridian Vault ke Geo. */
 export function emitMeridian(g: Geo, boxes: readonly Box[]) {
   const solid = boxes.filter(b => b.style !== 'm_ground' && b.style !== 'm_ceil');
-  const fullHeight = solid.filter(b => b.min[1] <= 0.01 && b.max[1] >= 2);
+  // lantai hanya dilewati di bawah dinding / massa (rata di kaki): peti, barikade, meja, kios dll. mundur dari tepi tapaknya di lantai →
+  // dulu petak di bawahnya hilang = celah tembus pandang ke bawah lantai di kaki peti (sapuan kedalaman 2026-12-01)
+  const flushFloor = solid.filter(b => (b.style === 'm_ext' || b.style === 'm_wall' || b.style === 'm_mass') && b.min[1] <= 0.01 && b.max[1] >= 2);
   const reachesCeil = solid.filter(b => b.max[1] >= 15.99 && b.min[1] <= 15);
-  const inSky = (x: number, z: number) => MV_SKYLIGHTS.some(s => Math.abs(x - s.x) < s.size / 2 && Math.abs(z - s.z) < s.size / 2);
-  // lantai dasar marmer catur & plafon global (petak yang tertutup massa dilewati; plafon berlubang di skylight)
+  // lantai dasar marmer catur & plafon global (petak yang tertutup massa dilewati; plafon berlubang di skylight = collider mvCeilParts)
   const [X0, X1] = MV_BOUNDS.x, [Z0, Z1] = MV_BOUNDS.z;
-  flat(g, 'floor', 0xffffff, X0, X1, Z0, Z1, 0, true, (cx, cz) => fullHeight.some(b => inside(b, cx, 1, cz)));
-  flat(g, 'plaster', C.ceil, X0, X1, Z0, Z1, 16, false, (cx, cz) => inSky(cx, cz) || reachesCeil.some(b => inside(b, cx, 15.5, cz)));
+  flat(g, 'floor', 0xffffff, X0, X1, Z0, Z1, 0, true, (a, b, c, d) => covers(flushFloor, a, b, c, d, 1));
+  flat(g, 'plaster', C.ceil, X0, X1, Z0, Z1, MV_CEIL.y0, false,
+    (a, b, c, d) => mvInSky((a + b) / 2, (c + d) / 2) || covers(reachesCeil, a, b, c, d, 15.5), mvCeilCuts());
   for (const b of solid) {
     switch (b.style) {
       case 'm_ext': case 'm_wall': case 'm_mass': wall(g, b); break;
