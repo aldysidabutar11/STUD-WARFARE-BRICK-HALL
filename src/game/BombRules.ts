@@ -55,6 +55,15 @@ export const roleOf = (team: TeamColor, round: number): BombRole => (attackersOf
 
 /** Tukar sisi tepat setelah ronde ke-halfTimeRound selesai. */
 export const shouldSwapSides = (completedRounds: number) => completedRounds === B.match.halfTimeRound;
+/** Ronde pertama sesudah tukar sisi (penanda peran di HUD berdenyut, banner "TUKAR SISI"). */
+export const isSwapRound = (round: number) => round === B.match.halfTimeRound + 1;
+
+/** Nama area di Bomb Mission: basis map dinamai menurut PERAN — kelompok slot 'red' selalu basis penyerang, 'blue' basis bertahan,
+ *  sedangkan TIM bertukar sisi sesudah ronde 4. Dulu Merah yang bertahan di babak 2 muncul di area berlabel "Spawn Biru" (Meridian
+ *  Vault) → dikira salah spawn (laporan pemain 2026-12-01). Map lain memakai nama tempat yang netral. */
+export function bombZoneName(name: string): string {
+  return name === 'Spawn Merah' ? 'Spawn Penyerang' : name === 'Spawn Biru' ? 'Spawn Bertahan' : name;
+}
 
 /** Zona bom yang memuat titik (kaki) — null bila di luar semua zona. Batas inklusif. */
 export function siteAt(x: number, y: number, z: number, sites: readonly BombSiteDef[]): 'A' | 'B' | null {

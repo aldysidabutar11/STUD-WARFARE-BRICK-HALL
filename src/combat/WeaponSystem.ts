@@ -10,6 +10,11 @@ import type { MeleeId } from '../config/weaponsExtra';
 import { adsTimeOf, sprintToFireOf } from './weaponStats';
 
 const C = CFG.combat, XW = XCFG.weapons;
+
+/** Tick (fixed step) sesudah klik kiri yang tetap dihitung "mau menembak" untuk syarat sprint: klik cepat saat sprint menghentikan
+ *  sprint sampai pelurunya keluar (GDD §3.4: peluru keluar 0.12 s kemudian) = penyangga klik + sprint-ke-tembak. Dihitung PER
+ *  PERINTAH (bit impuls tembak) di pemain lokal & host → prediksi klien = host, berapa pun FPS-nya. */
+export const FIRE_PEND_TICKS = Math.ceil((XW.pressBuffer + CFG.player.sprintToFire) / CFG.world.fixedStep - 1e-6);
 const burstSize = (m: FireMode) => (m === 'BURST2' ? 2 : m === 'BURST3' ? 3 : 1);
 
 export interface TriggerInput {
@@ -87,6 +92,13 @@ export class WeaponSystem {
   private shellN = 0;
   private shellGoal = 0;
   adsActive = false;
+  /** ADS diinginkan & mungkin (senjata api di tangan, tidak reload) — hanya sprint yang masih menghalangi. PlayerController
+   *  menghentikan sprint karenanya (GDD §3.4 syarat sprint "tidak ADS"). Dulu sprint hanya kalah oleh ADS yang SUDAH aktif, padahal
+   *  ADS tidak bisa aktif selama sprint → selama Shift ditahan klik kanan tidak pernah menang ("klik kanan nyangkut", 2026-12-01). */
+  adsWant = false;
+  /** Klik kiri terakhir yang belum menghasilkan tembakan: berlaku sampai pressAt + XW.pressBuffer (klik saat sprint / jeda
+   *  sprint-ke-tembak: dihitung dari saat senjata boleh menembak). */
+  private pressAt = -Infinity;
   /** Progres optik terbuka 0..1 (waktu ADS senjata/optik) — akurasi sniper/DMR. */
   adsP = 0;
   shotsFired = 0;        // total (untuk tracer setiap ke-N & seed spread)
@@ -139,7 +151,7 @@ export class WeaponSystem {
     this.primary.refill(); this.secondary.refill();
     this.reloadT = -1; this.committed = false; this.slot = 'ar'; this.equipT = 0; this.equipTotal = 0;
     this.hasPrimary = true; this.prevSlot = 'pistol';
-    this.shotsThisPull = 0; this.burstInProgress = false; this.adsActive = false; this.adsP = 0;
+    this.shotsThisPull = 0; this.burstInProgress = false; this.adsActive = false; this.adsWant = false; this.adsP = 0; this.pressAt = -Infinity;
     this.shotsFired = 0;   // per nyawa: indeks spread ber-seed sama di host & prediksi klien
   }
 
@@ -149,7 +161,7 @@ export class WeaponSystem {
     this.cancelReload();
     this.prevSlot = this.slot;
     this.slot = slot; this.equipT = equipTime; this.equipTotal = equipTime;
-    this.burstInProgress = false; this.adsActive = false; this.adsP = 0;
+    this.burstInProgress = false; this.adsActive = false; this.adsP = 0; this.pressAt = -Infinity;
   }
 
   cancelReload() {
@@ -220,16 +232,24 @@ export class WeaponSystem {
     // bunyi kokang pompa/bolt (sekali per tembakan, saat animasi mulai)
     if (time >= g.cycleAt) { g.cycleAt = Infinity; if (gunOut) bus.emit('cycle', { entityId: this.ownerId, kind: g.def.action === 'bolt' ? 'bolt' : 'pump' }); }
 
-    // ADS tidak bisa selama reload, sprint, atau tanpa senjata api; progres optik mengikuti waktu ADS senjata/optik
-    this.adsActive = t.ads && gunOut && this.reloadT < 0 && !t.sprinting;
+    // ADS tidak bisa selama reload, sprint, atau tanpa senjata api; progres optik mengikuti waktu ADS senjata/optik.
+    // Niat ADS dicatat terpisah: PlayerController menghentikan sprint karenanya → frame berikutnya ADS aktif.
+    this.adsWant = t.ads && gunOut && this.reloadT < 0;
+    this.adsActive = this.adsWant && !t.sprinting;
     const adsT = adsTimeOf(g.def, g.scope);
     this.adsP = Math.min(1, Math.max(0, this.adsP + (this.adsActive ? dt : -dt) / adsT));
+    // klik dicatat SELALU (juga saat angkat senjata / reload / sprint / jeda tembak): tarikan baru, dan tembakan pertamanya tetap
+    // keluar begitu boleh walau tombol sudah dilepas (≤ pressBuffer s; klik saat sprint dihitung dari akhir jeda sprint-ke-tembak).
+    // Dulu klik cepat (tekan-lepas di antara dua frame, sebelum jeda tembak habis, saat angkat senjata, saat sprint) "dimakan".
+    if (t.pressed && !this.burstInProgress) {
+      this.shotsThisPull = 0;
+      const stf = sprintToFireOf(g.def);
+      this.pressAt = t.sprinting || time < this.lastSprintEnd + stf ? time + stf : time;
+    }
     if (!gunOut || this.equipT > 0) { this.burstInProgress = false; return; }
 
     const mode = g.mode, interval = 60 / g.def.rpm;
     if (t.pressed && !this.burstInProgress) {
-      this.shotsThisPull = 0;
-      if (time > g.nextShot) g.nextShot = time;
       if (g.ammo === 0) {
         if (g.reserve > 0) this.startReload(); else bus.emit('dryfire', { entityId: this.ownerId });
       }
@@ -244,11 +264,13 @@ export class WeaponSystem {
     if (time < this.lastSprintEnd + sprintToFireOf(g.def)) return; // sprint-to-fire (GDD 0.12 s; SMG 0.08 s)
 
     const limit = mode === 'AUTO' ? Infinity : mode === 'SINGLE' ? 1 : burstSize(mode);
-    const wantFire = t.held || this.burstInProgress;
     if (time - g.nextShot > 0.25) g.nextShot = time; // jangan "mengejar" setelah jeda panjang
-    while (wantFire && time >= g.nextShot && g.ammo > 0 && this.shotsThisPull < limit) {
+    if (this.shotsThisPull === 0 && time > g.nextShot) g.nextShot = time;   // tarikan baru: tembakan pertama sekarang, tanpa mengejar
+    // ditahan / burst berjalan / klik dalam penyangga (dievaluasi tiap tembakan: klik cepat = tepat SATU tembakan, juga AUTO)
+    while ((t.held || this.burstInProgress || time - this.pressAt <= XW.pressBuffer) && time >= g.nextShot && g.ammo > 0
+      && this.shotsThisPull < limit) {
       g.ammo--; this.shotsFired++;
-      g.lastShot = time;
+      g.lastShot = time; this.pressAt = -Infinity;   // klik terpakai
       if (g.def.action === 'pump' || g.def.action === 'bolt') g.cycleAt = time + XW.cycleDelay;
       fireOne();
       this.shotsThisPull++;

@@ -16,7 +16,7 @@ import type { Entity } from '../entities/Entity';
 import type { CtrlState, MoveIntent } from '../entities/PlayerController';
 import { PART_KEYS, type PartKey } from '../entities/BlockyCharacter';
 import { TacticalBot } from '../entities/TacticalBot';
-import type { TriggerInput } from '../combat/WeaponSystem';
+import { FIRE_PEND_TICKS, type TriggerInput } from '../combat/WeaponSystem';
 import type { GrenadeInput } from '../combat/GrenadeK400';
 import type { Slot } from '../combat/Slots';
 import { castShot, waterSplash } from '../combat/Ballistics';
@@ -266,8 +266,7 @@ export class HostRep {
         continue;
       }
       if (r.queue.pending > NET.cmdCatchUp && this.take(e, r, dt)) {
-        if (e.alive) { e.ctrl.fixedUpdate(dt, e.intent, e.weapon.adsActive); e.ctrl.syncCollider(); }
-        this.drive(e, r, dt);
+        if (e.alive) { e.ctrl.fixedUpdate(dt, e.intent, e.weapon.adsActive, e.weapon.adsWant); e.ctrl.syncCollider(); }
       }
       this.take(e, r, dt);
     }
@@ -280,15 +279,20 @@ export class HostRep {
     const c = n.cmd, it = e.intent, control = e.alive && !ctx.match.locked;
     r.viewTick = c.viewTick;
     e.yaw = c.yaw; e.pitch = c.pitch;
+    e.bombUse = ctx.match.mode === 'bomb' && control && !!(c.held & H.USE);
+    // tombol senjata DULU, baru niat gerak: tombol di perintah ini diproses klien di frame SEBELUM tick-nya, jadi gerak prediksinya
+    // memakai keadaan senjata sesudahnya (ADS, niat ADS, pegang senjata, masak granat) — juga posisi tembak = posisi saat klien
+    // menembak. Dulu senjata remote baru jalan sesudah world.step → tiap klik kanan sambil jalan = koreksi prediksi di klien.
+    frameFromCommand(c, n.prevHeld, r.frame);
+    this.drive(e, r, dt);
+    if (c.imp & I.FIRE_P) e.firePend = FIRE_PEND_TICKS; else if (e.firePend > 0) e.firePend--;   // = Game.fixedUpdate (klien)
     it.ix = control ? c.mx : 0; it.iz = control ? c.mz : 0; it.yaw = c.yaw;
     it.jump = control && !!(c.imp & I.JUMP);
     it.sprint = control && !!(c.held & H.SPRINT); it.crouch = !!(c.held & H.CROUCH);
     it.cooking = e.grenadeState === 'COOKING';
-    it.wantFire = e.weapon.holdingGun && !!(c.held & H.FIRE) && e.meleeT < 0;
+    it.wantFire = e.weapon.holdingGun && (!!(c.held & H.FIRE) || e.firePend > 0) && e.meleeT < 0;
     it.speedMult = e.moveMult;
-    e.bombUse = ctx.match.mode === 'bomb' && control && !!(c.held & H.USE);
     if (ctx.bomb.lockFor(e, e.bombUse)) { it.ix = 0; it.iz = 0; it.jump = false; it.sprint = false; it.wantFire = false; }
-    frameFromCommand(c, n.prevHeld, r.frame);
     return true;
   }
 
@@ -306,10 +310,9 @@ export class HostRep {
     if (e.char.variant !== variant) e.char.setVariant(variant);
   }
 
-  /** Setelah world.step: senjata pemain remote (posisi pasca-gerak, seperti prediksi klien), lalu snapshot 20 Hz (per klien:
-   *  ack perintah + keadaan geraknya) & statistik tiap detik. */
+  /** Setelah world.step: snapshot 20 Hz (per klien: ack perintah + keadaan geraknya) & statistik tiap detik. Senjata pemain remote
+   *  sudah dijalankan di take() sebelum geraknya (urutan yang sama dengan prediksi klien). */
   afterStep() {
-    for (const e of this.byPid.values()) { const r = e.remote; if (r?.has && !r.afk) this.drive(e, r, STEP); }
     this.statsT += STEP;
     if (this.statsT >= NET.statsEvery) { this.statsT = 0; this.sendStats(); }
     if (ctx.match.mode === 'bomb') {
@@ -378,7 +381,7 @@ export class HostRep {
 }
 
 // ───────────────────────────── KLIEN
-interface CmdExtra { speedMult: number; cooking: boolean; wantFire: boolean; ads: boolean }
+interface CmdExtra { speedMult: number; cooking: boolean; wantFire: boolean; ads: boolean; aim: boolean }
 interface NadeTrack { a: { t: number; x: number; y: number; z: number }; b: { t: number; x: number; y: number; z: number }; fuse: number; owner: number;
   seen: number; kind: 'frag' | 'flash' }
 
@@ -436,7 +439,7 @@ export class ClientRep {
     };
     this.imp = 0;
     it.ix = c.mx; it.iz = c.mz; it.yaw = c.yaw;
-    this.extra[c.seq % 256] = { speedMult: it.speedMult, cooking: it.cooking, wantFire: it.wantFire, ads: p.weapon.adsActive };
+    this.extra[c.seq % 256] = { speedMult: it.speedMult, cooking: it.cooking, wantFire: it.wantFire, ads: p.weapon.adsActive, aim: p.weapon.adsWant };
     return c;
   }
 
@@ -500,7 +503,7 @@ export class ClientRep {
       it.ix = cmd.mx; it.iz = cmd.mz; it.yaw = cmd.yaw; it.jump = !!(cmd.imp & I.JUMP);
       it.sprint = !!(cmd.held & H.SPRINT); it.crouch = !!(cmd.held & H.CROUCH);
       it.cooking = x?.cooking ?? false; it.wantFire = x?.wantFire ?? false; it.speedMult = x?.speedMult ?? 1;
-      c.fixedUpdate(STEP, it, x?.ads ?? false);
+      c.fixedUpdate(STEP, it, x?.ads ?? false, x?.aim ?? false);
       c.syncCollider();
       this.hist.setState(cmd.seq, c.getState());
     }

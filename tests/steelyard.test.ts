@@ -14,7 +14,7 @@ import { NavGraph } from '../src/world/NavGraph';
 import { boxAabbXZ, boxCorners, distToBoxXZ, type Box } from '../src/world/MapData';
 import {
   SY, SY_BOXES, SY_DIMS, SY_ENV_PROBE, SY_MENU_CAM, SY_PRACTICE, SY_SPAWNS, containerBoxes, deriveBoxes, mirrorPose, propBoxes,
-  syZoneName, sySurfaceAt, type SYContainer,
+  syPropHulls, syZoneName, sySurfaceAt, type SYContainer,
 } from '../src/world/maps/steelyard/layout';
 import { SY_LANES, SY_NAV } from '../src/world/maps/steelyard/nav';
 import { BACKDROP_SEED, emitBackdrop } from '../src/world/maps/steelyard/visual/backdrop';
@@ -640,7 +640,10 @@ describe('Steel Yard — ganti map: collider dilepas tuntas', () => {
     const w = physics.world, before = w.colliders.len();
     const feet = emitBackdrop(new Geo(), SY.bounds, BACKDROP_SEED);
     const cols = syColliders(SY_BOXES, feet);
-    expect(cols.length).toBe(SY_BOXES.length + feet.filter(f => f.col).length);
+    // prop berbentuk (mobil, spool, drum, ban): hull = visual menggantikan balok datanya (tests/steelyardShapes.test.ts)
+    const shaped = SY.props.filter(q => syPropHulls(q)), ids = new Set(shaped.map(q => q.id));
+    const hulls = shaped.reduce((n, q) => n + syPropHulls(q)!.length, 0);
+    expect(cols.length).toBe(SY_BOXES.filter(b => !ids.has(b.id.split(':')[0])).length + hulls + feet.filter(f => f.col).length);
     expect(w.colliders.len()).toBe(before + cols.length);
     removeColliders(cols);
     expect(cols.length).toBe(0);

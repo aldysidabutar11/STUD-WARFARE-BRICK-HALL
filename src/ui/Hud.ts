@@ -17,6 +17,7 @@ import { Crosshair } from './Crosshair';
 import { KillStars, killEarnsStar } from './KillStars';
 import { BOMB_CFG } from '../config/bombConfig';
 import { isRoundMode } from '../game/MatchManager';
+import { isSwapRound } from '../game/BombRules';
 
 /** Nama pemain dari jaringan → teks aman di innerHTML (nama juga sudah dibersihkan cleanName). */
 const escHtml = (t: string) => t.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -87,7 +88,8 @@ export class Hud {
   /** Bintang kill beruntun nyawa ini (bolong = headshot), di kanan bar HP. */
   readonly killStars = new KillStars();
   private ammo = h('div', 'ammo', '<div class="wname"></div><div class="cnt">30 <small>| 120</small></div><div class="meta"><span class="badge mode">AUTO</span><span class="optic"></span><span class="gren"><i></i>×1</span></div>');
-  private score = h('div', 'score', '<span class="b">BIRU 0</span><span class="sep">—</span><span class="r">0 MERAH</span><span class="sep">·</span><span class="t">10:00</span>');
+  private score = h('div', 'score', '<span class="b">BIRU 0</span><span class="sep">—</span><span class="r">0 MERAH</span><span class="sep">·</span><span class="t">10:00</span>'
+    + '<span class="role"></span>');
   private pips = h('div', 'pips', '<span class="pb"></span><span class="pr"></span>');
   private feed = h('div', 'killfeed');
   private center = h('div', 'center-msg');
@@ -437,6 +439,15 @@ export class Hud {
       const tstr = (isRoundMode(mode) ? `R${m.round} · ` : '') + (planted ? `C4 ${ctx.bomb.site ?? ''} ${fmtTime(Math.ceil(ctx.bomb.fuseLeft))}` : fmtTime(Math.ceil(tl)));
       this.set('tl', tstr, () => (this.score.children[4].textContent = tstr));
       this.set('c4live', planted, () => this.score.classList.toggle('c4', planted));
+      // Bomb Mission: peran tim kita ronde ini, selalu tampil (banner awal ronde hilang saat ronde mulai; sesudah tukar sisi Merah
+      // BERTAHAN dari basis bertahan) — warna PERAN, bukan warna tim; ronde pertama sesudah tukar sisi berdenyut
+      const p = ctx.player, role = mode === 'bomb' && p ? (p.team === m.attackers ? 'atk' : 'def') : '';
+      const swap = !!role && isSwapRound(m.round);
+      this.set('role', `${role}|${swap}`, () => {
+        const el = this.score.children[5] as HTMLElement;
+        el.textContent = role === 'atk' ? 'MENYERANG' : role === 'def' ? 'BERTAHAN' : '';
+        el.className = `role ${role}${swap ? ' swap' : ''}`;
+      });
     }
     if (isRoundMode(mode)) {
       let ab = 0, nb = 0, ar = 0, nr = 0;

@@ -75,6 +75,9 @@ export class Entity {
   bot: TacticalBot | null = null;
   /** ADS yang diinginkan pemilik input (tahan/toggle sudah di-resolve) — PlayerActions. */
   adsWanted = false;
+  /** Sisa perintah (tick) sesudah klik kiri yang masih menahan sprint (FIRE_PEND_TICKS) — pemain lokal & remote di host, dihitung per
+   *  perintah dari bit impuls tembak yang sama → prediksi gerak klien = host. */
+  firePend = 0;
   /** Host online: manusia di perangkat lain, digerakkan perintah jaringan (net/NetMatch). */
   remote: RemoteHuman | null = null;
   /** Klien online: entitas bukan milik kita — keadaan dari snapshot host (tanpa fisika/AI lokal). */

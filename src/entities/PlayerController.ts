@@ -139,7 +139,9 @@ export class PlayerController {
   get eyeHeight() { return THREE.MathUtils.lerp(P.eyeStand, P.eyeCrouch, this.crouchT); }
   get speedH() { return Math.hypot(this.vel.x, this.vel.z); }
 
-  fixedUpdate(dt: number, it: MoveIntent, adsActive: boolean) {
+  /** adsActive = ADS sedang aktif (kecepatan ADS); aimWant = ADS diinginkan & mungkin (WeaponSystem.adsWant, manusia) — keduanya
+   *  menghentikan sprint (GDD §3.4 syarat sprint "tidak ADS"; ADS tidak bisa aktif selama sprint → tanpa aimWant Shift selalu menang). */
+  fixedUpdate(dt: number, it: MoveIntent, adsActive: boolean, aimWant = false) {
     this.prevPos.copy(this.pos);
     this.prevStepPhase = this.stepPhase;
     if (!this.enabled) return;
@@ -157,7 +159,7 @@ export class PlayerController {
     // mati sesaat dan kecepatan turun ±13%.
     const len = Math.hypot(it.ix, it.iz) || 1;
     this.sprinting = it.sprint && it.iz / len > XCFG.player.sprintMinForward && (this.grounded || this.coyote > 0) && !adsActive
-      && !this.crouched && !it.cooking && !it.wantFire;
+      && !aimWant && !this.crouched && !it.cooking && !it.wantFire;
 
     // ── kecepatan target (kode §3.4) → vektor dunia
     const hasInput = it.ix !== 0 || it.iz !== 0;

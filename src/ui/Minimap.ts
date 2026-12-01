@@ -11,6 +11,7 @@ import { physics } from '../physics/Physics';
 import { bus } from '../core/EventBus';
 import { ctx } from '../game/ctx';
 import { canvasFont } from './fonts';
+import { bombZoneName } from '../game/BombRules';
 import type { Entity } from '../entities/Entity';
 
 const RD = XCFG.radar;
@@ -145,7 +146,8 @@ export class Minimap {
     if (!focus || !player || !this.vis) return;
     this.frame++;
     if (this.frame % 10 === 0) {
-      const z = this.def.zoneName(focus.renderPos.x, focus.renderPos.y, focus.renderPos.z);
+      const n = this.def.zoneName(focus.renderPos.x, focus.renderPos.y, focus.renderPos.z);
+      const z = ctx.match.mode === 'bomb' ? bombZoneName(n) : n;   // basis dinamai menurut peran (tim bertukar sisi)
       if (z !== this.zoneText) { this.zoneText = z; this.zone.textContent = z; }
     }
     if (this.frame % 6 === 0 && player.alive) this.spot(player);

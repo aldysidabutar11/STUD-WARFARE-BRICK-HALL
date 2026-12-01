@@ -9,7 +9,11 @@ import { stairFrame } from '../../../MapData';
 import type { Geo, V3 } from '../../steelyard/visual/geo';
 import { hashStr } from '../../steelyard/visual/geo';
 import { makeRng } from '../../../../core/Rng';
-import { AR_HULLS, AR_STAIRS, BELL_SEG, SMALL_BELL, STUPA_BELL, type ArHull, type BellProfile } from '../layout';
+import {
+  AR_HULLS, AR_STAIRS, BELL_SEG, SMALL_BELL, STUPA_BELL, altarParts, bellParts, bentarParts, cartParts, chamferRings, columnParts, lanternParts,
+  balusParts, pillarParts, ratnaPrisms, rockParts, templeParts, ruinParts, stallParts, statueParts, stupaParts, stupaSParts, urnParts, wallCap, wellParts,
+  type ArHull, type BellProfile, type ChamferPart, type ColBox, type PrismDef,
+} from '../layout';
 import type { ArMat } from './materials';
 
 type K = ArMat;
@@ -50,10 +54,7 @@ function reliefPanels(g: Geo, x0: number, x1: number, z0: number, z1: number, y0
 
 /** Ratna kecil (finial berbentuk permata/stupa mini) di (x, y, z), lebar w, tinggi h — prisma segi-8 menyempit. */
 function ratna(g: Geo, k: K, x: number, y: number, z: number, w: number, h: number) {
-  const r = w / 2;
-  g.prismY(k, x, z, r, y, y + h * 0.25, 8, { phase: Math.PI / 8 });
-  g.prismY(k, x, z, r * 0.92, y + h * 0.25, y + h * 0.55, 8, { phase: Math.PI / 8, rTop: r * 0.7 });
-  g.prismY(k, x, z, r * 0.7, y + h * 0.55, y + h, 8, { phase: Math.PI / 8, rTop: r * 0.08 });
+  for (const p of ratnaPrisms(x, y, z, w, h)) prismOf(g, k, p);       // = collider puncak yasti (layout.ratnaPrisms)
 }
 
 /** Pintu semu candi: bingkai cekung gelap + ambang + kepala kala di atasnya, di muka balok (dir = normal muka). */
@@ -73,6 +74,25 @@ function falseDoor(g: Geo, cx: number, cz: number, dir: 'n' | 's' | 'e' | 'w', y
 
 // ───────────────────────── emiter per gaya
 type Emit = (g: Geo, b: Box) => void;
+/** Balok dari ColBox (bentuk bersama collider). */
+function boxOf(g: Geo, k: K, c: ColBox, o?: Parameters<Geo['box']>[7]) { g.box(k, c.min[0], c.min[1], c.min[2], c.max[0], c.max[1], c.max[2], o); }
+/** Prisma tegak dari PrismDef (bentuk bersama collider). */
+function prismOf(g: Geo, k: K, p: PrismDef, o: { smooth?: boolean; top?: boolean; uvScale?: number; vScale?: number } = {}) {
+  g.prismY(k, p.cx, p.cz, p.r0, p.y0, p.y1, p.n, { ...o, phase: p.phase ?? 0, rTop: p.r1 });
+}
+/** Quad yang PASTI menghadap `out` (urutan titik dibalik bila perlu) — muka terbalik = di-cull dari sisi yang terlihat = tembus pandang. */
+export function quadOut(g: Geo, k: K, p0: V3, p1: V3, p2: V3, p3: V3, out: V3, uv?: number[]) {
+  const ax = p1[0] - p0[0], ay = p1[1] - p0[1], az = p1[2] - p0[2], bx = p3[0] - p0[0], by = p3[1] - p0[1], bz = p3[2] - p0[2];
+  if ((ay * bz - az * by) * out[0] + (az * bx - ax * bz) * out[1] + (ax * by - ay * bx) * out[2] >= 0) { g.quad(k, p0, p1, p2, p3, uv); return; }
+  const u = uv ?? [0, 0, 1, 0, 1, 1, 0, 1];
+  g.quad(k, p0, p3, p2, p1, [u[0], u[1], u[6], u[7], u[4], u[5], u[2], u[3]]);
+}
+/** Segitiga yang PASTI menghadap `out`. */
+export function triOut(g: Geo, k: K, a: V3, b: V3, c: V3, out: V3) {
+  const n0 = (b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]), n1 = (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]);
+  const n2 = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  if (n0 * out[0] + n1 * out[1] + n2 * out[2] >= 0) g.tri(k, a, b, c); else g.tri(k, a, c, b);
+}
 const EMIT: Partial<Record<string, Emit>> = {};
 
 /** Candi Induk, candi perwara, cetiya: tingkat andesit. Kaki = lis + panel relief; tubuh = pintu semu + pilaster; atap = cornice +
@@ -82,10 +102,11 @@ function templeTier(g: Geo, b: Box, color: number) {
   const n = Number(b.id.split('_').pop());
   g.color(color);
   if (w <= 1.5 && d <= 1.5) { ratna(g, 'stone', (x0 + x1) / 2, y0, (z0 + z1) / 2, Math.min(w, d), h); return; }
-  if (n === 1) {                                                   // kaki
-    g.box('stone', x0, y0, z0, x1, y0 + 0.35, z1, { sub: 2 });
-    g.color(COL.andDark); band(g, 'stone', x0 + 0.12, x1 - 0.12, z0 + 0.12, z1 - 0.12, y0 + 0.35, y1 - 0.45);
-    g.color(color); band(g, 'stone', x0, x1, z0, z1, y1 - 0.45, y1);
+  if (n === 1) {                                                   // kaki: kaki, pita tengah masuk, lis = collider (layout.templeParts)
+    const [kaki, pita, lis] = templeParts(b)!.boxes;
+    boxOf(g, 'stone', kaki, { sub: 2 });
+    g.color(COL.andDark); boxOf(g, 'stone', pita);
+    g.color(color); boxOf(g, 'stone', lis);
     if (h >= 2) reliefPanels(g, x0 + 0.12, x1 - 0.12, z0 + 0.12, z1 - 0.12, y0 + 0.6, y1 - 0.7, 0.6);
     return;
   }
@@ -118,13 +139,13 @@ function bentarTier(g: Geo, b: Box) {
 }
 EMIT.a_tower = bentarTier;
 EMIT.a_bentar = (g, b) => {
-  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max;
+  const [x0, y0, z0] = b.min, [x1, , z1] = b.max, [lo, mid, top] = bentarParts(b);      // tingkat = collider
   g.color(COL.andDark); g.box('stone', x0, y0, z0, x1, y0 + 0.6, z1);
   g.color(COL.brick); g.box('brick', x0, y0 + 0.6, z0, x1, 7, z1, { sub: 3 });
-  g.color(COL.andLight); g.box('stone', x0, 7, z0, x1, 7.4, z1);
-  g.color(COL.brick); g.box('brick', x0 + 0.4, 7.4, z0, x1 - 0.4, 10.4, z1);
-  g.color(COL.andLight); g.box('stone', x0 + 0.4, 10.4, z0, x1 - 0.4, 10.8, z1);
-  g.color(COL.brick); g.box('brick', x0 + 1.2, 10.8, z0, x1 - 1.2, y1, z1);
+  g.color(COL.andLight); g.box('stone', x0, 7, z0, x1, lo.max[1], z1);
+  g.color(COL.brick); g.box('brick', mid.min[0], mid.min[1], z0, mid.max[0], 10.4, z1);
+  g.color(COL.andLight); g.box('stone', mid.min[0], 10.4, z0, mid.max[0], mid.max[1], z1);
+  g.color(COL.brick); boxOf(g, 'brick', top);
 };
 
 /** Tembok: bata (kompleks candi, gapura), plester + lis genteng (wihara & spawn Biru), pagar papan jati (dermaga). */
@@ -132,17 +153,19 @@ EMIT.a_wall = (g, b) => {
   const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, id = b.id;
   if (id.startsWith('MON_') || id.startsWith('BS_')) {             // wihara: plester putih di kaki andesit, lis genteng
     g.color(COL.andDark); g.box('stone', x0, y0, z0, x1, y0 + 1.2, z1, { sub: 4 });
-    g.color(COL.plaster); g.box('plaster', x0, y0 + 1.2, z0, x1, y1 - 0.7, z1, { sub: 3, skip: { py: true } });
-    g.color(COL.tile); roofCap(g, x0, x1, z0, z1, y1 - 0.7, y1);
+    const cap = wallCap(b);                                          // = collider prisma pelana
+    g.color(COL.plaster); g.box('plaster', x0, y0 + 1.2, z0, x1, y1 - cap, z1, { sub: 3, skip: { py: true } });
+    g.color(COL.tile); roofCap(g, x0, x1, z0, z1, y1 - cap, y1);
     if (id.startsWith('MON_') && (y1 - y0) >= 9 && (x1 - x0) * (z1 - z0) > 60) windows(g, b);
     return;
   }
   if (id.startsWith('RS_')) {                                      // dermaga: kaki batu + papan jati tegak + atap kecil
     g.color(COL.andDark); g.box('stone', x0, y0, z0, x1, y0 + 0.7, z1, { sub: 4 });
-    g.color(COL.woodGray); g.box('wood', x0, y0 + 0.7, z0, x1, y1 - 0.5, z1, { sub: 3, grain: 1, skip: { py: true } });
-    g.color(COL.teakDark); for (let x = x0 + 2; x < x1 - 0.5; x += 4) g.box('wood', x - 0.15, y0 + 0.7, z0 - 0.0, x + 0.15, y1 - 0.5, z1, { grain: 1 });
-    for (let z = z0 + 2; z < z1 - 0.5; z += 4) g.box('wood', x0, y0 + 0.7, z - 0.15, x1, y1 - 0.5, z + 0.15, { grain: 1 });
-    g.color(COL.tile); roofCap(g, x0, x1, z0, z1, y1 - 0.5, y1);
+    const cap = wallCap(b);                                          // = collider prisma pelana
+    g.color(COL.woodGray); g.box('wood', x0, y0 + 0.7, z0, x1, y1 - cap, z1, { sub: 3, grain: 1, skip: { py: true } });
+    g.color(COL.teakDark); for (let x = x0 + 2; x < x1 - 0.5; x += 4) g.box('wood', x - 0.15, y0 + 0.7, z0 - 0.0, x + 0.15, y1 - cap, z1, { grain: 1 });
+    for (let z = z0 + 2; z < z1 - 0.5; z += 4) g.box('wood', x0, y0 + 0.7, z - 0.15, x1, y1 - cap, z + 0.15, { grain: 1 });
+    g.color(COL.tile); roofCap(g, x0, x1, z0, z1, y1 - cap, y1);
     return;
   }
   // kompleks candi / gapura: bata merah, kaki & lis andesit, panel relief setiap ±8 u, pilaster
@@ -162,19 +185,20 @@ EMIT.a_wall = (g, b) => {
 
 /** Lis atap genteng di puncak tembok: lereng dua sisi dari tepi (y0) ke bubungan tengah (y1) — di dalam tapak tembok. */
 function roofCap(g: Geo, x0: number, x1: number, z0: number, z1: number, y0: number, y1: number) {
+  // semua muka lewat quadOut/triOut — dulu KEENAMNYA berurutan titik terbalik: dari tanah puncak tembok tembus ke langit
   const alongZ = z1 - z0 >= x1 - x0;
   if (alongZ) {
     const cx = (x0 + x1) / 2;
-    g.quad('tile', [x0, y0, z1], [x0, y0, z0], [cx, y1, z0], [cx, y1, z1]);
-    g.quad('tile', [x1, y0, z0], [x1, y0, z1], [cx, y1, z1], [cx, y1, z0]);
-    g.tri('tile', [x0, y0, z0], [x1, y0, z0], [cx, y1, z0]);
-    g.tri('tile', [x1, y0, z1], [x0, y0, z1], [cx, y1, z1]);
+    quadOut(g, 'tile', [x0, y0, z1], [x0, y0, z0], [cx, y1, z0], [cx, y1, z1], [-1, 1, 0]);
+    quadOut(g, 'tile', [x1, y0, z0], [x1, y0, z1], [cx, y1, z1], [cx, y1, z0], [1, 1, 0]);
+    triOut(g, 'tile', [x0, y0, z0], [x1, y0, z0], [cx, y1, z0], [0, 0, -1]);
+    triOut(g, 'tile', [x1, y0, z1], [x0, y0, z1], [cx, y1, z1], [0, 0, 1]);
   } else {
     const cz = (z0 + z1) / 2;
-    g.quad('tile', [x0, y0, z0], [x1, y0, z0], [x1, y1, cz], [x0, y1, cz]);
-    g.quad('tile', [x1, y0, z1], [x0, y0, z1], [x0, y1, cz], [x1, y1, cz]);
-    g.tri('tile', [x0, y0, z1], [x0, y0, z0], [x0, y1, cz]);
-    g.tri('tile', [x1, y0, z0], [x1, y0, z1], [x1, y1, cz]);
+    quadOut(g, 'tile', [x0, y0, z0], [x1, y0, z0], [x1, y1, cz], [x0, y1, cz], [0, 1, -1]);
+    quadOut(g, 'tile', [x1, y0, z1], [x0, y0, z1], [x0, y1, cz], [x1, y1, cz], [0, 1, 1]);
+    triOut(g, 'tile', [x0, y0, z1], [x0, y0, z0], [x0, y1, cz], [-1, 0, 0]);
+    triOut(g, 'tile', [x1, y0, z0], [x1, y0, z1], [x1, y1, cz], [1, 0, 0]);
   }
 }
 
@@ -209,7 +233,6 @@ EMIT.a_lintel = (g, b) => {
   g.color(mon ? COL.plaster : COL.brick);
   g.box(mon ? 'plaster' : 'brick', x0, y0 + 0.4, z0, x1, y1 - 0.6, z1);
   g.color(COL.andLight); g.box('stone', x0, y0, z0, x1, y0 + 0.4, z1); g.box('stone', x0, y1 - 0.6, z0, x1, y1, z1);
-  if (mon) { g.color(COL.tile); roofCap(g, x0, x1, z0, z1, y1 - 0.6, y1); }
   const alongZ = z1 - z0 > x1 - x0, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
   if (alongZ) { reliefPanels(g, x0, x1, cz - 1.2, cz + 1.2, y0 + 0.7, y0 + 2.1, 0, 'we'); }
   else reliefPanels(g, cx - 1.2, cx + 1.2, z0, z1, y0 + 0.7, y0 + 2.1, 0, 'ns');
@@ -251,10 +274,10 @@ EMIT.a_terrace = (g, b) => {
 
 /** Pagar batu teras (1.2): dinding rendah berelief + lis atas bergerigi kecil (di dalam tapak). */
 EMIT.a_balus = (g, b) => {
-  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max;
-  g.color(COL.andDark); g.box('stone', x0, y0, z0, x1, y0 + 0.15, z1);
-  g.color(COL.and); g.box('stone', x0 + 0.06, y0 + 0.15, z0 + 0.06, x1 - 0.06, y1 - 0.25, z1 - 0.06, { skip: { ny: true } });
-  g.color(COL.andLight); g.box('stone', x0, y1 - 0.25, z0, x1, y1, z1);
+  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, [kaki, badan, lis] = balusParts(b);   // = collider
+  g.color(COL.andDark); boxOf(g, 'stone', kaki);
+  g.color(COL.and); boxOf(g, 'stone', badan, { skip: { ny: true } });
+  g.color(COL.andLight); boxOf(g, 'stone', lis);
   const alongZ = z1 - z0 > x1 - x0;
   if (alongZ) reliefPanels(g, x0 + 0.06, x1 - 0.06, z0, z1, y0 + 0.3, y1 - 0.35, 0.3, 'we');
   else reliefPanels(g, x0, x1, z0 + 0.06, z1 - 0.06, y0 + 0.3, y1 - 0.35, 0.3, 'ns');
@@ -271,12 +294,12 @@ EMIT.a_plinth = (g, b) => {
 
 /** Tiang jati di atas umpak batu, sunduk (kepala) berukir. */
 EMIT.a_column = (g, b) => {
-  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, w = Math.min(x1 - x0, z1 - z0);
-  g.color(COL.andDark); g.box('stone', cx - w * 0.46, y0, cz - w * 0.46, cx + w * 0.46, y0 + 0.45, cz + w * 0.46);
-  g.color(COL.and); g.prismY('stone', cx, cz, w * 0.4, y0 + 0.45, y0 + 0.7, 8, { phase: Math.PI / 8, rTop: w * 0.32 });
-  g.color(COL.teak); g.prismY('wood', cx, cz, w * 0.34, y0 + 0.7, y1 - 0.6, 12, { smooth: true, uvScale: 1, vScale: 1 });
-  g.color(COL.teakDark); g.box('wood', cx - w * 0.5, y1 - 0.6, cz - w * 0.5, cx + w * 0.5, y1, cz + w * 0.5);
-  g.color(COL.gold); g.prismY('gold', cx, cz, w * 0.36, y1 - 0.75, y1 - 0.6, 12, { smooth: true });
+  const P = columnParts(b);                                           // = collider (umpak, alas, tiang, sunduk)
+  g.color(COL.andDark); boxOf(g, 'stone', P.base);
+  g.color(COL.and); prismOf(g, 'stone', P.plinth);
+  g.color(COL.teak); prismOf(g, 'wood', P.shaft, { smooth: true, uvScale: 1, vScale: 1 });
+  g.color(COL.teakDark); boxOf(g, 'wood', P.cap);
+  g.color(COL.gold); prismOf(g, 'gold', P.ring, { smooth: true });
 };
 
 /** Pelat langit-langit pendopo / balai genta: plafon tumpang sari berundak (kayu) di bawah, lis tepi. */
@@ -294,20 +317,15 @@ EMIT.a_roof = (g, b) => {
 
 /** Lapak pasar: meja jati berkaki + dagangan (buah, kain, keranjang) + kanopi kain di tiang bambu (di atas kepala, tanpa collider). */
 EMIT.a_stall = (g, b) => {
-  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, rng = makeRng(hashStr(b.id));
-  g.color(COL.teak);
-  g.box('wood', x0, y1 - 1.3, z0, x1, y1 - 1.05, z1, { grain: 0 });
-  g.color(COL.teakDark);
-  g.box('wood', x0 + 0.05, y0, z0 + 0.05, x1 - 0.05, y1 - 1.3, z1 - 0.05, { grain: 1 });
-  // dagangan: tumpukan buah/sayur berwarna & gulungan kain, menutup bagian atas tapak
-  const goods = [0xd94b2b, 0xe6a122, 0x7bae3a, 0x9b3fa0, 0xf2d24a, 0x3c8c4e];
-  for (let x = x0 + 0.15; x < x1 - 0.1; x += 0.95) for (let z = z0 + 0.15; z < z1 - 0.1; z += 0.95) {
-    const c = goods[Math.floor(rng() * goods.length)], hh = 0.45 + rng() * 0.6;
-    g.color(0xc8a464); g.box('weave', x, y1 - 1.05, z, Math.min(x + 0.85, x1 - 0.05), y1 - 0.85, Math.min(z + 0.85, z1 - 0.05));
-    g.color(c); g.box('paint', x + 0.1, y1 - 0.85, z + 0.1, Math.min(x + 0.75, x1 - 0.15), Math.min(y1, y1 - 0.85 + hh), Math.min(z + 0.75, z1 - 0.15));
+  const [x0, , z0] = b.min, [x1, y1, z1] = b.max, P = stallParts(b);    // meja, baki & tumpukan dagangan = collider per benda
+  g.color(COL.teak); boxOf(g, 'wood', P.top, { grain: 0 });
+  g.color(COL.teakDark); boxOf(g, 'wood', P.body, { grain: 1 });
+  for (const c of P.cells) {
+    g.color(0xc8a464); boxOf(g, 'weave', c.tray);
+    if (c.good) { g.color(c.color); boxOf(g, 'paint', c.good); }
   }
-  // kanopi kain + tiang bambu
-  const cloth = [0xc9473a, 0x2f6fae, 0xe0a33c, 0x3f8f5a][Math.floor(rng() * 4)];
+  // kanopi kain + tiang bambu (di atas kepala, tanpa collider)
+  const cloth = [0xc9473a, 0x2f6fae, 0xe0a33c, 0x3f8f5a][P.clothIdx];
   g.color(COL.bamboo);
   for (const [x, z] of [[x0 + 0.1, z0 + 0.1], [x1 - 0.1, z0 + 0.1], [x0 + 0.1, z1 - 0.1], [x1 - 0.1, z1 - 0.1]] as const)
     g.prismY('wood', x, z, 0.07, y1, 5.4, 6);
@@ -350,65 +368,60 @@ EMIT.a_basket = (g, b) => {
 
 /** Gerobak kayu: bak papan sampai tanah (collider penuh), 2 roda besar di sisi, kayu penarik. */
 EMIT.a_cart = (g, b) => {
-  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max;
-  g.color(COL.teakDark); g.box('wood', x0 + 0.1, y0, z0 + 0.35, x1 - 0.1, y1 - 0.5, z1 - 0.35, { grain: 0 });
-  g.color(COL.teak); g.box('wood', x0, y1 - 0.5, z0 + 0.25, x1, y1, z1 - 0.25, { grain: 0 });
-  // roda (cakram jari-jari tebal) di kedua sisi Z
-  const r = 1.05, cx = (x0 + x1) / 2;
-  for (const s of [-1, 1]) {
-    const z = s < 0 ? z0 + 0.18 : z1 - 0.18;
+  const P = cartParts(b);                                             // bak, papan atas, 2 roda = collider
+  g.color(COL.teakDark); boxOf(g, 'wood', P.body, { grain: 0 });
+  g.color(COL.teak); boxOf(g, 'wood', P.top, { grain: 0 });
+  // roda (cakram tebal, sumbu Z) di kedua sisi: tapak roda + muka luar & dalam (orientasi dijamin quadOut/triOut)
+  for (const wh of P.wheels) {
     g.color(COL.teakDark);
-    for (let i = 0; i < 12; i++) {
-      const a0 = (i / 12) * Math.PI * 2, a1 = ((i + 1) / 12) * Math.PI * 2;
-      const P = (a: number, rr: number, dz: number): V3 => [cx + Math.cos(a) * rr, r + Math.sin(a) * rr, z + dz];
-      g.quad('wood', P(a0, r, -0.18 * s), P(a1, r, -0.18 * s), P(a1, r, 0.18 * s), P(a0, r, 0.18 * s));
-      const out = s * 0.18;
-      g.tri('wood', [cx, r, z + out], P(a0, r, out), P(a1, r, out));
+    const R = (a: number, z: number): V3 => [wh.cx + Math.cos(a) * wh.r, wh.cy + Math.sin(a) * wh.r, z];
+    for (let i = 0; i < wh.n; i++) {
+      const a0 = (i / wh.n) * Math.PI * 2, a1 = ((i + 1) / wh.n) * Math.PI * 2, am = (a0 + a1) / 2;
+      quadOut(g, 'wood', R(a0, wh.za), R(a1, wh.za), R(a1, wh.zb), R(a0, wh.zb), [Math.cos(am), Math.sin(am), 0]);
+      for (const [z, sg] of [[wh.za, -1], [wh.zb, 1]] as const) triOut(g, 'wood', [wh.cx, wh.cy, z], R(a0, z), R(a1, z), [0, 0, sg]);
     }
   }
 };
 
 /** Lentera batu: alas, tiang, rumah lampu berjendela (api menyala), atap kecil. */
 EMIT.a_lantern = (g, b) => {
-  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, w = x1 - x0;
-  g.color(COL.andDark); g.box('stone', x0, y0, z0, x1, y0 + 0.3, z1);
-  g.color(COL.and); g.box('stone', cx - w * 0.28, y0 + 0.3, cz - w * 0.28, cx + w * 0.28, y1 - 1.0, cz + w * 0.28);
-  g.color(COL.andLight); g.box('stone', x0 + 0.05, y1 - 1.0, z0 + 0.05, x1 - 0.05, y1 - 0.92, z1 - 0.05);
-  // rumah lampu: 4 tiang sudut + api
-  const h0 = y1 - 0.92, h1 = y1 - 0.4, p = 0.14;
-  g.color(COL.and);
-  for (const [x, z] of [[x0 + 0.08, z0 + 0.08], [x1 - 0.08 - p, z0 + 0.08], [x0 + 0.08, z1 - 0.08 - p], [x1 - 0.08 - p, z1 - 0.08 - p]] as const)
-    g.box('stone', x, h0, z, x + p, h1, z + p);
-  g.color(COL.flame, 1.6); g.boxC('glow', cx, (h0 + h1) / 2, cz, w * 0.36, (h1 - h0) * 0.7, w * 0.36);
-  g.color(COL.andLight); g.box('stone', x0, h1, z0, x1, h1 + 0.12, z1);
-  g.color(COL.and); g.prismY('stone', cx, cz, w * 0.5, h1 + 0.12, y1, 4, { phase: Math.PI / 4, rTop: 0.05 });
+  const P = lanternParts(b);                                          // tiap bagian = collider
+  g.color(COL.andDark); boxOf(g, 'stone', P.base);
+  g.color(COL.and); boxOf(g, 'stone', P.shaft);
+  g.color(COL.andLight); boxOf(g, 'stone', P.ledge);
+  g.color(COL.and); for (const q of P.posts) boxOf(g, 'stone', q);        // rumah lampu: 4 tiang sudut + api
+  g.color(COL.flame, 1.6); boxOf(g, 'glow', P.flame);
+  g.color(COL.andLight); boxOf(g, 'stone', P.slab);
+  g.color(COL.and); prismOf(g, 'stone', P.roof);
 };
 
 /** Arca: dwarapala (penjaga berlutut, gada, mata melotot) di gapura; Buddha duduk di atas teratai di taman B. */
 EMIT.a_statue = (g, b) => {
-  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, w = x1 - x0;
-  g.color(COL.andDark); g.box('stone', x0, y0, z0, x1, y0 + 1.1, z1);
+  const [, y0] = b.min, P = statueParts(b), { cx, cz, w } = P;          // tiap bagian = collider
+  g.color(COL.andDark); boxOf(g, 'stone', P.base);
   g.color(COL.andMoss);
-  if (b.id === 'B_STATUE') {                                      // Buddha bersila
-    g.prismY('stone', cx, cz, w * 0.46, y0 + 1.1, y0 + 1.45, 12, { smooth: true });
+  if (P.buddha) {                                                     // Buddha bersila
+    const B = P.buddha;
+    prismOf(g, 'stone', B.lotus, { smooth: true });
     g.color(COL.and);
-    g.box('stone', cx - w * 0.42, y0 + 1.45, cz - w * 0.3, cx + w * 0.42, y0 + 1.95, cz + w * 0.3);   // pangkuan
-    g.box('stone', cx - w * 0.22, y0 + 1.95, cz - w * 0.16, cx + w * 0.22, y0 + 3.0, cz + w * 0.16);  // badan
-    g.prismY('stone', cx, cz, w * 0.15, y0 + 3.0, y0 + 3.62, 10, { smooth: true, rTop: w * 0.12 });   // kepala
-    g.prismY('stone', cx, cz, w * 0.08, y0 + 3.62, y1 - 0.02, 8, { rTop: 0.02 });                     // ushnisha
+    boxOf(g, 'stone', B.lap);                                         // pangkuan
+    boxOf(g, 'stone', B.body);                                        // badan
+    prismOf(g, 'stone', B.head, { smooth: true });                    // kepala
+    prismOf(g, 'stone', B.ush);                                       // ushnisha
     return;
   }
   // dwarapala: menghadap ke luar gapura (Utara, +Z)
-  g.box('stone', cx - w * 0.36, y0 + 1.1, cz - w * 0.32, cx + w * 0.36, y0 + 1.7, cz + w * 0.36);     // lutut/kaki
+  const D = P.dvara!;
+  boxOf(g, 'stone', D.legs);                                          // lutut/kaki
   g.color(COL.and);
-  g.box('stone', cx - w * 0.3, y0 + 1.7, cz - w * 0.28, cx + w * 0.3, y0 + 3.0, cz + w * 0.2);       // badan gemuk
-  g.box('stone', cx - w * 0.24, y0 + 3.0, cz - w * 0.2, cx + w * 0.24, y1 - 0.05, cz + w * 0.24);    // kepala besar
+  boxOf(g, 'stone', D.body);                                          // badan gemuk
+  boxOf(g, 'stone', D.head);                                          // kepala besar
   g.color(COL.andLight);
-  g.box('stone', cx - w * 0.26, y1 - 0.25, cz - w * 0.22, cx + w * 0.26, y1, cz + w * 0.22);         // mahkota rambut ikal
+  boxOf(g, 'stone', D.crown);                                         // mahkota rambut ikal
   g.color(COL.dark);
   for (const s of [-1, 1]) g.boxC('paint', cx + s * w * 0.1, y0 + 3.45, cz + w * 0.245, 0.22, 0.2, 0.02);   // mata melotot
   g.color(COL.andDark);
-  g.box('stone', cx + w * 0.3, y0 + 1.1, cz + w * 0.1, cx + w * 0.46, y0 + 3.1, cz + w * 0.3);       // gada
+  boxOf(g, 'stone', D.club);                                          // gada
 };
 
 /** Bibir kolam: lis batu berpuncak membulat. */
@@ -420,27 +433,26 @@ EMIT.a_pond = (g, b) => {
 
 /** Sumur batu segi-8 + rangka kayu & kerekan (di atas collider 1.2). */
 EMIT.a_well = (g, b) => {
-  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, r = (x1 - x0) / 2 / Math.cos(Math.PI / 8);
-  g.color(COL.andDark); g.prismY('stone', cx, cz, r, y0, y1 - 0.15, 8, { phase: Math.PI / 8, top: false });
-  g.color(COL.andLight); g.prismY('stone', cx, cz, r, y1 - 0.15, y1, 8, { phase: Math.PI / 8, top: false });
-  g.color(COL.dark); g.disc('paint', cx, y1 - 0.25, cz, r * 0.82, 8, 1, Math.PI / 8);
-  g.color(0x40585a); g.disc('paint', cx, y1 - 0.6, cz, r * 0.8, 8, 1, Math.PI / 8);
+  const P = wellParts(b), { cx, cz, r, rIn, y0, y1, water, phase } = P;   // dinding, bibir, muka air, tiang = collider
+  g.color(COL.andDark); g.prismY('stone', cx, cz, r, y0, y1 - 0.15, 8, { phase, top: false });
+  g.color(COL.andLight); g.prismY('stone', cx, cz, r, y1 - 0.15, y1, 8, { phase, top: false });
+  g.disc('stone', cx, y1, cz, r, 8, 1, phase, 1, rIn);                // bibir atas (cincin) — dulu tidak ada: celah tembus pandang
+  g.color(COL.andDark); g.prismY('stone', cx, cz, rIn, water, y1, 8, { phase, top: false, inward: true });   // dinding dalam bibir
+  g.color(0x2e4446); g.disc('paint', cx, water, cz, rIn, 8, 1, phase); // muka air gelap
   g.color(COL.teakDark);
-  for (const s of [-1, 1]) g.box('wood', cx + s * (r * 0.8) - 0.12, y1, cz - 0.12, cx + s * (r * 0.8) + 0.12, 3.6, cz + 0.12, { grain: 1 });
-  g.box('wood', cx - r * 0.85, 3.4, cz - 0.1, cx + r * 0.85, 3.6, cz + 0.1);
+  for (const q of P.posts) boxOf(g, 'wood', q, { grain: 1 });
+  boxOf(g, 'wood', P.bar);
   g.color(COL.teak); g.prismY('wood', cx, cz, 0.18, 2.2, 2.7, 8);
 };
 
 /** Altar persembahan pendopo: meja batu + sesaji (keranjang bunga) + lilin menyala. */
 EMIT.a_altar = (g, b) => {
-  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
-  g.color(COL.andDark); g.box('stone', x0, y0, z0, x1, y0 + 0.3, z1);
-  g.color(COL.and); g.box('stone', x0 + 0.15, y0 + 0.3, z0 + 0.15, x1 - 0.15, y1 - 0.5, z1 - 0.15);
-  g.color(COL.andLight); g.box('stone', x0, y1 - 0.5, z0, x1, y1 - 0.3, z1);
-  g.color(0xc8a464); g.box('weave', cx - 0.5, y1 - 0.3, cz - 0.5, cx + 0.5, y1 - 0.12, cz + 0.5);
-  for (const [dx, dz, c] of [[-0.25, -0.2, 0xf4f0e8], [0.2, -0.22, 0xe9572c], [-0.18, 0.24, 0xf2c23a], [0.24, 0.2, 0xd8346a]] as const) {
-    g.color(c); g.boxC('paint', cx + dx, y1 - 0.06, cz + dz, 0.22, 0.12, 0.22);
-  }
+  const [, , z0] = b.min, [, y1] = b.max, P = altarParts(b), { cx } = P;  // kaki, badan, papan, keranjang, bunga = collider
+  g.color(COL.andDark); boxOf(g, 'stone', P.base);
+  g.color(COL.and); boxOf(g, 'stone', P.body);
+  g.color(COL.andLight); boxOf(g, 'stone', P.slab);
+  g.color(0xc8a464); boxOf(g, 'weave', P.basket);
+  for (const f of P.flowers) { g.color(f.color); boxOf(g, 'paint', f.box); }
   for (const s of [-1, 1]) {
     g.color(0xf2ead6); g.prismY('paint', cx + s * 0.75, z0 + 0.35, 0.05, y1 - 0.3, y1 - 0.1, 6);
     g.color(COL.flame, 1.8); g.boxC('glow', cx + s * 0.75, y1 - 0.05, z0 + 0.35, 0.05, 0.1, 0.05);
@@ -449,28 +461,26 @@ EMIT.a_altar = (g, b) => {
 
 /** Genta perunggu di rangka jati (balai genta). */
 EMIT.a_bell = (g, b) => {
-  const [x0, y0] = b.min, [x1, y1] = b.max, cx = (x0 + x1) / 2, cz = (b.min[2] + b.max[2]) / 2;
-  g.color(COL.teakDark);
-  for (const s of [-1, 1]) {
-    g.box('wood', s < 0 ? x0 : x1 - 0.4, y0, cz - 0.25, s < 0 ? x0 + 0.4 : x1, y1 - 0.4, cz + 0.25, { grain: 1 });
-    g.color(COL.andDark); g.box('stone', s < 0 ? x0 : x1 - 0.5, y0, cz - 0.35, s < 0 ? x0 + 0.5 : x1, y0 + 0.4, cz + 0.35); g.color(COL.teakDark);
+  const P = bellParts(b), { cx, cz } = P;                             // rangka, balok, genta (lathe = hull), batang = collider
+  for (let i = 0; i < 2; i++) {
+    g.color(COL.teakDark); boxOf(g, 'wood', P.posts[i], { grain: 1 });
+    g.color(COL.andDark); boxOf(g, 'stone', P.feet[i]);
   }
-  g.box('wood', x0, y1 - 0.5, cz - 0.3, x1, y1, cz + 0.3);
-  g.color(COL.gold); g.box('gold', x0 + 0.4, y1 - 0.55, cz - 0.32, x1 - 0.4, y1 - 0.5, cz + 0.32);
-  // genta: lathe
-  const prof: [number, number][] = [[1.25, 1.18], [1.5, 1.12], [2.2, 0.98], [3.4, 0.9], [4.3, 0.86], [4.65, 0.6], [4.8, 0.2]];
-  g.color(COL.bronze); lathe(g, 'bronze', cx, cz, prof, 16, true);
-  g.color(COL.bronze, 0.6); g.box('bronze', cx - 0.08, 4.8, cz - 0.08, cx + 0.08, y1 - 0.5, cz + 0.08);
+  g.color(COL.teakDark); boxOf(g, 'wood', P.beam);
+  g.color(COL.gold); boxOf(g, 'gold', P.trim);
+  g.color(COL.bronze); lathe(g, 'bronze', cx, cz, P.prof, P.seg, true);
+  g.color(COL.bronze, 0.45); g.disc('bronze', cx, P.prof[0][0], cz, P.prof[0][1], P.seg, -1);   // mulut genta (dulu terbuka dari bawah)
+  g.color(COL.bronze, 0.6); boxOf(g, 'bronze', P.rod);
 };
 
 /** Pilar batu rebah (berukir) sepanjang Z + kepala pilar patah. */
 EMIT.a_pillar = (g, b) => {
-  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, cx = (x0 + x1) / 2, r = (x1 - x0) / 2;
+  const P = pillarParts(b);                                           // silinder segi-10 + kepala patah = collider
   g.color(COL.andMoss);
-  g.push(rotX90(cx, y0 + r, (z0 + z1) / 2));
-  g.prismY('stone', 0, 0, r, -(z1 - z0) / 2 + 1.1, (z1 - z0) / 2, 10, { smooth: true, bottom: true });
+  g.push(rotX90(P.cx, P.cy, P.zc));
+  g.prismY('stone', 0, 0, P.r, P.za - P.zc, P.zb - P.zc, P.n, { smooth: true, bottom: true });
   g.pop();
-  g.color(COL.and); g.box('stone', x0, y0, z0, x1, y1, z0 + 1.1);
+  g.color(COL.and); boxOf(g, 'stone', P.head);
 };
 
 /** Transform: sumbu Y lokal → sumbu Z dunia, pusat (x, y, z). */
@@ -507,10 +517,10 @@ EMIT.a_aling = (g, b) => {
 
 /** Tungku dupa perunggu di atas umpak batu (asap: partikel di build.ts). */
 EMIT.a_urn = (g, b) => {
-  const [x0, y0, z0] = b.min, [x1, , z1] = b.max, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, w = x1 - x0;
-  g.color(COL.andDark); g.box('stone', x0, y0, z0, x1, y0 + 0.9, z1);
+  const P = urnParts(b), { cx, cz, w } = P;                           // umpak + bejana (lathe = hull) = collider
+  g.color(COL.andDark); boxOf(g, 'stone', P.base);
   g.color(COL.bronze);
-  lathe(g, 'bronze', cx, cz, [[0.9, w * 0.22], [1.05, w * 0.42], [1.6, w * 0.48], [2.0, w * 0.4], [2.15, w * 0.44], [2.2, w * 0.3]], 12, true);
+  lathe(g, 'bronze', cx, cz, P.prof, P.seg, true);
   g.color(0x5a4a3a); g.disc('paint', cx, 2.18, cz, w * 0.3, 12, 1);
   g.color(0xff8040, 1.4); g.boxC('glow', cx, 2.22, cz, 0.3, 0.06, 0.3);
 };
@@ -551,6 +561,9 @@ function gableRoof(g: Geo, pts: number[]) {
   g.color(COL.teakDark);
   g.box('wood', a[0], a[1] - 0.3, a[2], c[0] + 0.25, a[1], c[2]);
   g.box('wood', b[0] - 0.25, b[1] - 0.3, b[2], d[0], b[1], d[2]);
+  // langit-langit lis (soffit) di bawah atap = muka bawah hull — dulu tidak ada: dari gang, lis 0.5 u yang menjorok tembus ke langit
+  const e = 0.005;
+  quadOut(g, 'wood', [a[0], a[1] - e, a[2]], [b[0], b[1] - e, b[2]], [d[0], d[1] - e, d[2]], [c[0], c[1] - e, c[2]], [0, -1, 0]);
 }
 
 /** Limas terpancung (rok / brunjung joglo): 4 lereng genteng + tutup atas; mahkota (mustaka) bila puncak runcing. */
@@ -597,10 +610,11 @@ export function emitHull(g: Geo, h: ArHull) {
 /** Stupa induk: lapik bertingkat (lis teratai), harmika, yasti + payung (chattra) — di dalam balok collider masing-masing. */
 EMIT.a_stupa = (g, b) => {
   const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, w = x1 - x0;
-  if (b.id === 'A_STUPA_1') {
-    g.color(COL.andDark); g.box('stone', x0, y0, z0, x1, y0 + 0.6, z1);
-    g.color(COL.and); g.box('stone', x0 + 0.3, y0 + 0.6, z0 + 0.3, x1 - 0.3, y0 + 1.5, z1 - 0.3);
-    g.color(COL.andLight); g.box('stone', x0 + 0.15, y0 + 1.5, z0 + 0.15, x1 - 0.15, y1, z1 - 0.15);
+  if (b.id === 'A_STUPA_1') {                                       // lapik berundak = collider
+    const [kaki, tengah, atas] = stupaParts(b)!.boxes;
+    g.color(COL.andDark); boxOf(g, 'stone', kaki);
+    g.color(COL.and); boxOf(g, 'stone', tengah);
+    g.color(COL.andLight); boxOf(g, 'stone', atas);
     reliefPanels(g, x0 + 0.3, x1 - 0.3, z0 + 0.3, z1 - 0.3, y0 + 0.65, y0 + 1.45, 0.2);
     return;
   }
@@ -609,28 +623,23 @@ EMIT.a_stupa = (g, b) => {
     g.color(COL.and); g.box('stone', x0 - 0.0, y0 + 0.3, z0, x1, y0 + 0.7, z1);
     return;
   }
-  g.color(COL.and);                                                 // yasti + chattra (payung bertumpuk) di dalam 0.8 u
-  g.prismY('stone', cx, cz, w * 0.35, y0, y1 - 0.4, 8, { rTop: w * 0.18 });
-  for (let i = 0; i < 3; i++) { const y = y0 + 0.6 + i * 1.0; g.color(COL.andLight); g.prismY('stone', cx, cz, w * 0.5 - i * 0.06, y, y + 0.18, 8); }
+  const [yasti, ...chattra] = stupaParts(b)!.prisms.slice(0, 4);    // yasti + chattra (payung bertumpuk) = collider; ratna di bawah
+  g.color(COL.and); prismOf(g, 'stone', yasti);
+  for (const p of chattra) { g.color(COL.andLight); prismOf(g, 'stone', p); }
   g.color(COL.gold); ratna(g, 'gold', cx, y1 - 0.4, cz, w * 0.5, 0.4);
 };
 /** Lapik stupa kecil 3 × 3 (genta = hull kisi). */
 EMIT.a_stupaS = (g, b) => {
-  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max;
-  g.color(COL.andDark); g.box('stone', x0, y0, z0, x1, y0 + 0.4, z1);
-  g.color(COL.and); g.box('stone', x0 + 0.1, y0 + 0.4, z0 + 0.1, x1 - 0.1, y1, z1 - 0.1);
+  const [kaki, badan] = stupaSParts(b);                               // = collider
+  g.color(COL.andDark); boxOf(g, 'stone', kaki);
+  g.color(COL.and); boxOf(g, 'stone', badan);
 };
 
 /** Reruntuhan: tembok batu lumutan, tepi atas gompal sedikit (di dalam tapak). */
 EMIT.a_ruin = (g, b) => {
-  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, rng = makeRng(hashStr(b.id));
-  g.color(COL.andMoss); g.box('stone', x0, y0, z0, x1, y1 - 0.35, z1, { sub: 2 });
-  const alongZ = z1 - z0 > x1 - x0, L = alongZ ? z1 - z0 : x1 - x0, n = Math.max(2, Math.round(L / 1.1));
-  for (let i = 0; i < n; i++) {
-    const a = (alongZ ? z0 : x0) + (i / n) * L, c = a + L / n, hh = y1 - 0.35 * rng();
-    g.color(i % 2 ? COL.andMoss : COL.andDark);
-    if (alongZ) g.box('stone', x0, y1 - 0.35, a, x1, hh, c); else g.box('stone', a, y1 - 0.35, z0, c, hh, z1);
-  }
+  const P = ruinParts(b);                                             // badan + ruas gompal (tinggi acak per id) = collider
+  g.color(COL.andMoss); boxOf(g, 'stone', P.body, { sub: 2 });
+  P.segs.forEach((q, i) => { g.color(i % 2 ? COL.andMoss : COL.andDark); boxOf(g, 'stone', q); });
 };
 EMIT.a_ruinT = (g, b) => {
   const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max;
@@ -639,22 +648,15 @@ EMIT.a_ruinT = (g, b) => {
   if (b.id.endsWith('_1')) reliefPanels(g, x0, x1, z0, z1, y0 + 1.6, y0 + 2.8, 0.6, b.min[0] < -50 ? 'nse' : 'nsw');
 };
 
-/** Batu besar: 2–3 blok bersudut terpotong (chamfer) menyatu di dalam tapak. */
+/** Batu besar: 2 blok bersudut terpotong (chamfer) menyatu di dalam tapak — bentuk = collider (layout.rockParts). */
 EMIT.a_rock = (g, b) => {
-  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, rng = makeRng(hashStr(b.id));
-  g.color(0xa39c90);
-  chamferBox(g, 'rock', x0, y0, z0, x1, y1 - (y1 - y0) * 0.25, z1, 0.45);
-  g.color(0x9a948a);
-  const ix = (x1 - x0) * (0.12 + rng() * 0.12), iz = (z1 - z0) * (0.12 + rng() * 0.12);
-  chamferBox(g, 'rock', x0 + ix, y1 - (y1 - y0) * 0.3, z0 + iz, x1 - ix * 0.6, y1, z1 - iz * 0.8, 0.35);
+  const [lo, hi] = rockParts(b);
+  g.color(0xa39c90); chamferBox(g, 'rock', lo);
+  g.color(0x9a948a); chamferBox(g, 'rock', hi);
 };
-function chamferBox(g: Geo, k: K, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, c: number) {
-  const cc = Math.min(c, (x1 - x0) / 3, (z1 - z0) / 3, (y1 - y0) / 3);
-  // badan oktagonal (sudut tegak terpotong) + tepi atas miring
-  const ring = (y: number, ins: number): V3[] => [
-    [x0 + cc + ins, y, z0 + ins], [x1 - cc - ins, y, z0 + ins], [x1 - ins, y, z0 + cc + ins], [x1 - ins, y, z1 - cc - ins],
-    [x1 - cc - ins, y, z1 - ins], [x0 + cc + ins, y, z1 - ins], [x0 + ins, y, z1 - cc - ins], [x0 + ins, y, z0 + cc + ins]];
-  const A = ring(y0, 0), B = ring(y1 - cc, 0), C = ring(y1, cc);
+function chamferBox(g: Geo, k: K, p: ChamferPart) {
+  // badan oktagonal (sudut tegak terpotong) + tepi atas miring — cincin yang SAMA dengan hull collider (layout.chamferRings)
+  const { A, B, C } = chamferRings(p), y1 = p.y1;
   for (let i = 0; i < 8; i++) {
     const j = (i + 1) % 8;
     g.quad(k, A[j], A[i], B[i], B[j]);

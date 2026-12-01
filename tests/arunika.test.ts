@@ -7,8 +7,14 @@ import { NavGraph } from '../src/world/NavGraph';
 import { distToBoxXZ, stairFrame, stairHeightAt, type Box } from '../src/world/MapData';
 import {
   AR_BARRIERS, AR_BOUNDS, AR_BOXES, AR_ENV_PROBE, AR_HULLS, AR_MENU_CAM, AR_PRACTICE, AR_SITES, AR_SPAWNS, AR_STAIRS, AR_WATER, arSurfaceAt,
-  arZoneName,
+  arColShape, arZoneName, treeTrunk,
 } from '../src/world/maps/arunika/layout';
+import { emitArchitecture } from '../src/world/maps/arunika/visual/emit';
+import { emitGround } from '../src/world/maps/arunika/visual/nature';
+import * as THREE from 'three';
+import { Geo } from '../src/world/maps/steelyard/visual/geo';
+import { emitTrees } from '../src/world/maps/arunika/visual/nature';
+import { QUERY } from '../src/physics/groups';
 import { AR_LANES, AR_NAV } from '../src/world/maps/arunika/nav';
 import { arunikaColliders } from '../src/world/maps/arunika/colliders';
 import { removeColliders } from '../src/world/maps/shared';
@@ -293,6 +299,200 @@ describe('Candi Arunika — area, permukaan, latihan', () => {
     expect(physics.world.colliders.len()).toBe(n + extra.length);
     removeColliders(extra);
     expect(physics.world.colliders.len()).toBe(n);
-    expect(cols.length).toBe(AR_BOXES.length + AR_STAIRS.length + AR_HULLS.length + AR_BARRIERS.length);
+    // bentuk khusus (arColShape) mengganti 1 balok dengan balok/hull sebanyak bagiannya
+    const shapeExtra = AR_BOXES.reduce((n, b) => { const sh = arColShape(b); return n + (sh ? sh.boxes.length + sh.hulls.length - 1 : 0); }, 0);
+    expect(cols.length).toBe(AR_BOXES.length + shapeExtra + AR_STAIRS.length + AR_HULLS.length + AR_BARRIERS.length);
+  });
+});
+
+describe('Candi Arunika — pohon: collider = batang visual', () => {
+  // laporan pengguna 2026-12-01 (Pasar Desa): menembak di samping batang beringin tertahan "lapisan bening" — dulu collider = kotak penuh
+  // tapak (beringin 3–6 u, kamboja 1.2 × 8) padahal batang visual jauh lebih ramping
+  const TREES = AR_BOXES.filter(b => b.style === 'a_trunk');
+  let BARK: THREE.Mesh | null = null;
+  const bark = () => {
+    if (BARK) return BARK;
+    const g = new Geo();
+    emitTrees(g, AR_BOXES);
+    BARK = new THREE.Mesh(g.geometry('bark')!, new THREE.MeshBasicMaterial({ side: THREE.FrontSide }));
+    BARK.updateMatrixWorld(true);
+    return BARK;
+  };
+  const rc = new THREE.Raycaster();
+  /** Jarak permukaan kulit kayu TERLIHAT (muka depan) & collider Rapier sepanjang sinar. */
+  const pair = (o: THREE.Vector3, d: THREE.Vector3, max: number) => {
+    rc.set(o, d); rc.near = 0; rc.far = max;
+    const h = rc.intersectObject(bark(), false)[0];
+    const c = physics.raycastNormal(o, d, max, QUERY.LOS);
+    return { vis: h ? h.distance : Infinity, col: c ? c.timeOfImpact : Infinity };
+  };
+  it('8 pohon jalur: 6 beringin + 2 kamboja, batang di dalam tapak balok data', () => {
+    expect(TREES.length).toBe(8);
+    expect(TREES.filter(b => treeTrunk(b).banyan).length).toBe(6);
+    for (const b of TREES) {
+      const t = treeTrunk(b);
+      expect(t.r0, b.id).toBeLessThanOrEqual(Math.min(b.max[0] - b.min[0], b.max[2] - b.min[2]) / 2);
+      expect(t.y1, b.id).toBeLessThanOrEqual(b.max[1]);
+    }
+  });
+  it('dari 12 arah × 4 tinggi: permukaan visual = collider (akar/banir boleh menonjol ≤ 0.55 u, tidak pernah di belakang collider)', () => {
+    let n = 0;
+    for (const b of TREES) {
+      const t = treeTrunk(b);
+      for (let k = 0; k < 12; k++) for (const h of [0.8, 2, 3, 4.4]) {
+        if (h > t.y1 - 0.1) continue;
+        const a = (k / 12) * Math.PI * 2 + 0.13, dir = new THREE.Vector3(-Math.cos(a), 0, -Math.sin(a));
+        const o = new THREE.Vector3(t.cx + Math.cos(a) * (t.r0 + 3), t.y0 + h, t.cz + Math.sin(a) * (t.r0 + 3));
+        const r = pair(o, dir, 8);
+        if (r.col < 3 - 0.05 || r.col > 3 + t.r0) continue;            // benda lain menghalangi lebih dulu
+        n++;
+        expect(r.vis - r.col, `${b.id} arah ${k} tinggi ${h}: visual di belakang collider`).toBeLessThan(0.05);
+        expect(r.col - r.vis, `${b.id} arah ${k} tinggi ${h}: hiasan terlalu menonjol`).toBeLessThan(0.55);
+      }
+    }
+    expect(n).toBeGreaterThan(250);
+  });
+  it('sudut kotak tapak beringin & kolom di atas batang kamboja kini lowong (dulu "lapisan bening")', () => {
+    for (const b of TREES) {
+      const t = treeTrunk(b), hw = Math.min(b.max[0] - b.min[0], b.max[2] - b.min[2]) / 2;
+      if (t.banyan) {
+        // sinar menyilang sudut kotak tapak: lewat di luar batang (1.2 × setengah lebar dari sumbu), di dalam kotak lama (sudut √2)
+        for (const [sx, sz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) for (const h of [1.5, 3.5]) {
+          const ux = sx / Math.SQRT2, uz = sz / Math.SQRT2, px = -uz, pz = ux, R = 1.2 * hw;
+          const o = new THREE.Vector3(t.cx + ux * R + px * 3, t.y0 + h, t.cz + uz * R + pz * 3);
+          const c = physics.raycast(o, { x: -px, y: 0, z: -pz }, 6, QUERY.LOS);
+          expect(c, `${b.id} sudut ${sx},${sz} tinggi ${h}`).toBe(-1);
+        }
+      } else {
+        // di atas batang kamboja (Y 5…8): dahan & daun saja, tanpa collider
+        for (const h of [5.6, 6.6, 7.6]) {
+          const o = new THREE.Vector3(t.cx - 3, h, t.cz);
+          const c = physics.raycast(o, { x: 1, y: 0, z: 0 }, 6, QUERY.LOS);
+          expect(c, `${b.id} tinggi ${h}`).toBe(-1);
+        }
+      }
+    }
+  });
+});
+
+describe('Candi Arunika — properti: collider = visual (sinar muka depan vs Rapier)', () => {
+  // sapuan konsistensi kedalaman 2026-12-01: dulu SEMUA properti = kotak penuh tapak padahal visualnya bulat / berlubang / menyempit
+  const STYLES = ['a_trunk', 'a_rock', 'a_column', 'a_lantern', 'a_well', 'a_cart', 'a_statue', 'a_bell', 'a_urn', 'a_altar', 'a_pillar',
+    'a_bentar', 'a_ruin', 'a_stupaS', 'a_stupa', 'a_stall', 'a_wall', 'a_balus', 'a_temple', 'a_shrine'];
+  const SKIP = new Set(['leafB', 'leafK', 'leafP', 'grass', 'water', 'lattice']);
+  // segitiga visual (muka depan, urutan titik asli) → mesh LOKAL per balok (±0.6 u) agar raycast cepat
+  let TRI: Float32Array | null = null;
+  const tris = () => {
+    if (TRI) return TRI;
+    const g = new Geo(), out: number[] = [];
+    emitGround(g, AR_BOXES); emitArchitecture(g, AR_BOXES); emitTrees(g, AR_BOXES);
+    for (const k of g.keys()) {
+      if (SKIP.has(k)) continue;
+      const geo = g.geometry(k)!, pos = geo.attributes.position, idx = geo.index!;
+      for (let t = 0; t < idx.count; t++) { const i = idx.getX(t); out.push(pos.getX(i), pos.getY(i), pos.getZ(i)); }
+    }
+    return (TRI = new Float32Array(out));
+  };
+  const mat = new THREE.MeshBasicMaterial({ side: THREE.FrontSide });
+  const localMesh = (b: { min: number[]; max: number[] }, m = 0.6) => {
+    const T = tris(), out: number[] = [];
+    for (let t = 0; t < T.length; t += 9) {
+      let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+      for (let v = 0; v < 3; v++) for (let a = 0; a < 3; a++) { const c = T[t + v * 3 + a]; lo[a] = Math.min(lo[a], c); hi[a] = Math.max(hi[a], c); }
+      if (hi[0] < b.min[0] - m || lo[0] > b.max[0] + m || hi[1] < b.min[1] - m || lo[1] > b.max[1] + m || hi[2] < b.min[2] - m || lo[2] > b.max[2] + m) continue;
+      for (let q = 0; q < 9; q++) out.push(T[t + q]);
+    }
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(out, 3));
+    const mesh = new THREE.Mesh(geo, mat); mesh.updateMatrixWorld(true);
+    return mesh;
+  };
+  let LOCAL: THREE.Mesh | null = null;
+  const rc = new THREE.Raycaster();
+  const pair = (o: THREE.Vector3, d: THREE.Vector3, max: number) => {
+    rc.set(o, d); rc.near = 0; rc.far = max;
+    const h = rc.intersectObject(LOCAL!, false)[0];
+    const c = physics.raycastNormal(o, d, max, QUERY.LOS);
+    return { vis: h ? h.distance : Infinity, col: c ? c.timeOfImpact : Infinity, cos: c ? Math.abs(c.normal.x * d.x + c.normal.y * d.y + c.normal.z * d.z) : 1 };
+  };
+  it('tiap balok properti: sinar dari 4 sisi + atas — permukaan terlihat tidak pernah > 0.12 u di belakang collider', () => {
+    // SEMUA balok bergaya properti (bukan hanya yang punya bentuk khusus): kotak penuh yang dikembalikan pun ikut diperiksa
+    const boxes = AR_BOXES.filter(b => STYLES.includes(b.style));
+    expect(boxes.length).toBeGreaterThan(60);
+    const bad: string[] = [];
+    let n = 0;
+    for (const b of boxes) {
+      LOCAL = localMesh(b);
+      const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, D = 1.5;
+      // pecahan digeser dari kelipatan sederhana: sinar tepat di tepi/puncak bentuk = artefak sampel, bukan lubang
+      for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) {
+        const u = (i + 0.37) / 8, v = (j + 0.29) / 8, y = y0 + v * (y1 - y0), x = x0 + u * (x1 - x0), z = z0 + u * (z1 - z0);
+        const rays: [THREE.Vector3, THREE.Vector3][] = [
+          [new THREE.Vector3(x0 - D, y, z), new THREE.Vector3(1, 0, 0)], [new THREE.Vector3(x1 + D, y, z), new THREE.Vector3(-1, 0, 0)],
+          [new THREE.Vector3(x, y, z0 - D), new THREE.Vector3(0, 0, 1)], [new THREE.Vector3(x, y, z1 + D), new THREE.Vector3(0, 0, -1)],
+          [new THREE.Vector3(x, y1 + D, z0 + v * (z1 - z0)), new THREE.Vector3(0, -1, 0)],
+        ];
+        for (const [o, d] of rays) {
+          const span = Math.abs(d.x) * (x1 - x0) + Math.abs(d.y) * (y1 - y0) + Math.abs(d.z) * (z1 - z0);
+          const r = pair(o, d, D + span + 0.05);
+          if (r.col < 0.02) continue;                                   // titik asal di dalam benda lain
+          if (r.col === Infinity) continue;                              // lewat celah / di samping bentuk = lowong (benar)
+          // hanya collider MILIK target: titik sedikit di balik titik kena harus di dalam balok target (bukan tebing/benda di baliknya)
+          const inT = (dist: number) => { const q = o.clone().addScaledVector(d, dist + 0.02); return q.x > x0 && q.x < x1 && q.y > y0 && q.y < y1 && q.z > z0 && q.z < z1; };
+          if (!inT(r.col)) continue;
+          // sinar menyerempet tepi/siluet bentuk = artefak sampel: 4 sinar tetangga ±0.03 u harus sepakat kena target
+          const s1 = Math.abs(d.y) > 0.5 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0), s2 = new THREE.Vector3().crossVectors(d, s1);
+          let edge = false;
+          for (const off of [s1, s1.clone().negate(), s2, s2.clone().negate()]) {
+            const c2 = physics.raycast(o.clone().addScaledVector(off, 0.03), d, D + span + 0.05, QUERY.LOS);
+            if (c2 < 0 || !inT(c2) || Math.abs(c2 - r.col) > 0.25) { edge = true; break; }
+          }
+          if (edge) continue;
+          n++;
+          // permukaan terlihat di belakang muka collider (tegak lurus) = udara padat / muka hilang
+          if ((r.vis - r.col) * r.cos > 0.12) bad.push(`${b.id} (${b.style}) dari ${o.toArray().map(q => q.toFixed(2))} arah ${d.toArray()}: collider ${r.col.toFixed(2)} visual ${r.vis.toFixed(2)}`);
+        }
+      }
+    }
+    expect(n).toBeGreaterThan(5000);
+    expect(bad.slice(0, 10)).toEqual([]);
+  }, 120000);
+  it('tanah tergambar di sudut tapak pohon & batu (dulu petak di bawah balok besar dilewati → lubang ke bawah tanah)', () => {
+    for (const b of AR_BOXES.filter(q => (q.style === 'a_trunk' || q.style === 'a_rock') && q.min[1] < 0.01)) {
+      LOCAL = localMesh(b, 3);
+      for (const [x, z] of [[b.min[0] + 0.08, b.min[2] + 0.08], [b.max[0] - 0.08, b.min[2] + 0.08], [b.min[0] + 0.08, b.max[2] - 0.08], [b.max[0] - 0.08, b.max[2] - 0.08]]) {
+        const r = pair(new THREE.Vector3(x, 30, z), new THREE.Vector3(0, -1, 0), 40);
+        expect(r.vis, `${b.id} sudut ${x},${z}`).toBeLessThan(30.01);
+      }
+    }
+  });
+  it('atap pelana rumah desa: lis yang menjorok tertutup dari bawah (soffit = muka bawah hull)', () => {
+    let n = 0;
+    for (const h of AR_HULLS.filter(q => q.style === 'a_house')) {
+      const xs = h.pts.filter((_, i) => i % 3 === 0), ys = h.pts.filter((_, i) => i % 3 === 1), zs = h.pts.filter((_, i) => i % 3 === 2);
+      const x0 = Math.min(...xs), x1 = Math.max(...xs), yE = Math.min(...ys), z0 = Math.min(...zs), z1 = Math.max(...zs);
+      LOCAL = localMesh({ min: [x0, yE - 1, z0], max: [x1, yE + 1, z1] });
+      // celah di antara balok lis kayu (0.25 u) & tembok rumah (lis menjorok 0.5 u): dulu langit terlihat dari gang
+      for (const x of [x0 + 0.38, x1 - 0.38]) for (const t of [0.3, 0.5, 0.7]) {
+        const o = new THREE.Vector3(x, yE - 2, z0 + t * (z1 - z0)), r = pair(o, new THREE.Vector3(0, 1, 0), 4);
+        if (r.col < 0.02) continue;                                     // sisi yang menempel tembok kompleks (tak terlihat dari bawah)
+        n++;
+        expect(r.col, `${h.id} collider`).toBeCloseTo(2, 1);
+        expect(Math.abs(r.vis - r.col), `${h.id} soffit ${x}`).toBeLessThan(0.05);
+      }
+    }
+    expect(n).toBeGreaterThanOrEqual(12);
+  });
+  it('lis genteng puncak tembok (roofCap) & atap rumah: tidak tembus dari bawah/samping', () => {
+    for (const b of AR_BOXES.filter(q => q.style === 'a_wall' && arColShape(q))) {
+      LOCAL = localMesh(b);
+      const [x0, , z0] = b.min, [x1, y1, z1] = b.max, alongZ = z1 - z0 >= x1 - x0;
+      // sinar mendatar tepat di bawah bubungan, sejajar sumbu pendek (melintasi lereng lis): kena lereng (visual & collider sama)
+      const y = y1 - 0.12, mid = alongZ ? (z0 + z1) / 2 : (x0 + x1) / 2;
+      const o = alongZ ? new THREE.Vector3(x0 - 2, y, mid) : new THREE.Vector3(mid, y, z0 - 2), d = alongZ ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 0, 1);
+      const L = 2 + (alongZ ? x1 - x0 : z1 - z0), r = pair(o, d, L);
+      if (r.col < 0.02) continue;                                       // titik asal di dalam balok tetangga (ambang gerbang)
+      expect(r.col, `${b.id} collider`).toBeLessThan(L);
+      expect(Math.abs(r.vis - r.col), `${b.id} lis`).toBeLessThan(0.05);
+    }
   });
 });

@@ -277,7 +277,9 @@ export const XCFG = {
   // ekspansi senjata (dokumen pengguna, bukan GDD): reload per selongsong (shotgun) & kokang pompa/bolt setelah tiap tembakan.
   // shellStart = jeda sebelum selongsong pertama; menembak saat reload selongsong → reload berhenti, tembakan setelah shellInterrupt.
   // Kokang: animasi mulai cycleDelay s setelah tembakan, selesai cycleTail s sebelum tembakan berikutnya boleh (60/rpm).
-  weapons: { shellStart: 0.35, shellInterrupt: 0.12, cycleDelay: 0.12, cycleTail: 0.16, slideTime: 0.09 },
+  // pressBuffer: klik kiri dicatat selalu & tembakan pertama keluar begitu boleh walau tombol sudah dilepas, selama ≤ ini (s) sejak klik
+  // — klik cepat di antara dua frame / sebelum jeda tembak habis / saat angkat senjata dulu "dimakan" (laporan pemain 2026-12-01)
+  weapons: { shellStart: 0.35, shellInterrupt: 0.12, cycleDelay: 0.12, cycleTail: 0.16, slideTime: 0.09, pressBuffer: 0.2 },
     // G = buang senjata utama; hanya tim sendiri yang bisa mengambil/menukar (E). Benda fisik grup DEBRIS (tidak menahan peluru/karakter).
   drop: { throwSpeed: 5.0, throwUp: 2.5, inheritVel: 0.5, pickupRange: 2.8, pickupDyMin: -1.5, pickupDyMax: 4.5,
     lifetime: 60, max: 6, density: 1.2, friction: 0.8, restitution: 0.15, linDamp: 0.3, angDamp: 0.8, toastTime: 1.6 },

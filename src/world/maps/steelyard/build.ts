@@ -10,10 +10,11 @@ import { XCFG } from '../../../config/extraConfig';
 import { gfxOf, isHigh } from '../../../config/presets';
 import { LightField, bakedMaterial } from '../../LightBake';
 import { distToBoxXZ, type Box } from '../../MapData';
-import type { RAPIER } from '../../../physics/Physics';
+import { RAPIER, physics } from '../../../physics/Physics';
+import { GROUPS } from '../../../physics/groups';
 import { addBoxColliders, cuboidCollider, disposeTree, removeColliders } from '../shared';
 import type { Atmosphere, BuiltMap } from '../types';
-import { SY, SY_BOXES } from './layout';
+import { SY, SY_BOXES, syPropHulls } from './layout';
 import { Geo, TRY, hashStr, shadeHex } from './visual/geo';
 import { chainInject, makeMaterials, type MatKey } from './visual/materials';
 import { emitContainer, emitContainerProxy } from './visual/containers';
@@ -182,7 +183,15 @@ export function buildSteelYard(scene: THREE.Scene, preset: Preset, presetName: P
  *  gudang: Foot.col) — peluru/granat yang lewat di atas pagar berhenti & memercik di sana (bukan menembus). Latar tidak masuk
  *  SY_BOXES (bake/nav/radar). Dilepas di dispose() lewat removeColliders (tests/steelyard: jumlah collider kembali ke awal). */
 export function syColliders(boxes: readonly Box[], backFeet: readonly Foot[]): RAPIER.Collider[] {
-  const cols: RAPIER.Collider[] = addBoxColliders(boxes);
+  // prop bulat / miring: collider = visual (layout.syPropHulls), balok datanya tidak dipasang ke Rapier
+  const shaped = new Map<string, number[][]>();
+  for (const p of SY.props) { const h = syPropHulls(p); if (h) shaped.set(p.id, h); }
+  const cols: RAPIER.Collider[] = addBoxColliders(boxes.filter(b => !shaped.has(b.id.split(':')[0])));
+  for (const [id, hulls] of shaped) for (const pts of hulls) {
+    const d = RAPIER.ColliderDesc.convexHull(new Float32Array(pts));
+    if (!d) throw new Error(`[steelyard] hull gagal: ${id}`);
+    cols.push(physics.world.createCollider(d.setCollisionGroups(GROUPS.STATIC)));
+  }
   for (const f of backFeet) if (f.col) cols.push(cuboidCollider([f.cx - f.hx, 0, f.cz - f.hz], [f.cx + f.hx, f.h, f.cz + f.hz], f.rot));
   return cols;
 }

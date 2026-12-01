@@ -8,8 +8,8 @@ import type { Geo, V3 } from '../../steelyard/visual/geo';
 import { hashStr } from '../../steelyard/visual/geo';
 import { makeRng, type Rng } from '../../../../core/Rng';
 import { vnoise } from '../../steelyard/visual/textures';
-import { AR_BOUNDS, AR_PALMS, AR_WATER } from '../layout';
-import { COL } from './emit';
+import { AR_BOUNDS, AR_PALMS, AR_WATER, treeTrunk } from '../layout';
+import { COL, triOut } from './emit';
 import type { ArMat } from './materials';
 
 type K = ArMat;
@@ -56,8 +56,11 @@ function mix(a: number, b: number, t: number): number {
 }
 
 /** Petak tanah 2 × 2 u di area main (petak tertutup penuh balok padat besar dilewati). */
+/** Gaya balok yang visualnya MENUTUP seluruh tapak di tanah (petak tanah di bawahnya boleh dilewati). Pohon & batu tidak: batang segi-12 /
+ *  sudut terpotong → petak sudut tapak dulu tidak digambar = lubang ke bawah tanah. */
+const SOLID_FOOT = new Set(['a_cliff', 'a_wall', 'a_aling', 'a_house', 'a_terrace', 'a_ruin', 'a_ruinT', 'a_temple', 'a_shrine', 'a_tower', 'a_bentar', 'a_plinth']);
 export function emitGround(g: Geo, boxes: readonly Box[]) {
-  const solid = boxes.filter(b => b.style !== 'hidden' && b.style !== 'a_ground' && b.min[1] <= 0.01 && b.max[1] >= 3 &&
+  const solid = boxes.filter(b => SOLID_FOOT.has(b.style) && b.min[1] <= 0.01 && b.max[1] >= 3 &&
     (b.max[0] - b.min[0]) * (b.max[2] - b.min[2]) >= 16);
   const covered = (x0: number, z0: number, x1: number, z1: number) =>
     solid.some(b => b.min[0] <= x0 && b.max[0] >= x1 && b.min[2] <= z0 && b.max[2] >= z1);
@@ -188,23 +191,30 @@ function crown(g: Geo, k: K, c: V3, rx: number, ry: number, rz: number, n: numbe
     card(g, k, p, s * (0.8 + rng() * 0.5), rng, c);
   }
 }
-/** Beringin: batang utama + akar napas (tiang-tiang menyatu) di DALAM tapak collider, dahan menyebar di atas kepala, tajuk lebar,
- *  akar gantung pendek. */
+/** Beringin: batang segi-12 meruncing yang mengisi tapak = COLLIDER (layout.treeTrunk; dulu batang ±0.62 × setengah lebar di dalam
+ *  kotak collider penuh → "lapisan bening" di samping batang), akar napas menyatu di permukaannya (menonjol ≤ 0.25 u), akar banir rendah
+ *  di kaki (menonjol ≤ 0.5 u, ≤ 1.4 tinggi), dahan menyebar di atas kepala, tajuk lebar, akar gantung pendek. */
 export function banyan(g: Geo, b: Box) {
-  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, rng = makeRng(hashStr(b.id)), cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
-  const hw = (x1 - x0) / 2, hd = (z1 - z0) / 2;
+  const [x0, , z0] = b.min, [x1, , z1] = b.max, rng = makeRng(hashStr(b.id));
+  const t = treeTrunk(b), { cx, cz, y0, y1 } = t, hw = (x1 - x0) / 2, hd = (z1 - z0) / 2;
   g.color(0x9a9282);
-  g.prismY('bark', cx, cz, Math.min(hw, hd) * 0.62, y0, y1, 10, { smooth: true, rTop: Math.min(hw, hd) * 0.5, uvScale: 1, vScale: 1 });
-  for (let i = 0; i < 9; i++) {                                   // akar napas (di dalam tapak)
-    const r = 0.22 + rng() * 0.35, px = cx + (rng() * 2 - 1) * (hw - r - 0.05), pz = cz + (rng() * 2 - 1) * (hd - r - 0.05);
+  g.prismY('bark', cx, cz, t.r0, y0, y1, t.sides, { smooth: true, rTop: t.r1, uvScale: 1, vScale: 1 });
+  const ap0 = t.r0 * Math.cos(Math.PI / t.sides), ap1 = t.r1 * Math.cos(Math.PI / t.sides);   // apotema bawah/atas (bidang terdekat)
+  const nRoot = 10 + Math.round(t.r0 * 1.5);
+  for (let i = 0; i < nRoot; i++) {                               // akar napas menyatu: menempel permukaan, ujung atas terbenam
+    const a = ((i + 0.5) / nRoot) * Math.PI * 2 + (rng() - 0.5) * 0.25, r = 0.2 + rng() * 0.2, c = Math.cos(a), s = Math.sin(a);
+    const yTop = y1 - 0.6 - rng() * 2.4, rb = ap0 - r * 0.45, rt = ap0 + (ap1 - ap0) * ((yTop - y0) / (y1 - y0)) - r * 1.2;
     g.color(0x8f8676, 0.9 + rng() * 0.2);
-    g.prismY('bark', px, pz, r, y0, y1, 6, { smooth: true, top: false, uvScale: 1, vScale: 1 });
+    limb(g, 'bark', [cx + c * rb, y0, cz + s * rb], [cx + c * rt, yTop, cz + s * rt], r, r * 0.75);
   }
   g.color(0x928a7a);
-  for (let i = 0; i < 4; i++) {                                   // akar banir di kaki
-    const a = i * Math.PI / 2 + rng() * 0.4, ex = Math.cos(a) * (hw - 0.1), ez = Math.sin(a) * (hd - 0.1);
-    g.tri('bark', [cx + ex, y0, cz + ez], [cx + ex * 0.2 - ez * 0.25, y0, cz + ez * 0.2 + ex * 0.25], [cx + ex * 0.1, y0 + 2.4, cz + ez * 0.1]);
-    g.tri('bark', [cx + ex * 0.2 + ez * 0.25, y0, cz + ez * 0.2 - ex * 0.25], [cx + ex, y0, cz + ez], [cx + ex * 0.1, y0 + 2.4, cz + ez * 0.1]);
+  for (let i = 0; i < 5; i++) {                                   // akar banir rendah di kaki (baji: ujung di tanah, pangkal di batang)
+    const a = (i / 5) * Math.PI * 2 + rng() * 0.6, c = Math.cos(a), s = Math.sin(a), tx = -s, tz = c;
+    const rIn = ap0 * 0.92, rOut = t.r0 + 0.3 + rng() * 0.2, h = 0.9 + rng() * 0.5, w = 0.16 + rng() * 0.08;
+    const tip: V3 = [cx + c * rOut, y0, cz + s * rOut], top: V3 = [cx + c * rIn, y0 + h, cz + s * rIn];
+    const bl: V3 = [cx + c * rIn - tx * w, y0, cz + s * rIn - tz * w], br: V3 = [cx + c * rIn + tx * w, y0, cz + s * rIn + tz * w];
+    triOut(g, 'bark', tip, bl, top, [-tx + c * 0.3, 0.3, -tz + s * 0.3]);
+    triOut(g, 'bark', tip, top, br, [tx + c * 0.3, 0.3, tz + s * 0.3]);
   }
   // dahan
   const top = y1, spread = 6 + hw * 1.2, tips: V3[] = [];
@@ -216,26 +226,27 @@ export function banyan(g: Geo, b: Box) {
     tips.push(tip);
     // akar gantung pendek dari dahan (berakhir ≥ 5.6 di atas tanah)
     for (let j = 0; j < 3; j++) {
-      const t = 0.35 + rng() * 0.55, p: V3 = [cx + (tip[0] - cx) * t, top - 1.5 + (tip[1] - top + 1.5) * t, cz + (tip[2] - cz) * t];
+      const u = 0.35 + rng() * 0.55, p: V3 = [cx + (tip[0] - cx) * u, top - 1.5 + (tip[1] - top + 1.5) * u, cz + (tip[2] - cz) * u];
       g.color(0x7c7464);
       limb(g, 'bark', p, [p[0], Math.max(5.8, p[1] - 2 - rng() * 2.5), p[2]], 0.06, 0.03);
     }
   }
   crown(g, 'leafB', [cx, top + 4, cz], spread + 1.5, 4.2, spread + 1.5, 70 + Math.round(hw * 10), 3.6, rng, 0xa6c486);
-  for (const t of tips) crown(g, 'leafB', t, 2.6, 1.6, 2.6, 9, 3.0, rng, 0x9cba7c);
+  for (const tip of tips) crown(g, 'leafB', tip, 2.6, 1.6, 2.6, 9, 3.0, rng, 0x9cba7c);
 }
-/** Kamboja: batang meliuk bercabang di atas kepala, gerombol daun lebar + bunga putih di ujung dahan. */
+/** Kamboja: batang = COLLIDER sampai Y 5 (layout.treeTrunk; dulu kolom collider 1.2 × 8 tak terlihat di atas batang), lalu batang meliuk
+ *  bercabang di atas kepala (tanpa collider), gerombol daun lebar + bunga putih di ujung dahan. */
 export function kamboja(g: Geo, b: Box) {
-  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, rng = makeRng(hashStr(b.id)), cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, r = (x1 - x0) * 0.4;
+  const y1 = b.max[1], rng = makeRng(hashStr(b.id)), t = treeTrunk(b), { cx, cz } = t, r = t.r0;
   g.color(0x9d958a);
-  g.prismY('bark', cx, cz, r, y0, 5, 8, { smooth: true, rTop: r * 0.8, top: false, uvScale: 1, vScale: 1 });
+  g.prismY('bark', cx, cz, t.r0, t.y0, t.y1, t.sides, { smooth: true, rTop: t.r1, uvScale: 1, vScale: 1 });   // + tutup atas
   const tips: V3[] = [];
   for (let i = 0; i < 4; i++) {
     const a = i * Math.PI / 2 + rng() * 0.6, L = 1.6 + rng() * 1.4, tip: V3 = [cx + Math.cos(a) * L, y1 - 0.5 + rng() * 1.2, cz + Math.sin(a) * L];
     limb(g, 'bark', [cx, 4.6, cz], tip, r * 0.6, 0.1);
     tips.push(tip);
   }
-  for (const t of tips) crown(g, 'leafK', t, 1.5, 0.9, 1.5, 8, 2.2, rng, 0xa6c080);
+  for (const tip of tips) crown(g, 'leafK', tip, 1.5, 0.9, 1.5, 8, 2.2, rng, 0xa6c080);
 }
 /** Kelapa (latar): batang melengkung + pelepah menjuntai. */
 function palm(g: Geo, x: number, z: number, h: number, rng: Rng) {

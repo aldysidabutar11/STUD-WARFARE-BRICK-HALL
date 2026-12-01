@@ -6,7 +6,7 @@
 // Bingkai lokal = layout.ts: pusat (x, z) di tanah, rotY; X lokal = panjang (mobil: depan = +X), Z lokal = lebar.
 import * as THREE from 'three';
 import { makeRng } from '../../../../core/Rng';
-import { SY_DIMS, mirrorInfo, type SYProp } from '../layout';
+import { SY_DIMS, carProfile, mirrorInfo, type SYProp } from '../layout';
 import { Geo, hashStr, mixHex, shadeHex, TRY } from './geo';
 import { STEEL_TEX } from './textures';
 
@@ -89,17 +89,18 @@ function pallet(geo: Geo, y0: number, rng: () => number, hidden = false) {
 /** Selalu berlilit kabel (lilitan Ø ≥ 2.6 ≈ bintang-8 collider di layout.propBoxes) — spool kosong dulu tembus pandang di sela
  *  piringan padahal collider-nya padat. */
 function spool(geo: Geo, rng: () => number) {
-  const wood = rng() < 0.5 ? 0xd2b48a : 0xb9a07c, n = 14, ph = rng();
+  const SP = SY_DIMS.spool;   // = collider (layout.syPropHulls: 2 piringan + inti kabel)
+  const wood = rng() < 0.5 ? 0xd2b48a : 0xb9a07c, n = SP.n, ph = rng();
   geo.color(wood);
-  for (const [ya, yb] of [[0, 0.22], [2.38, 2.6]]) geo.prismY('wood', 0, 0, 1.7, ya, yb, n, { phase: ph, uvScale: 1, capScale: 1, bottom: false });
+  for (const [ya, yb] of [[0, SP.flange], [2.38, SP.h]]) geo.prismY('wood', 0, 0, SP.r, ya, yb, n, { phase: ph, uvScale: 1, capScale: 1, bottom: false });
   // lilitan kabel di antara piringan
   const cable = rng() < 0.15 ? 0x9a5a2a : rng() < 0.5 ? 0x2c2c2c : 0x3b3d40;
   geo.color(cable);
-  const fill = 1.32 + rng() * 0.2;
+  const fill = SP.core[0] + rng() * 0.2;
   geo.prismY('rubber', 0, 0, fill, 0.22, 2.38, 16, { top: false, smooth: true, uvScale: 0.0001, uOff: 0.0625, vScale: 6 });
   // bawah piringan atas terlihat di sela
   geo.color(shadeHex(wood, 0.7));
-  geo.disc('wood', 0, 2.38, 0, 1.7, n, -1, ph, 1);
+  geo.disc('wood', 0, 2.38, 0, SP.r, n, -1, ph, 1);
   // lubang poros + baut
   geo.color(0x1a1714);
   geo.disc('rubber', 0, 2.605, 0, 0.32, 10, 1, 0, 0.02);
@@ -189,10 +190,11 @@ function barrier(geo: Geo, rng: () => number) {
 
 // ───────────────────────── drum 200 L
 function drum(geo: Geo, rng: () => number) {
-  const c = shadeHex(DRUM_COLORS[Math.floor(rng() * DRUM_COLORS.length)], 0.9 + rng() * 0.15), n = 16, uo = rng();
+  const DR = SY_DIMS.drum;   // = collider prisma (layout.syPropHulls; badan r sampai bibir atas DR.h)
+  const c = shadeHex(DRUM_COLORS[Math.floor(rng() * DRUM_COLORS.length)], 0.9 + rng() * 0.15), n = DR.n, uo = rng();
   const vsc = 3 * vS;
   geo.color(c);
-  geo.prismY('steelP', 0, 0, 0.8, 0, 2.4, n, { smooth: true, top: false, uvScale: uS, vScale: vsc, uOff: uo });
+  geo.prismY('steelP', 0, 0, DR.r, 0, 2.4, n, { smooth: true, top: false, uvScale: uS, vScale: vsc, uOff: uo });
   for (const y of [0.78, 1.56]) {
     geo.prismY('steelP', 0, 0, 0.845, y, y + 0.08, n, { smooth: true, top: false, uvScale: uS, vScale: vsc, uOff: uo });
     geo.disc('steelP', 0, y + 0.08, 0, 0.845, n, 1, 0, uS, 0.8);
@@ -210,18 +212,20 @@ function drum(geo: Geo, rng: () => number) {
 
 // ───────────────────────── ban tergeletak
 function tire(geo: Geo, rng: () => number, y0: number) {
-  const n = 14, c = rng() < 0.5 ? 0x34332f : 0x403d38, ph = rng();
+  const TI = SY_DIMS.tire;   // = collider prisma (layout.syPropHulls)
+  const n = TI.n, c = rng() < 0.5 ? 0x34332f : 0x403d38, ph = rng();
   geo.color(c);
-  geo.prismY('rubber', 0, 0, 1.08, y0, y0 + 0.08, n, { smooth: true, top: false, rTop: 1.2, phase: ph, uvScale: 1, vScale: 1.1 });
-  geo.prismY('rubber', 0, 0, 1.2, y0 + 0.08, y0 + 0.82, n, { smooth: true, top: false, phase: ph, uvScale: 1, vScale: 1.1 });
-  geo.prismY('rubber', 0, 0, 1.2, y0 + 0.82, y0 + 0.9, n, { smooth: true, top: false, rTop: 1.08, phase: ph, uvScale: 1, vScale: 1.1 });
+  geo.prismY('rubber', 0, 0, 1.08, y0, y0 + 0.08, n, { smooth: true, top: false, rTop: TI.r, phase: ph, uvScale: 1, vScale: 1.1 });
+  geo.prismY('rubber', 0, 0, TI.r, y0 + 0.08, y0 + 0.82, n, { smooth: true, top: false, phase: ph, uvScale: 1, vScale: 1.1 });
+  geo.prismY('rubber', 0, 0, TI.r, y0 + 0.82, y0 + TI.h, n, { smooth: true, top: false, rTop: 1.08, phase: ph, uvScale: 1, vScale: 1.1 });
   geo.color(c, 0.92);
-  geo.disc('rubber', 0, y0 + 0.9, 0, 1.08, n, 1, ph * 0, 0.02, 0.6);
+  // fase = dinding luar & lubang (dulu fase 0 → retak tipis tembus pandang di tepi dalam & luar cincin atas)
+  geo.disc('rubber', 0, y0 + TI.h, 0, 1.08, n, 1, ph, 0.02, TI.hole);
   geo.color(c, 0.6);
-  geo.prismY('rubber', 0, 0, 0.6, y0 + 0.05, y0 + 0.9, n, { smooth: true, top: false, inward: true, phase: ph, uvScale: 0.02, vScale: 0.02 });
+  geo.prismY('rubber', 0, 0, TI.hole, y0 + 0.05, y0 + TI.h, n, { smooth: true, top: false, inward: true, phase: ph, uvScale: 0.02, vScale: 0.02 });
   // pasir di dalam lubang
   geo.color(0xc4ad88);
-  geo.disc('concrete', 0, y0 + 0.12, 0, 0.6, n, 1, 0, 0.5);
+  geo.disc('concrete', 0, y0 + TI.sand, 0, TI.hole, n, 1, ph, 0.5);
 }
 
 // ───────────────────────── tumpukan bertutup terpal
@@ -291,19 +295,12 @@ function car(geo: Geo, rng: () => number) {
   // badan (profil samping, lengkung roda) — sedikit miring (ban kempes satu sisi)
   const roll = (rng() - 0.5) * 0.05, pitch = (rng() - 0.5) * 0.03;
   geo.push(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(roll, 0, pitch)));
-  const arch = (cx: number): [number, number][] => {
-    const pts: [number, number][] = [];
-    for (let i = 0; i <= 6; i++) { const a = Math.PI - (i / 6) * Math.PI; pts.push([cx + Math.cos(a) * 1.2, 0.6 + Math.sin(a) * 1.2]); }
-    return pts;
-  };
-  // kabin (SY_DIMS.carCabin — collider kabin bertingkat mengikuti profil yang sama)
-  const C = SY_DIMS.carCabin;
+  // badan (profil samping layout.carProfile) & kabin (SY_DIMS.carCabin) — SATU sumber dengan collider (layout.syPropHulls: irisan
+  // cembung profil + kabin trapesium + bemper + spion + roda)
+  const C = SY_DIMS.carCabin, CB = SY_DIMS.carBody, Bp = SY_DIMS.carBumper, M = SY_DIMS.carMirror, CW = SY_DIMS.carWheel;
   const B0 = C.y0, T = C.y1, [xf0, xf1] = C.front, [xr0, xr1] = C.rear, [zb, zt] = C.side;
-  const prof: [number, number][] = [
-    [-6.5, 0.75], ...arch(-3.9), ...arch(3.9), [6.5, 0.75], [6.62, 1.5], [6.3, 2.0], [xf0, B0], [xr0, B0], [-6.2, 2.25], [-6.55, 1.6],
-  ];
   geo.color(paint);
-  geo.extrude('steelP', prof, 'xy', -2.35, 2.35, { uv: uvCar });
+  geo.extrude('steelP', carProfile(), 'xy', -CB.halfW, CB.halfW, { uv: uvCar });
   // kabin: atap, kaca depan/belakang, sisi (pilar + jendela)
   const cab = (x: number, y: number, z: number): [number, number, number] => [x, y, z];
   geo.color(paint);
@@ -354,17 +351,18 @@ function car(geo: Geo, rng: () => number) {
   }
   // bemper, gril, lampu, spion, plat, gagang pintu, garis pintu
   geo.color(0x2a2a2a);
-  geo.box('rubber', 6.45, 0.7, -2.3, 6.8, 1.25, 2.3, { uvScale: 0.02 });
-  geo.box('rubber', -6.85, 0.7, -2.3, -6.5, 1.25, 2.3, { uvScale: 0.02 });
+  geo.box('rubber', Bp.front[0], Bp.y[0], -Bp.z, Bp.front[1], Bp.y[1], Bp.z, { uvScale: 0.02 });
+  geo.box('rubber', Bp.rear[0], Bp.y[0], -Bp.z, Bp.rear[1], Bp.y[1], Bp.z, { uvScale: 0.02 });
   geo.color(0x141414);
-  geo.box('rubber', 6.45, 1.3, -1.1, 6.68, 1.72, 1.1, { uvScale: 0.02, skip: { nx: true } });
+  const LP = SY_DIMS.carLamp, G = LP.grille;
+  geo.box('rubber', G.x[0], G.y[0], -G.z, G.x[1], G.y[1], G.z, { uvScale: 0.02, skip: { nx: true } });
   for (const sd of [1, -1]) {
     geo.color(rng() < 0.25 ? 0x101010 : 0xc9ccc2);
-    geo.box('glass', 6.36, 1.34, sd > 0 ? 1.2 : -2.1, 6.64, 1.74, sd > 0 ? 2.1 : -1.2, { skip: { nx: true } });
+    geo.box('glass', LP.head.x[0], LP.head.y[0], sd > 0 ? LP.head.z[0] : -LP.head.z[1], LP.head.x[1], LP.head.y[1], sd > 0 ? LP.head.z[1] : -LP.head.z[0], { skip: { nx: true } });
     geo.color(0x6e1a14);
-    geo.box('glass', -6.6, 1.62, sd > 0 ? 1.4 : -2.2, -6.44, 2.0, sd > 0 ? 2.2 : -1.4, { skip: { px: true } });
+    geo.box('glass', LP.tail.x[0], LP.tail.y[0], sd > 0 ? LP.tail.z[0] : -LP.tail.z[1], LP.tail.x[1], LP.tail.y[1], sd > 0 ? LP.tail.z[1] : -LP.tail.z[0], { skip: { px: true } });
     geo.color(paint, 0.85);
-    geo.box('steelP', 1.85, 2.5, sd > 0 ? 2.3 : -2.6, 2.25, 2.78, sd > 0 ? 2.6 : -2.3, { uv: () => [0.2, 0.5] });
+    geo.box('steelP', M.x[0], M.y[0], sd > 0 ? M.z[0] : -M.z[1], M.x[1], M.y[1], sd > 0 ? M.z[1] : -M.z[0], { uv: () => [0.2, 0.5] });
     geo.color(0x1c1b19);
     for (const x of [0.6, -1.9]) geo.box('steelP', x - 0.22, 1.95, sd > 0 ? 2.35 : -2.4, x + 0.22, 2.05, sd > 0 ? 2.4 : -2.35, { uv: () => [0.2, 0.5] });
     for (const x of [2.25, -0.55, -3.45]) {
@@ -378,16 +376,16 @@ function car(geo: Geo, rng: () => number) {
   geo.box('steelP', -6.89, 0.82, -0.55, -6.85, 1.12, 0.55, { uv: () => [0.6, 0.6] });
   geo.pop();
   // roda kempes (sumbu Z): ban gepeng di bawah + velg berkarat
-  for (const x of [3.9, -3.9]) for (const sd of [1, -1]) {
-    const flat = 0.78 + rng() * 0.1;
+  for (const x of [CW.x, -CW.x]) for (const sd of [1, -1]) {
+    const flat = CW.flatBase + rng() * CW.flatRange;
     const m = new THREE.Matrix4().makeRotationX(sd > 0 ? Math.PI / 2 : -Math.PI / 2);
     m.premultiply(new THREE.Matrix4().makeScale(1, flat, 1));
-    m.setPosition(x, 0.95 * flat, sd * 1.72);
+    m.setPosition(x, CW.r * flat, sd * CW.z0);
     geo.push(m);
     geo.color(0x2d2c29);
-    geo.prismY('rubber', 0, 0, 0.95, 0, 0.72, 12, { smooth: true, top: false, uvScale: 1, vScale: 1.3 });
+    geo.prismY('rubber', 0, 0, CW.r, 0, CW.w, CW.n, { smooth: true, top: false, uvScale: 1, vScale: 1.3 });
     geo.color(0x26241f);
-    geo.disc('rubber', 0, 0.72, 0, 0.95, 12, 1, 0, 0.02, 0.46);
+    geo.disc('rubber', 0, CW.w, 0, CW.r, CW.n, 1, 0, 0.02, 0.46);
     geo.color(0x55524c);
     geo.prismY('steelP', 0, 0, 0.46, 0.62, 0.7, 10, { smooth: false, top: true, uvScale: uS, vScale: 0.02, vOff: 0.55, capScale: 0.02, capOff: [0.3, 0.55] });
     geo.color(0x2e2a26);

@@ -4,13 +4,27 @@
 // benda lepas, peluru & garis pandang tembus).
 import { RAPIER, physics } from '../../../physics/Physics';
 import { GROUPS } from '../../../physics/groups';
-import { addBoxColliders } from '../shared';
+import { addBoxColliders, cuboidCollider } from '../shared';
 import { stairHullPoints } from '../boston/colliders';
-import { AR_BARRIERS, AR_BOXES, AR_HULLS, AR_STAIRS } from './layout';
+import { AR_BARRIERS, AR_BOXES, AR_HULLS, AR_STAIRS, arColShape } from './layout';
 
 export function arunikaColliders(out: RAPIER.Collider[] = []): RAPIER.Collider[] {
   const w = physics.world;
-  addBoxColliders(AR_BOXES, out);
+  // properti berbentuk (pohon, batu, tiang, arca, lapak, sumur, gerobak, lentera, …): collider = visual (layout.arColShape), bukan kotak
+  // penuh tapak; balok lain tetap kotak
+  const special = new Set<string>();
+  for (const b of AR_BOXES) {
+    const sh = arColShape(b);
+    if (!sh) continue;
+    special.add(b.id);
+    for (const q of sh.boxes) out.push(cuboidCollider(q.min, q.max));
+    for (const pts of sh.hulls) {
+      const d = RAPIER.ColliderDesc.convexHull(new Float32Array(pts));
+      if (!d) throw new Error(`[arunika] bentuk gagal: ${b.id}`);
+      out.push(w.createCollider(d.setCollisionGroups(GROUPS.STATIC)));
+    }
+  }
+  addBoxColliders(AR_BOXES.filter(b => !special.has(b.id)), out);
   for (const s of AR_STAIRS) {
     const d = RAPIER.ColliderDesc.convexHull(stairHullPoints(s));
     if (d) out.push(w.createCollider(d.setCollisionGroups(GROUPS.STATIC)));

@@ -32,6 +32,8 @@
 //    mobil 4.2 (mata berdiri 4.4 di atas atap), kontainer 7.2 / 14.4, pagar 9.
 import type { SurfaceMaterial } from '../../../core/EventBus';
 import { distToBoxXZ, type Box, type Cat, type SpawnFloor, type Style } from '../../MapData';
+import { makeRng } from '../../../core/Rng';
+import { hashStr } from './visual/geo';
 
 export interface SYContainer { id: string; cx: number; cz: number; rotY: number; size: 10 | 20 | 40;   // kaki
   color: number; open: 'none' | 'ends' | 'one'; doorsOpen: boolean; stack: 1 | 2 }                       // open: ujung terbuka (bisa dilewati)
@@ -43,7 +45,9 @@ export interface SYFence { id: string; a: [number, number]; b: [number, number];
 /** Ukuran nyata dalam u (1 u = 0.36 m). Kontainer: panjang per ukuran kaki; lebar, tinggi, tebal dinding sama; post = tiang sudut
  *  (penampang persegi; daun pintu = setengah lebar dikurangi tiang). */
 export const SY_DIMS = {
-  container: { len: { 10: 8.3, 20: 16.8, 40: 33.9 } as Record<10 | 20 | 40, number>, w: 6.8, h: 7.2, wall: 0.15, door: 0.12, post: 0.42 },
+  // leaf = daun pintu mulai leaf[0] di atas lantai sampai leaf[1] di bawah atap (ambang & kusen ada di rangka ujung kontainer)
+  container: { len: { 10: 8.3, 20: 16.8, 40: 33.9 } as Record<10 | 20 | 40, number>, w: 6.8, h: 7.2, wall: 0.15, door: 0.12, post: 0.42,
+    leaf: [0.42, 0.62] as [number, number] },
   // tapak (panjang X lokal × lebar Z lokal) & tinggi prop; spool/drum/ban = silinder (Ø × tinggi) → collider kotak sedikit di dalam.
   // Mobil: moncong = +X lokal. Peti 2.8 (bukan 3.0): lihat aturan §4.4 di atas.
   prop: {
@@ -56,6 +60,30 @@ export const SY_DIMS = {
   /** Profil barrier Jersey (setengah lebar Z, tinggi) dari dasar ke puncak — visual (ekstrusi) & collider (2 balok). */
   jersey: [[0.8, 0], [0.8, 0.22], [0.42, 0.8], [0.28, 2.1], [0.2, 2.2]] as [number, number][],
   fenceThick: 0.6,
+  /** Badan sedan (lokal mobil, depan = +X) — SATU sumber visual (props.ts car(): profil samping carProfile() diekstrusi ±halfW) &
+   *  collider (irisan tegak cembung profil yang sama): alas belakang/depan, ambang di antara roda (kolong 0…sill terbuka), lengkung roda
+   *  (pusat ±archX, jari-jari archR, archN ruas), moncong & buritan (dari bawah ke atas). */
+  carBody: { rearBase: [-6.5, 0.75] as [number, number], frontBase: [6.5, 0.75] as [number, number],
+    nose: [[6.62, 1.5], [6.3, 2.0]] as [number, number][], tail: [[-6.2, 2.25], [-6.55, 1.6]] as [number, number][],
+    sill: 0.6, archX: 3.9, archR: 1.2, archN: 6, halfW: 2.35 },
+  /** Bemper (x depan & belakang, y, ±z) & spion (x, y, z dalam → luar) — visual & collider. */
+  carBumper: { front: [6.45, 6.8] as [number, number], rear: [-6.85, -6.5] as [number, number], y: [0.7, 1.25] as [number, number], z: 2.3 },
+  carMirror: { x: [1.85, 2.25] as [number, number], y: [2.5, 2.78] as [number, number], z: [2.3, 2.6] as [number, number] },
+  /** Lampu depan & belakang (z dalam → luar, kedua sisi) & gril (±z) — menonjol dari moncong / buritan miring. */
+  carLamp: {
+    head: { x: [6.36, 6.64] as [number, number], y: [1.34, 1.74] as [number, number], z: [1.2, 2.1] as [number, number] },
+    tail: { x: [-6.6, -6.44] as [number, number], y: [1.62, 2.0] as [number, number], z: [1.4, 2.2] as [number, number] },
+    grille: { x: [6.45, 6.68] as [number, number], y: [1.3, 1.72] as [number, number], z: 1.1 },
+  },
+  /** Roda (= visual): sumbu ±x, sisi dalam z0, lebar w, jari-jari r, n-gon, kempes = faktor tinggi flatBase + rng × flatRange per roda
+   *  (collider: rata-rata). */
+  carWheel: { x: 3.9, z0: 1.72, w: 0.72, r: 0.95, n: 12, flatBase: 0.78, flatRange: 0.1 },
+  /** Spool tegak (= visual spool()): piringan Ø 2·r setebal flange di bawah & atas, lilitan kabel jari-jari core (acak per spool). */
+  spool: { r: 1.7, flange: 0.22, h: 2.6, core: [1.32, 1.52] as [number, number], n: 14 },
+  /** Drum (= visual drum(): badan r sampai bibir atas h) & ban tergeletak (= visual tire(): cincin r → lubang hole, pasir di dasar
+   *  lubang setinggi sand). */
+  drum: { r: 0.8, h: 2.48, n: 16 },
+  tire: { r: 1.2, h: 0.9, n: 14, hole: 0.6, sand: 0.12 },
 };
 
 // ───────────────────────── cermin
@@ -218,9 +246,11 @@ export function containerBoxes(k: SYContainer): Box[] {
       const x0 = end > 0 ? hl - P : -hl, z0 = sd > 0 ? hw - P : -hw;
       out.push(at(`post${end > 0 ? 'F' : 'B'}${sd > 0 ? 'R' : 'L'}`, x0, x0 + P, 0, H, z0, z0 + P));
     }
+    // daun pintu terbuka setinggi daun visual (leaf): dulu 0…H → strip tak terlihat 0.42 u di bawah & 0.62 u di atas daun menahan
+    // peluru (kaki musuh terlihat di bawah pintu tapi tak bisa ditembak)
     if (k.doorsOpen) for (const end of k.open === 'ends' ? [1, -1] : [1]) {
-      const x0 = end > 0 ? hl : -hl - hw + P, x1 = end > 0 ? hl + hw - P : -hl;
-      out.push(at(`door${end > 0 ? 'F' : 'B'}L`, x0, x1, 0, H, -hw, -hw + D.door), at(`door${end > 0 ? 'F' : 'B'}R`, x0, x1, 0, H, hw - D.door, hw));
+      const x0 = end > 0 ? hl : -hl - hw + P, x1 = end > 0 ? hl + hw - P : -hl, y0 = D.leaf[0], y1 = H - D.leaf[1];
+      out.push(at(`door${end > 0 ? 'F' : 'B'}L`, x0, x1, y0, y1, -hw, -hw + D.door), at(`door${end > 0 ? 'F' : 'B'}R`, x0, x1, y0, y1, hw - D.door, hw));
     }
   }
   if (k.stack === 2) out.push(at('stack', -hl, hl, H, 2 * H, -hw, hw));
@@ -263,6 +293,120 @@ export function propBoxes(p: SYProp): Box[] {
   }
   const k = p.kind === 'drum' || p.kind === 'tire' ? 0.85 : 1;   // silinder → kotak di dalam
   return [at('body', -hl * k, hl * k, 0, h, -hw * k, hw * k)];
+}
+
+/** Bentuk collider prop bulat / miring = VISUAL (menggantikan balok propBoxes di Rapier; balok data tetap dipakai nav, bake cahaya,
+ *  radar & aturan pita cover): mobil = badan (kerangka profil samping, kolong terbuka) + kabin trapesium persis + 4 roda; spool =
+ *  2 piringan + inti kabel; drum & ban = prisma. Titik hull di koordinat dunia (xyz berurutan). Dulu (pemindai kedalaman, laporan
+ *  "dinding tak terlihat" 2026-12-01): badan mobil balok 0…2.31 (kolong tertutup, "bibir" ±0.3 u di atas kap & bagasi), ujung bintang
+ *  spool menonjol dari lilitan, sudut kotak drum / ban "0.85 × Ø" MENONJOL 0.2 × jari-jari keluar lingkaran (& menutup lubang ban). */
+export function syPropHulls(p: SYProp): number[][] | null {
+  if (p.kind !== 'car' && p.kind !== 'spool' && p.kind !== 'drum' && p.kind !== 'tire') return null;
+  const S = p.s ?? 1, c = Math.cos(p.rotY), sn = Math.sin(p.rotY);
+  /** lokal (x panjang, y, z) → dunia (konvensi = TRY/localBox: x' = x c + z s, z' = −x s + z c; skala seragam S). */
+  const put = (out: number[], x: number, y: number, z: number) => { out.push(p.x + (x * c + z * sn) * S, y * S, p.z + (-x * sn + z * c) * S); };
+  /** prisma n-gon tegak (titik sudut di jari-jari r, fase ph = Geo.prismY) */
+  const prism = (r: number, y0: number, y1: number, n: number, ph = 0) => {
+    const out: number[] = [];
+    for (let i = 0; i < n; i++) { const a = ph + (i / n) * 2 * PI; for (const y of [y0, y1]) put(out, Math.cos(a) * r, y, Math.sin(a) * r); }
+    return out;
+  };
+  // fase poligon spool & ban + jari-jari lilitan spool = visual (props.ts spool()/tire(): rng benih hashStr(id); panggilan ke-2 = fase;
+  // spool lalu warna kabel 1–2 panggilan, lalu jari-jari lilitan) — dijaga tests/steelyardShapes.test.ts
+  const rng = makeRng(hashStr(p.id));
+  const D = SY_DIMS;
+  if (p.kind === 'drum') return [prism(D.drum.r, 0, D.drum.h, D.drum.n)];
+  if (p.kind === 'tire') {   // cincin: ruas trapesium cembung (lubang tengah terbuka seperti visual) + pasir di dasar lubang
+    rng(); const ph = rng();
+    const T = D.tire, out: number[][] = [prism(T.hole, 0, T.sand, T.n, ph)];
+    for (let i = 0; i < T.n; i++) {
+      const a0 = ph + (i / T.n) * 2 * PI, a1 = ph + ((i + 1) / T.n) * 2 * PI, q: number[] = [];
+      for (const [r, a] of [[T.r, a0], [T.r, a1], [T.hole, a0], [T.hole, a1]]) for (const y of [0, T.h]) put(q, Math.cos(a) * r, y, Math.sin(a) * r);
+      out.push(q);
+    }
+    return out;
+  }
+  if (p.kind === 'spool') {
+    const P = D.spool;
+    rng(); const ph = rng();
+    if (!(rng() < 0.15)) rng();
+    const core = P.core[0] + rng() * 0.2;
+    return [prism(P.r, 0, P.flange, P.n, ph), prism(P.r, P.h - P.flange, P.h, P.n, ph), prism(core, P.flange, P.h - P.flange, 16)];
+  }
+  // badan: irisan tegak di antara titik bawah profil berurutan (alas, lengkung roda, ambang) — tiap irisan = tepi bawah lurus +
+  // potongan garis atas (cembung) → kolong & lengkung roda tetap terbuka persis seperti visual
+  // badan, kabin, bemper, lampu & spion miring acak (ban kempes satu sisi) persis seperti visual: props.ts car() — rng ke-5 roll, ke-6
+  // pitch (sesudah 3 panggilan warna cat & uOff), Euler XYZ (roll, 0, pitch) = Rx(roll)·Rz(pitch); roda tidak ikut miring
+  for (let k = 0; k < 4; k++) rng();
+  const roll = (rng() - 0.5) * 0.05, pitch = (rng() - 0.5) * 0.03;
+  const cr = Math.cos(roll), sr = Math.sin(roll), cp = Math.cos(pitch), spt = Math.sin(pitch);
+  const tput = (o: number[], x: number, y: number, z: number) => {
+    const x1 = x * cp - y * spt, y1 = x * spt + y * cp;
+    put(o, x1, y1 * cr - z * sr, y1 * sr + z * cr);
+  };
+  const B = D.carBody, prof = carProfile(), nb = 2 + 2 * (B.archN + 1);
+  const bot = prof.slice(0, nb), top = prof.slice(nb).reverse();      // atas: buritan → kaki kaca belakang → kaki kaca depan → moncong
+  const topY = (x: number) => {
+    for (let i = 0; i + 1 < top.length; i++) {
+      const [xa, ya] = top[i], [xb, yb] = top[i + 1];
+      if (x >= xa - 1e-9 && x <= xb + 1e-9) return ya + (yb - ya) * (x - xa) / (xb - xa);
+    }
+    return x < top[0][0] ? top[0][1] : top[top.length - 1][1];
+  };
+  const out: number[][] = [];
+  const box = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => {
+    const q: number[] = [];
+    for (const x of [x0, x1]) for (const y of [y0, y1]) for (const z of [z0, z1]) tput(q, x, y, z);
+    out.push(q);
+  };
+  for (let i = 0; i + 1 < bot.length; i++) {
+    const [xa, ya] = bot[i], [xb, yb] = bot[i + 1], sec: [number, number][] = [[xa, ya], [xb, yb], [xa, topY(xa)], [xb, topY(xb)]];
+    for (const [x, y] of top) if ((x > xa && x < xb) || (i === 0 && x < xa) || (i === bot.length - 2 && x > xb)) sec.push([x, y]);
+    const q: number[] = [];
+    for (const [x, y] of sec) for (const z of [-B.halfW, B.halfW]) tput(q, x, y, z);
+    out.push(q);
+  }
+  const Bp = D.carBumper, M = D.carMirror;
+  for (const [x0, x1] of [Bp.front, Bp.rear]) box(x0, x1, Bp.y[0], Bp.y[1], -Bp.z, Bp.z);
+  const Lp = D.carLamp;
+  for (const sd of [-1, 1]) {
+    box(M.x[0], M.x[1], M.y[0], M.y[1], sd * M.z[0], sd * M.z[1]);
+    for (const L of [Lp.head, Lp.tail]) box(L.x[0], L.x[1], L.y[0], L.y[1], sd * L.z[0], sd * L.z[1]);
+  }
+  box(Lp.grille.x[0], Lp.grille.x[1], Lp.grille.y[0], Lp.grille.y[1], -Lp.grille.z, Lp.grille.z);
+  // kabin: trapesium persis (kaki kaca & atap = carCabin)
+  const C = D.carCabin, cab: number[] = [];
+  for (const sd of [-1, 1]) {
+    tput(cab, C.rear[0], C.y0, sd * C.side[0]); tput(cab, C.front[0], C.y0, sd * C.side[0]);
+    tput(cab, C.rear[1], C.y1, sd * C.side[1]); tput(cab, C.front[1], C.y1, sd * C.side[1]);
+  }
+  out.push(cab);
+  // roda: kempes per roda = visual (car(): sesudah pitch 8 panggilan — kaca depan, belakang, 2 × 2 kaca samping, warna lampu 2 sisi —
+  // lalu satu per roda dengan urutan x +, − × sisi +, −)
+  for (let k = 0; k < 8; k++) rng();
+  const Wh = D.carWheel;
+  for (const x of [Wh.x, -Wh.x]) for (const sd of [1, -1]) {
+    const ry = Wh.r * (Wh.flatBase + rng() * Wh.flatRange), w: number[] = [];
+    for (let i = 0; i < Wh.n; i++) {
+      const a = (i / Wh.n) * 2 * PI;
+      for (const z of [Wh.z0, Wh.z0 + Wh.w]) put(w, x + Math.cos(a) * Wh.r, ry + Math.sin(a) * ry, sd * z);
+    }
+    out.push(w);
+  }
+  return out;
+}
+
+/** Profil samping badan sedan (lokal mobil, depan = +X) — SATU sumber visual (ekstrusi ±carBody.halfW) & collider (irisan cembung):
+ *  alas belakang → lengkung roda belakang & depan (archN + 1 titik per roda) → alas depan → moncong → kaki kaca depan & belakang
+ *  (carCabin.y0) → buritan. */
+export function carProfile(): [number, number][] {
+  const B = SY_DIMS.carBody, C = SY_DIMS.carCabin;
+  const arch = (cx: number): [number, number][] => {
+    const pts: [number, number][] = [];
+    for (let i = 0; i <= B.archN; i++) { const a = Math.PI - (i / B.archN) * Math.PI; pts.push([cx + Math.cos(a) * B.archR, B.sill + Math.sin(a) * B.archR]); }
+    return pts;
+  };
+  return [B.rearBase, ...arch(-B.archX), ...arch(B.archX), B.frontBase, ...B.nose, [C.front[0], C.y0], [C.rear[0], C.y0], ...B.tail];
 }
 
 /** Collider pagar: balok tipis sepanjang a→b (tanpa rotY bila sejajar sumbu). */

@@ -175,7 +175,7 @@ function shell(geo: Geo, hl: number, y0: number, paint: number, open: SYContaine
       geo.pop();
     } else if (!endOpen || doorsOpen) {
       // daun pintu: tertutup di ujung, atau terbuka 90° keluar (melanjutkan dinding samping, engsel di sudut luar)
-      const Lw = hw - POST - 0.01, leafY0 = y0 + 0.42, leafY1 = yT - 0.62;
+      const Lw = hw - POST - 0.01, leafY0 = y0 + CDIM.leaf[0], leafY1 = yT - CDIM.leaf[1];   // = collider daun (layout.containerBoxes)
       for (const s of [1, -1] as const) {
         const m = new THREE.Matrix4();
         if (!endOpen) {

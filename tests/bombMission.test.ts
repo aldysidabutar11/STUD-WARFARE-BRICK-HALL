@@ -2,9 +2,10 @@
 import { describe, expect, it } from 'vitest';
 import { BOMB_CFG } from '../src/config/bombConfig';
 import {
-  attackersOf, beepInterval, bombRoundResult, c4Damage, canDefuseFrom, pickCarrier, roleOf, shouldSwapSides, siteAt,
+  attackersOf, beepInterval, bombRoundResult, bombZoneName, c4Damage, canDefuseFrom, isSwapRound, pickCarrier, roleOf, shouldSwapSides,
+  siteAt,
 } from '../src/game/BombRules';
-import { MV_SITES } from '../src/world/maps/meridian/layout';
+import { MV_SITES, MV_SPAWNS, mvZoneName } from '../src/world/maps/meridian/layout';
 
 const R = (o: Partial<Parameters<typeof bombRoundResult>[0]>) =>
   bombRoundResult({ attAlive: 3, defAlive: 3, planted: false, detonated: false, defused: false, timeUp: false, ...o });
@@ -45,6 +46,14 @@ describe('Bomb Mission — test vector dokumen §8.3', () => {
     expect(shouldSwapSides(5)).toBe(false);
     for (let r = 1; r <= 4; r++) { expect(attackersOf(r)).toBe('red'); expect(roleOf('blue', r)).toBe('def'); }
     for (let r = 5; r <= 9; r++) { expect(attackersOf(r)).toBe('blue'); expect(roleOf('red', r)).toBe('def'); }
+  });
+  it('tukar sisi terlihat jelas: ronde 5 = ronde tukar sisi; basis dinamai menurut PERAN (laporan pemain 2026-12-01)', () => {
+    expect([1, 4, 5, 6, 9].map(isSwapRound)).toEqual([false, false, true, false, false]);
+    // Meridian: slot kelompok 'red' (basis penyerang) di area "Spawn Merah", 'blue' di "Spawn Biru" → di Bomb Mission dinamai peran
+    for (const [g, want] of [['red', 'Spawn Penyerang'], ['blue', 'Spawn Bertahan']] as const) {
+      for (const s of [...MV_SPAWNS[g].upper, ...MV_SPAWNS[g].ground]) expect(bombZoneName(mvZoneName(s[0], s[1], s[2]))).toBe(want);
+    }
+    expect(bombZoneName('Atrium B')).toBe('Atrium B');
   });
 });
 

@@ -155,6 +155,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #120b06; col
 @media (max-width: 860px) { .hp .kstars { --ks-size: 16px; position: absolute; left: 88px; bottom: 20px; } }
 @media (prefers-reduced-motion: reduce) {
   .ks.pop, .ks-more.pop, .kstars.out .ks, .kstars.out .ks-more { animation-duration: 1ms; animation-delay: 0ms; }
+  .score .role.swap { animation: none; box-shadow: 0 0 0 2px #fff; }
 }
 
 .ammo { position: absolute; right: 24px; bottom: 24px; text-align: right; text-shadow: 0 2px 4px #000; }
@@ -186,6 +187,14 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #120b06; col
 .score { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); display: flex; gap: 10px; align-items: center;
   font-weight: 800; font-size: 20px; text-shadow: 0 2px 4px #000; background: rgba(0, 0, 0, 0.35); padding: 6px 14px; border-radius: 4px; }
 .score .b { color: var(--blue); } .score .r { color: var(--red); } .score .t { opacity: 0.85; font-variant-numeric: tabular-nums; }
+/* Bomb Mission: peran tim kita ronde ini — warna PERAN (oranye menyerang, toska bertahan), bukan warna tim; berdenyut di ronde
+   pertama sesudah tukar sisi */
+.score .role { display: none; font-size: 0.68em; letter-spacing: 1px; padding: 2px 7px; border-radius: 3px; text-shadow: none; }
+.score .role.atk, .score .role.def { display: inline-block; }
+.score .role.atk { background: #ff9a2e; color: #241000; }
+.score .role.def { background: #2ecfc0; color: #00211e; }
+.score .role.swap { animation: roleswap 0.7s ease-in-out infinite alternate; }
+@keyframes roleswap { from { box-shadow: 0 0 0 0 rgba(255, 255, 255, 0); } to { box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.9); } }
 
 .killfeed { position: absolute; top: 14px; right: 18px; display: flex; flex-direction: column; gap: 4px; align-items: flex-end; font-size: 14px; }
 .killfeed div { background: rgba(0, 0, 0, 0.5); padding: 3px 8px; border-radius: 3px; animation: kf 5s forwards; }

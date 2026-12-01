@@ -48,7 +48,7 @@ import { emptyTemplate, hudStyle, type TouchHudId, type TouchLayout, type TouchT
 import { Gyro } from '../core/Gyro';
 import { VoiceCapture } from '../audio/VoiceCapture';
 import { assistApply, assistPick } from './aimAssist';
-import type { TriggerInput } from '../combat/WeaponSystem';
+import { FIRE_PEND_TICKS, type TriggerInput } from '../combat/WeaponSystem';
 import { Vfx } from '../vfx/Vfx';
 import { DeathFx } from '../vfx/DeathFx';
 import { SpatialSynthAudio } from '../audio/SpatialSynthAudio';
@@ -72,6 +72,7 @@ import { MatchManager, isRoundMode, type GameMode, type MatchOptions } from './M
 import { BombSystem } from '../combat/C4Bomb';
 import { BombBots } from './BombBots';
 import { BOMB_CFG } from '../config/bombConfig';
+import { bombZoneName, isSwapRound } from './BombRules';
 import { SpawnSystem } from './SpawnSystem';
 import { BotDirector } from './BotDirector';
 import { Killcam } from './Killcam';
@@ -196,6 +197,8 @@ export class Game {
   private roomMe = '';
   private roster: MatchRoster | null = null;
   private jumpLatch = false;
+  /** Klik kiri (senjata aktif) sejak tick terakhir — sama dengan impuls I.FIRE_P yang dikirim klien (Entity.firePend). */
+  private firePress = false;
   private crouchToggled = false;
   private padSprint = false;
   /** Tombol senjata pemain lokal per frame (aturan sama dengan pemain remote di host — PlayerActions). */
@@ -1210,12 +1213,21 @@ export class Game {
     }
   }
 
-  /** Bomb Mission: banner awal ronde — peran pemain (menyerang / bertahan) + tugasnya; ronde setelah tukar sisi ditandai. */
+  /** Bomb Mission: banner awal ronde — peran pemain (menyerang / bertahan) + tugasnya. Ronde sesudah tukar sisi: judul "TUKAR SISI"
+   *  + tim kita sekarang apa (tim pindah basis & peran; penyerang selalu dari basis penyerang) — dulu hanya awalan kecil di sub-judul
+   *  → Merah yang bertahan di babak 2 mengira salah spawn (laporan pemain 2026-12-01). Peran juga tetap tampil di kotak skor (Hud). */
   private bombRoundBanner(round: number, title = `RONDE ${round}`) {
-    const p = ctx.player, att = ctx.match.attackers, s = ctx.teams.scores;
-    const swapped = round === BOMB_CFG.match.halfTimeRound + 1 ? 'TUKAR SISI · ' : '';
+    const p = ctx.player, att = ctx.match.attackers, s = ctx.teams.scores, swapped = isSwapRound(round);
     const role = !p ? '' : p.team === att ? 'MENYERANG — tanam bom di A atau B' : 'BERTAHAN — jaga A & B, jinakkan bom';
-    ctx.hud.showBanner(title, '#f5cd30', `${swapped}${role}  ·  BIRU ${s.blue} — ${s.red} MERAH`);
+    const who = swapped && p ? `${p.team === 'red' ? 'MERAH' : 'BIRU'} sekarang ` : '';
+    const score = swapped ? '' : `  ·  BIRU ${s.blue} — ${s.red} MERAH`;   // ronde tukar sisi: kalimat peran saja (skor ada di bar atas)
+    ctx.hud.showBanner(swapped ? 'TUKAR SISI' : title, '#f5cd30', `${who}${role}${score}`);
+  }
+
+  /** Nama area di posisi (radar, pesan cepat, callout bot); Bomb Mission: basis dinamai menurut peran (bombZoneName). */
+  areaName(x: number, y: number, z: number): string {
+    const n = currentMap().zoneName(x, y, z);
+    return ctx.match.mode === 'bomb' ? bombZoneName(n) : n;
   }
 
   private onRoundEnd() {
@@ -1674,7 +1686,7 @@ export class Game {
   private sendQuick(i: number) {
     const q = QUICK[i], p = ctx.player;
     if (!q) return;
-    this.sendChat('team', q.text(p ? currentMap().zoneName(p.pos.x, p.pos.y, p.pos.z) : ''), true);
+    this.sendChat('team', q.text(p ? this.areaName(p.pos.x, p.pos.y, p.pos.z) : ''), true);
   }
 
   private liveMatch() { return this.inMatch && ctx.match.state !== 'RESULTS'; }
@@ -1753,7 +1765,7 @@ export class Game {
     if (!s || !s.bot) return;
     const humans = ctx.player?.team === s.team || ctx.entities.some(e => e.team === s.team && !!e.remote && !e.remote.afk);
     if (!humans) return;
-    const zone = currentMap().zoneName(x, y, z);
+    const zone = this.areaName(x, y, z);
     if (!this.botChat.allow(s.team, zone, ctx.time)) return;
     this.routeChat(null, s, 'team', botCalloutText(zone, spotterId + Math.floor(ctx.time)), false);
   }
@@ -2162,7 +2174,11 @@ export class Game {
     const control = this.inMatch && !this.paused && inp.captured && !ctx.match.locked && !ctx.debug.noclip && !this.chat.typing;
     // 1. PlayerController: input → kecepatan → KCC
     if (p) {
-      const it = p.intent;
+      const it = p.intent, cr = this.clientRep;
+      // per perintah (klien = host, NetMatch.take): klik kiri baru -> sprint tertahan FIRE_PEND_TICKS tick (klik cepat saat sprint
+      // tetap menghasilkan peluru 0.12 s kemudian, GDD 3.4)
+      if (this.firePress) p.firePend = FIRE_PEND_TICKS; else if (p.firePend > 0) p.firePend--;
+      this.firePress = false;
       if (control && p.alive) {
         it.ix = inp.moveX; it.iz = inp.moveZ;
         it.jump = this.jumpLatch;
@@ -2172,17 +2188,20 @@ export class Game {
         const ctrlHold = inp.ctrlAllowed && inp.isDown('ControlLeft');
         it.crouch = (this.settings.crouchToggle ? this.crouchToggled : inp.actDown('crouch')) || ctrlHold;
         it.cooking = p.grenadeState === 'COOKING';
-        it.wantFire = p.weapon.holdingGun && inp.mouseDown[0] && p.meleeT < 0 && !p.c4Held;
+        // tombol senjata klien = tombol frame TERAKHIR (bit perintah yang dikirim; senjata sudah memprosesnya sebelum tick ini) ->
+        // host menghitung niat yang sama persis. Dulu tombol saat tick (satu frame lebih baru) -> beda 1 tick -> koreksi prediksi.
+        const fireHeld = cr ? !!(cr.held & H.FIRE) : inp.mouseDown[0] && !p.c4Held;
+        it.wantFire = p.weapon.holdingGun && (fireHeld || p.firePend > 0) && p.meleeT < 0;
         // Bomb Mission: tahan E (atau klik saat memegang C4) = tanam / jinakkan → gerak terkunci (sama persis di host: niat nol)
-        p.bombUse = ctx.match.mode === 'bomb' && (inp.actDown('pickup') || (p.c4Held && inp.mouseDown[0]));
+        p.bombUse = ctx.match.mode === 'bomb' && (cr ? !!(cr.held & H.USE) : (inp.actDown('pickup') || (p.c4Held && inp.mouseDown[0])));
         if (ctx.bomb.lockFor(p, p.bombUse)) { it.ix = 0; it.iz = 0; it.jump = false; it.sprint = false; it.wantFire = false; }
       } else { it.ix = 0; it.iz = 0; it.jump = false; it.sprint = false; it.wantFire = false; p.bombUse = false; }
       it.speedMult = p.moveMult; // pisau / SMG lebih cepat, sniper / LMG lebih lambat
       this.jumpLatch = false;
       it.yaw = p.yaw;
-      if (this.clientRep) this.cmd = this.clientRep.command(it, p);   // klien: niat dikuantisasi persis seperti yang diterima host
+      if (cr) this.cmd = cr.command(it, p);   // klien: niat dikuantisasi persis seperti yang diterima host
     }
-    // host online: perintah pemain remote → niat gerak (senjatanya setelah world.step, seperti prediksi di klien)
+    // host online: perintah pemain remote → senjata (tombol yang diproses klien SEBELUM tick ini) → niat gerak
     this.hostRep?.fixedRemote(dt);
     // Latihan: target bergerak bolak-balik ±5 u
     for (const [e, dir] of this.movers) {
@@ -2205,7 +2224,7 @@ export class Game {
         const bi = e.intent; bi.ix = 0; bi.iz = 0; bi.jump = false; bi.sprint = false; bi.wantFire = false;
       }
       if (e.remote?.frozen && !e.bot) e.ctrl.hold();     // host: perintah remote belum tiba → ditahan (AFK/terputus: bot yang menggerakkan)
-      else e.ctrl.fixedUpdate(dt, e.intent, e.weapon.adsActive);
+      else e.ctrl.fixedUpdate(dt, e.intent, e.weapon.adsActive, !e.bot && e.weapon.adsWant);   // niat ADS manusia menghentikan sprint
     }
     // Bomb Mission (host/offline): masukan "pakai" tiap entitas → tanam / jinakkan; C4 jatuh/dipungut, sumbu, ledakan
     if (role !== 'client' && ctx.match.mode === 'bomb') {
@@ -2475,6 +2494,7 @@ export class Game {
     const near = !online && p.alive && p.grenadeState === 'NONE' ? ctx.drops.nearestFor(p) : null;
     const padPick = active && !!near && inp.padActive && inp.pad.pressed(PAD.X);
     f.lP = inp.mousePressed[0]; f.lH = inp.mouseDown[0]; f.lR = inp.mouseReleased[0];
+    if (active && f.lP) this.firePress = true;   // = impuls I.FIRE_P klien (dikumpulkan sampai tick berikutnya)
     f.rP = inp.mousePressed[2]; f.rH = inp.mouseDown[2]; f.rR = inp.mouseReleased[2];
     f.aimHold = active && f.rH;
     f.reload = inp.actPressed('reload') && !padPick; f.fireMode = inp.actPressed('fireMode'); f.melee = inp.actPressed('melee');

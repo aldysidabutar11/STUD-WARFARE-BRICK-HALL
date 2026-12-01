@@ -8,6 +8,8 @@
 //  • Jalur barat "Jalan Beringin" (pohon beringin, lentera batu, reruntuhan) & jalur timur "Gua Air Terjun" (atap batu, pilar).
 // Ukuran area main 120 × 160 u (±43 × 58 m) — sekelas Meridian Vault x2. Tinggi pelindung patuh GDD §4.4 (≤ 2.4, 4.0, ≥ 5.6).
 import type { SurfaceMaterial } from '../../../core/EventBus';
+import { makeRng } from '../../../core/Rng';
+import { hashStr } from '../steelyard/visual/geo';
 import { distToBoxXZ, stairFrame, stairHeightAt, type Box, type Cat, type SpawnFloor, type Stair, type Style } from '../../MapData';
 
 /** Baris balok: [id, kategori, gaya, x0, x1, y0, y1, z0, z1]. */
@@ -269,6 +271,314 @@ export const AR_HULLS: ArHull[] = [
   { id: 'MON_ROOF_SKIRT', style: 'a_roof', pts: frustumPts(-12, 12, -46, -38, 8, 9.2, 5, 2) },
   { id: 'MON_ROOF_PEAK', style: 'a_roof', pts: frustumPts(-7, 7, -44, -40, 9.2, 11.6, 6.2, 1.7) },
 ];
+
+// ───────────────────────── pohon jalur (balok a_trunk): BATANG = COLLIDER
+// Laporan pengguna 2026-12-01 (tangkapan layar Pasar Desa): menembak di samping batang beringin tertahan "lapisan bening". Dulu collider =
+// kotak penuh tapak (beringin 3–6 u, kamboja 1.2 × 8) padahal batang visual hanya ±0.62 × setengah lebar → udara padat 1–2.4 u di samping
+// batang & kolom tak terlihat di atas batang kamboja. Kini satu bentuk dipakai visual (nature.ts) DAN collider (convexHull).
+/** Beringin = prisma segi-12 meruncing yang MENGISI tapak (apotema 0.96 × setengah lebar; menjaga fungsi pelindung & pemotong garis
+ *  pandang pasar), akar napas menempel di permukaannya; kamboja = prisma segi-8 r 0.4 × lebar sampai Y 5 (dahan & daun di atasnya tanpa
+ *  collider). Penentu jenis sama dengan nature.emitTrees: lebar X ≥ 3 = beringin. */
+export const AR_TREE = { banyanMin: 3, banyanSides: 12, banyanFill: 0.96, banyanTop: 0.8, kambojaSides: 8, kambojaR: 0.4, kambojaH: 5, kambojaTop: 0.8 } as const;
+export interface TreeTrunk { cx: number; cz: number; y0: number; y1: number; r0: number; r1: number; sides: number; banyan: boolean }
+export function treeTrunk(b: Box): TreeTrunk {
+  const ex = b.max[0] - b.min[0], ez = b.max[2] - b.min[2], cx = (b.min[0] + b.max[0]) / 2, cz = (b.min[2] + b.max[2]) / 2;
+  if (ex >= AR_TREE.banyanMin) {
+    const n = AR_TREE.banyanSides, r0 = (Math.min(ex, ez) / 2) * AR_TREE.banyanFill / Math.cos(Math.PI / n);
+    return { cx, cz, y0: b.min[1], y1: b.max[1], r0, r1: r0 * AR_TREE.banyanTop, sides: n, banyan: true };
+  }
+  const r0 = ex * AR_TREE.kambojaR;
+  return { cx, cz, y0: b.min[1], y1: Math.min(b.max[1], AR_TREE.kambojaH), r0, r1: r0 * AR_TREE.kambojaTop, sides: AR_TREE.kambojaSides, banyan: false };
+}
+/** Titik hull batang = verteks prisma visual (Geo.prismY fase 0). */
+export function treeHullPts(b: Box): number[] {
+  const t = treeTrunk(b);
+  return prismPts(t.cx, t.cz, t.r0, t.r1, t.y0, t.y1, t.sides);
+}
+
+// ───────────────────────── properti: COLLIDER = VISUAL
+// Sapuan konsistensi kedalaman (pw/map_depth.js, 2026-12-01): dulu SEMUA properti = kotak penuh tapak padahal visualnya bulat / berlubang
+// / menyempit → udara padat di samping tiang pendopo, arca, lapak pasar, sumur, gerobak, lentera, tungku, genta, pilar rebah, batu, tingkat
+// atas candi bentar, reruntuhan gompal, lapik & payung stupa, lis genteng puncak tembok. Tiap bentuk ditulis SEKALI di sini (fungsi
+// *Parts) dan dipakai visual (emit.ts) DAN collider (colliders.ts lewat arColShape). Balok data AR_BOXES (pita cover, nav, bake) tetap.
+export interface ColBox { min: [number, number, number]; max: [number, number, number] }
+export interface ColShape { boxes: ColBox[]; hulls: number[][] }
+export interface PrismDef { cx: number; cz: number; r0: number; r1: number; y0: number; y1: number; n: number; phase?: number }
+const cb = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): ColBox => ({ min: [x0, y0, z0], max: [x1, y1, z1] });
+const okBox = (c: ColBox) => c.max[0] - c.min[0] > 0.02 && c.max[1] - c.min[1] > 0.02 && c.max[2] - c.min[2] > 0.02;
+/** Titik prisma tegak segi-n = verteks Geo.prismY (sudut fase + i/n·2π, x = cx + cos·r, z = cz + sin·r). */
+export function prismPts(cx: number, cz: number, r0: number, r1: number, y0: number, y1: number, n: number, phase = 0): number[] {
+  const out: number[] = [];
+  for (const [y, r] of [[y0, r0], [y1, r1]] as const) for (let i = 0; i < n; i++) {
+    const a = phase + (i / n) * Math.PI * 2;
+    out.push(cx + Math.cos(a) * r, y, cz + Math.sin(a) * r);
+  }
+  return out;
+}
+const prismOf = (p: PrismDef) => prismPts(p.cx, p.cz, p.r0, p.r1, p.y0, p.y1, p.n, p.phase ?? 0);
+/** Titik permukaan putar = verteks lathe() di emit.ts (profil [y, r], seg segi, fase 0). */
+export function lathePts(cx: number, cz: number, prof: readonly (readonly [number, number])[], seg: number): number[] {
+  const out: number[] = [];
+  for (const [y, r] of prof) for (let i = 0; i < seg; i++) { const a = (i / seg) * Math.PI * 2; out.push(cx + Math.cos(a) * r, y, cz + Math.sin(a) * r); }
+  return out;
+}
+
+/** Batu besar (a_rock): badan bawah (tapak penuh, sudut tegak terpotong, tepi atas miring) + blok atas menyempit (acak per id). */
+export interface ChamferPart { x0: number; y0: number; z0: number; x1: number; y1: number; z1: number; c: number }
+export function rockParts(b: Box): ChamferPart[] {
+  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, rng = makeRng(hashStr(b.id)), h = y1 - y0;
+  const ix = (x1 - x0) * (0.12 + rng() * 0.12), iz = (z1 - z0) * (0.12 + rng() * 0.12);
+  return [
+    { x0, y0, z0, x1, y1: y1 - h * 0.25, z1, c: 0.45 },
+    { x0: x0 + ix, y0: y1 - h * 0.3, z0: z0 + iz, x1: x1 - ix * 0.6, y1, z1: z1 - iz * 0.8, c: 0.35 },
+  ];
+}
+/** Cincin oktagon blok bersudut terpotong: A kaki, B awal tepi miring, C puncak (masuk cc). Dipakai visual & hull. */
+export function chamferRings(p: ChamferPart): { A: [number, number, number][]; B: [number, number, number][]; C: [number, number, number][] } {
+  const { x0, y0, z0, x1, y1, z1 } = p, cc = Math.min(p.c, (x1 - x0) / 3, (z1 - z0) / 3, (y1 - y0) / 3);
+  const ring = (y: number, ins: number): [number, number, number][] => [
+    [x0 + cc + ins, y, z0 + ins], [x1 - cc - ins, y, z0 + ins], [x1 - ins, y, z0 + cc + ins], [x1 - ins, y, z1 - cc - ins],
+    [x1 - cc - ins, y, z1 - ins], [x0 + cc + ins, y, z1 - ins], [x0 + ins, y, z1 - cc - ins], [x0 + ins, y, z0 + cc + ins]];
+  return { A: ring(y0, 0), B: ring(y1 - cc, 0), C: ring(y1, cc) };
+}
+export function chamferHullPts(p: ChamferPart): number[] { const { A, B, C } = chamferRings(p); return [...A, ...B, ...C].flat(); }
+
+/** Tiang jati pendopo/wihara: umpak batu, alas segi-8, tiang segi-12, sunduk (kepala) kotak, cincin emas. */
+export function columnParts(b: Box) {
+  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, w = Math.min(x1 - x0, z1 - z0);
+  return {
+    base: cb(cx - w * 0.46, y0, cz - w * 0.46, cx + w * 0.46, y0 + 0.45, cz + w * 0.46),
+    plinth: { cx, cz, r0: w * 0.4, r1: w * 0.32, y0: y0 + 0.45, y1: y0 + 0.7, n: 8, phase: Math.PI / 8 } as PrismDef,
+    shaft: { cx, cz, r0: w * 0.34, r1: w * 0.34, y0: y0 + 0.7, y1: y1 - 0.6, n: 12 } as PrismDef,
+    cap: cb(cx - w * 0.5, y1 - 0.6, cz - w * 0.5, cx + w * 0.5, y1, cz + w * 0.5),
+    ring: { cx, cz, r0: w * 0.36, r1: w * 0.36, y0: y1 - 0.75, y1: y1 - 0.6, n: 12 } as PrismDef,
+  };
+}
+/** Lentera batu: alas, tiang, lis, 4 tiang sudut rumah lampu + api, papan atas, atap limas. */
+export function lanternParts(b: Box) {
+  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, w = x1 - x0;
+  const h0 = y1 - 0.92, h1 = y1 - 0.4, p = 0.14, fy = (h0 + h1) / 2, fh = (h1 - h0) * 0.35;
+  return {
+    base: cb(x0, y0, z0, x1, y0 + 0.3, z1),
+    shaft: cb(cx - w * 0.28, y0 + 0.3, cz - w * 0.28, cx + w * 0.28, y1 - 1.0, cz + w * 0.28),
+    ledge: cb(x0 + 0.05, y1 - 1.0, z0 + 0.05, x1 - 0.05, h0, z1 - 0.05),
+    posts: ([[x0 + 0.08, z0 + 0.08], [x1 - 0.08 - p, z0 + 0.08], [x0 + 0.08, z1 - 0.08 - p], [x1 - 0.08 - p, z1 - 0.08 - p]] as const)
+      .map(([x, z]) => cb(x, h0, z, x + p, h1, z + p)),
+    flame: cb(cx - w * 0.18, fy - fh, cz - w * 0.18, cx + w * 0.18, fy + fh, cz + w * 0.18),
+    slab: cb(x0, h1, z0, x1, h1 + 0.12, z1),
+    roof: { cx, cz, r0: w * 0.5, r1: 0.05, y0: h1 + 0.12, y1, n: 4, phase: Math.PI / 4 } as PrismDef,
+  };
+}
+/** Sumur batu segi-8 (sisi rata = tepi tapak): dinding sampai muka air, bibir 0.25 (cincin), 2 tiang + palang kerekan. */
+export function wellParts(b: Box) {
+  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, r = (x1 - x0) / 2 / Math.cos(Math.PI / 8);
+  return {
+    cx, cz, r, rIn: r * 0.82, y0, y1, water: y1 - 0.25, n: 8, phase: Math.PI / 8,
+    posts: [-1, 1].map(sg => cb(cx + sg * r * 0.8 - 0.12, y1, cz - 0.12, cx + sg * r * 0.8 + 0.12, 3.6, cz + 0.12)),
+    bar: cb(cx - r * 0.85, 3.4, cz - 0.1, cx + r * 0.85, 3.6, cz + 0.1),
+  };
+}
+/** Gerobak: bak, papan atas, 2 roda cakram (sumbu Z) di kedua sisi. */
+export function cartParts(b: Box) {
+  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, cx = (x0 + x1) / 2, r = 1.05, t = 0.36;
+  return {
+    body: cb(x0 + 0.1, y0, z0 + 0.35, x1 - 0.1, y1 - 0.5, z1 - 0.35),
+    top: cb(x0, y1 - 0.5, z0 + 0.25, x1, y1, z1 - 0.25),
+    wheels: ([[z0, z0 + t, -1], [z1 - t, z1, 1]] as const).map(([za, zb, side]) => ({ cx, cy: y0 + r, r, za, zb, side, n: 12 })),
+  };
+}
+/** Arca: dwarapala (berlutut, gada) / Buddha bersila di atas teratai. */
+export function statueParts(b: Box) {
+  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, w = x1 - x0;
+  const base = cb(x0, y0, z0, x1, y0 + 1.1, z1);
+  if (b.id === 'B_STATUE') return {
+    cx, cz, w, base, buddha: {
+      lotus: { cx, cz, r0: w * 0.46, r1: w * 0.46, y0: y0 + 1.1, y1: y0 + 1.45, n: 12 } as PrismDef,
+      lap: cb(cx - w * 0.42, y0 + 1.45, cz - w * 0.3, cx + w * 0.42, y0 + 1.95, cz + w * 0.3),
+      body: cb(cx - w * 0.22, y0 + 1.95, cz - w * 0.16, cx + w * 0.22, y0 + 3.0, cz + w * 0.16),
+      head: { cx, cz, r0: w * 0.15, r1: w * 0.12, y0: y0 + 3.0, y1: y0 + 3.62, n: 10 } as PrismDef,
+      ush: { cx, cz, r0: w * 0.08, r1: 0.02, y0: y0 + 3.62, y1: y1 - 0.02, n: 8 } as PrismDef,
+    }, dvara: null,
+  };
+  return {
+    cx, cz, w, base, buddha: null, dvara: {
+      legs: cb(cx - w * 0.36, y0 + 1.1, cz - w * 0.32, cx + w * 0.36, y0 + 1.7, cz + w * 0.36),
+      body: cb(cx - w * 0.3, y0 + 1.7, cz - w * 0.28, cx + w * 0.3, y0 + 3.0, cz + w * 0.2),
+      head: cb(cx - w * 0.24, y0 + 3.0, cz - w * 0.2, cx + w * 0.24, y1 - 0.05, cz + w * 0.24),
+      crown: cb(cx - w * 0.26, y1 - 0.25, cz - w * 0.22, cx + w * 0.26, y1, cz + w * 0.22),
+      club: cb(cx + w * 0.3, y0 + 1.1, cz + w * 0.1, cx + w * 0.46, y0 + 3.1, cz + w * 0.3),
+    },
+  };
+}
+/** Genta perunggu di rangka jati: profil lathe CEMBUNG (jari-jari menyempit makin cepat ke atas) → hull Rapier = visual persis. Dulu
+ *  berpinggang (0.98 → 0.86) → hull cembung 0.09 u lebih gemuk di pinggang. */
+export const BELL_PROF: readonly (readonly [number, number])[] = [[1.25, 1.18], [1.5, 1.17], [2.2, 1.12], [3.4, 1.0], [4.3, 0.88], [4.65, 0.62], [4.8, 0.2]];
+export function bellParts(b: Box) {
+  const [x0, y0] = b.min, [x1, y1] = b.max, cx = (x0 + x1) / 2, cz = (b.min[2] + b.max[2]) / 2;
+  return {
+    cx, cz, seg: 16, prof: BELL_PROF,
+    posts: [cb(x0, y0, cz - 0.25, x0 + 0.4, y1 - 0.4, cz + 0.25), cb(x1 - 0.4, y0, cz - 0.25, x1, y1 - 0.4, cz + 0.25)],
+    feet: [cb(x0, y0, cz - 0.35, x0 + 0.5, y0 + 0.4, cz + 0.35), cb(x1 - 0.5, y0, cz - 0.35, x1, y0 + 0.4, cz + 0.35)],
+    beam: cb(x0, y1 - 0.5, cz - 0.3, x1, y1, cz + 0.3),
+    trim: cb(x0 + 0.4, y1 - 0.55, cz - 0.32, x1 - 0.4, y1 - 0.5, cz + 0.32),
+    rod: cb(cx - 0.08, 4.8, cz - 0.08, cx + 0.08, y1 - 0.5, cz + 0.08),
+  };
+}
+/** Tungku dupa: umpak batu + bejana perunggu (lathe). */
+export function urnParts(b: Box) {
+  const [x0, y0, z0] = b.min, [x1, , z1] = b.max, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, w = x1 - x0;
+  return {
+    cx, cz, w, seg: 12, base: cb(x0, y0, z0, x1, y0 + 0.9, z1),
+    // profil cembung (hull = visual): dulu leher 0.4w di bawah bibir 0.44w → hull 0.1 u lebih gemuk di leher
+    prof: [[0.9, w * 0.22], [1.05, w * 0.42], [1.6, w * 0.48], [2.0, w * 0.46], [2.15, w * 0.44], [2.2, w * 0.3]] as [number, number][],
+  };
+}
+/** Altar: kaki, badan menjorok masuk, papan atas, sesaji (keranjang + 4 kuntum bunga). */
+export function altarParts(b: Box) {
+  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+  return {
+    cx, cz, base: cb(x0, y0, z0, x1, y0 + 0.3, z1), body: cb(x0 + 0.15, y0 + 0.3, z0 + 0.15, x1 - 0.15, y1 - 0.5, z1 - 0.15),
+    slab: cb(x0, y1 - 0.5, z0, x1, y1 - 0.3, z1), basket: cb(cx - 0.5, y1 - 0.3, cz - 0.5, cx + 0.5, y1 - 0.12, cz + 0.5),
+    flowers: ([[-0.25, -0.2, 0xf4f0e8], [0.2, -0.22, 0xe9572c], [-0.18, 0.24, 0xf2c23a], [0.24, 0.2, 0xd8346a]] as const)
+      .map(([dx, dz, color]) => ({ color, box: cb(cx + dx - 0.11, y1 - 0.12, cz + dz - 0.11, cx + dx + 0.11, y1, cz + dz + 0.11) })),
+  };
+}
+/** Pagar batu teras: kaki penuh, badan berelief masuk 0.06, lis atas penuh. */
+export function balusParts(b: Box): ColBox[] {
+  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max;
+  return [cb(x0, y0, z0, x1, y0 + 0.15, z1), cb(x0 + 0.06, y0 + 0.15, z0 + 0.06, x1 - 0.06, y1 - 0.25, z1 - 0.06), cb(x0, y1 - 0.25, z0, x1, y1, z1)];
+}
+/** Tingkat candi / perwara: tingkat kecil (≤ 1.5) = ratna (pinakel), tingkat 1 = kaki + pita tengah masuk 0.12 + lis; lainnya balok penuh. */
+export function templeParts(b: Box): { boxes: ColBox[]; prisms: PrismDef[] } | null {
+  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, w = x1 - x0, d = z1 - z0, n = Number(b.id.split('_').pop());
+  if (w <= 1.5 && d <= 1.5) return { boxes: [], prisms: ratnaPrisms((x0 + x1) / 2, y0, (z0 + z1) / 2, Math.min(w, d), y1 - y0) };
+  if (n === 1) return { prisms: [], boxes: [cb(x0, y0, z0, x1, y0 + 0.35, z1), cb(x0 + 0.12, y0 + 0.35, z0 + 0.12, x1 - 0.12, y1 - 0.45, z1 - 0.12),
+    cb(x0, y1 - 0.45, z0, x1, y1, z1)] };
+  return null;
+}
+/** Pilar batu rebah sepanjang Z (silinder segi-10) + kepala pilar patah (kotak). */
+export function pillarParts(b: Box) {
+  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, cx = (x0 + x1) / 2, r = (x1 - x0) / 2;
+  return { cx, cy: y0 + r, r, n: 10, zc: (z0 + z1) / 2, za: z0 + 1.1, zb: z1, head: cb(x0, y0, z0, x1, y1, z0 + 1.1) };
+}
+/** Menara candi bentar: tingkat menyempit di X (lis andesit 7…7.4 penuh, 7.4…10.8 masuk 0.4, puncak masuk 1.2). */
+export function bentarParts(b: Box): ColBox[] {
+  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max;
+  return [cb(x0, y0, z0, x1, 7.4, z1), cb(x0 + 0.4, 7.4, z0, x1 - 0.4, 10.8, z1), cb(x0 + 1.2, 10.8, z0, x1 - 1.2, y1, z1)];
+}
+/** Reruntuhan: badan + ruas puncak gompal (tinggi acak per id). */
+export function ruinParts(b: Box): { body: ColBox; segs: ColBox[] } {
+  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, rng = makeRng(hashStr(b.id));
+  const alongZ = z1 - z0 > x1 - x0, L = alongZ ? z1 - z0 : x1 - x0, n = Math.max(2, Math.round(L / 1.1)), segs: ColBox[] = [];
+  for (let i = 0; i < n; i++) {
+    const a = (alongZ ? z0 : x0) + (i / n) * L, c = a + L / n, hh = y1 - 0.35 * rng();
+    segs.push(alongZ ? cb(x0, y1 - 0.35, a, x1, hh, c) : cb(a, y1 - 0.35, z0, c, hh, z1));
+  }
+  return { body: cb(x0, y0, z0, x1, y1 - 0.35, z1), segs };
+}
+/** Lapik stupa kecil: kaki penuh + badan masuk 0.1. */
+export function stupaSParts(b: Box): ColBox[] {
+  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max;
+  return [cb(x0, y0, z0, x1, y0 + 0.4, z1), cb(x0 + 0.1, y0 + 0.4, z0 + 0.1, x1 - 0.1, y1, z1 - 0.1)];
+}
+/** Ratna (mahkota bertingkat) = 3 prisma segi-8 menyempit — visual (emit.ratna) & collider (puncak yasti) memakai ini. */
+export function ratnaPrisms(x: number, y: number, z: number, w: number, h: number): PrismDef[] {
+  const r = w / 2, ph = Math.PI / 8;
+  return [
+    { cx: x, cz: z, r0: r, r1: r, y0: y, y1: y + h * 0.25, n: 8, phase: ph },
+    { cx: x, cz: z, r0: r * 0.92, r1: r * 0.7, y0: y + h * 0.25, y1: y + h * 0.55, n: 8, phase: ph },
+    { cx: x, cz: z, r0: r * 0.7, r1: r * 0.08, y0: y + h * 0.55, y1: y + h, n: 8, phase: ph },
+  ];
+}
+/** Stupa induk: lapik berundak (A_STUPA_1) / harmika (_2, balok penuh) / yasti + 3 payung chattra + ratna (_3). */
+export function stupaParts(b: Box): { boxes: ColBox[]; prisms: PrismDef[] } | null {
+  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, w = x1 - x0;
+  if (b.id === 'A_STUPA_1') return { prisms: [], boxes: [cb(x0, y0, z0, x1, y0 + 0.6, z1), cb(x0 + 0.3, y0 + 0.6, z0 + 0.3, x1 - 0.3, y0 + 1.5, z1 - 0.3),
+    cb(x0 + 0.15, y0 + 1.5, z0 + 0.15, x1 - 0.15, y1, z1 - 0.15)] };
+  if (b.id !== 'A_STUPA_3') return null;
+  const prisms: PrismDef[] = [{ cx, cz, r0: w * 0.35, r1: w * 0.18, y0, y1: y1 - 0.4, n: 8 }];
+  for (let i = 0; i < 3; i++) { const y = y0 + 0.6 + i * 1.0, r = w * 0.5 - i * 0.06; prisms.push({ cx, cz, r0: r, r1: r, y0: y, y1: y + 0.18, n: 8 }); }
+  prisms.push(...ratnaPrisms(cx, y1 - 0.4, cz, w * 0.5, 0.4));
+  return { boxes: [], prisms };
+}
+/** Lapak pasar: papan meja, badan meja, baki per petak + tumpukan dagangan (tinggi & warna acak per id). */
+export const STALL_GOODS = [0xd94b2b, 0xe6a122, 0x7bae3a, 0x9b3fa0, 0xf2d24a, 0x3c8c4e] as const;
+export function stallParts(b: Box) {
+  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, rng = makeRng(hashStr(b.id));
+  const cells: { tray: ColBox; good: ColBox | null; color: number }[] = [];
+  for (let x = x0 + 0.15; x < x1 - 0.1; x += 0.95) for (let z = z0 + 0.15; z < z1 - 0.1; z += 0.95) {
+    const color = STALL_GOODS[Math.floor(rng() * STALL_GOODS.length)], hh = 0.45 + rng() * 0.6;
+    const good = cb(x + 0.1, y1 - 0.85, z + 0.1, Math.min(x + 0.75, x1 - 0.15), Math.min(y1, y1 - 0.85 + hh), Math.min(z + 0.75, z1 - 0.15));
+    cells.push({ tray: cb(x, y1 - 1.05, z, Math.min(x + 0.85, x1 - 0.05), y1 - 0.85, Math.min(z + 0.85, z1 - 0.05)), good: okBox(good) ? good : null, color });
+  }
+  return { top: cb(x0, y1 - 1.3, z0, x1, y1 - 1.05, z1), body: cb(x0 + 0.05, y0, z0 + 0.05, x1 - 0.05, y1 - 1.3, z1 - 0.05), cells, clothIdx: Math.floor(rng() * 4) };
+}
+/** Tinggi lis genteng (roofCap) di puncak tembok: wihara & spawn Biru 0.7, dermaga 0.5, lainnya 0 (lis andesit rata = balok penuh). */
+export function wallCap(b: Box): number {
+  if (b.style !== 'a_wall') return 0;
+  if (b.id.startsWith('MON_') || b.id.startsWith('BS_')) return 0.7;
+  return b.id.startsWith('RS_') ? 0.5 : 0;
+}
+/** Tembok + lis pelana = prisma segi-5 (bubungan di sepanjang sumbu panjang, sama dengan roofCap). */
+export function wallCapHullPts(b: Box, cap: number): number[] {
+  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, ye = y1 - cap;
+  const pts = [x0, y0, z0, x1, y0, z0, x0, y0, z1, x1, y0, z1, x0, ye, z0, x1, ye, z0, x0, ye, z1, x1, ye, z1];
+  if (z1 - z0 >= x1 - x0) { const cx = (x0 + x1) / 2; pts.push(cx, y1, z0, cx, y1, z1); } else { const cz = (z0 + z1) / 2; pts.push(x0, y1, cz, x1, y1, cz); }
+  return pts;
+}
+/** Bentuk collider khusus balok (null = balok penuh): SATU tempat untuk semua properti di atas. */
+export function arColShape(b: Box): ColShape | null {
+  switch (b.style) {
+    case 'a_trunk': return { boxes: [], hulls: [treeHullPts(b)] };
+    case 'a_rock': return { boxes: [], hulls: rockParts(b).map(chamferHullPts) };
+    case 'a_column': { const P = columnParts(b); return { boxes: [P.base, P.cap], hulls: [prismOf(P.plinth), prismOf(P.shaft)] }; }
+    case 'a_lantern': { const P = lanternParts(b); return { boxes: [P.base, P.shaft, P.ledge, ...P.posts, P.flame, P.slab], hulls: [prismOf(P.roof)] }; }
+    case 'a_well': {
+      const P = wellParts(b), hulls = [prismPts(P.cx, P.cz, P.r, P.r, P.y0, P.water, P.n, P.phase)];
+      for (let i = 0; i < P.n; i++) {                                  // bibir: 8 ruas antara cincin dalam & luar
+        const a0 = P.phase + (i / P.n) * Math.PI * 2, a1 = P.phase + ((i + 1) / P.n) * Math.PI * 2, pts: number[] = [];
+        for (const y of [P.water, P.y1]) for (const r of [P.rIn, P.r]) for (const a of [a0, a1]) pts.push(P.cx + Math.cos(a) * r, y, P.cz + Math.sin(a) * r);
+        hulls.push(pts);
+      }
+      return { boxes: [...P.posts, P.bar], hulls };
+    }
+    case 'a_cart': {
+      const P = cartParts(b), hulls: number[][] = [];
+      for (const wh of P.wheels) {
+        const pts: number[] = [];
+        for (const z of [wh.za, wh.zb]) for (let i = 0; i < wh.n; i++) { const a = (i / wh.n) * Math.PI * 2; pts.push(wh.cx + Math.cos(a) * wh.r, wh.cy + Math.sin(a) * wh.r, z); }
+        hulls.push(pts);
+      }
+      return { boxes: [P.body, P.top], hulls };
+    }
+    case 'a_statue': {
+      const P = statueParts(b);
+      if (P.buddha) return { boxes: [P.base, P.buddha.lap, P.buddha.body], hulls: [prismOf(P.buddha.lotus), prismOf(P.buddha.head), prismOf(P.buddha.ush)] };
+      const D = P.dvara!;
+      return { boxes: [P.base, D.legs, D.body, D.head, D.crown, D.club], hulls: [] };
+    }
+    case 'a_bell': { const P = bellParts(b); return { boxes: [...P.posts, ...P.feet, P.beam, P.rod], hulls: [lathePts(P.cx, P.cz, P.prof, P.seg)] }; }
+    case 'a_urn': { const P = urnParts(b); return { boxes: [P.base], hulls: [lathePts(P.cx, P.cz, P.prof, P.seg)] }; }
+    case 'a_altar': { const P = altarParts(b); return { boxes: [P.base, P.body, P.slab, P.basket, ...P.flowers.map(f => f.box)], hulls: [] }; }
+    case 'a_balus': return { boxes: balusParts(b), hulls: [] };
+    case 'a_temple': case 'a_shrine': { const P = templeParts(b); return P ? { boxes: P.boxes, hulls: P.prisms.map(prismOf) } : null; }
+    case 'a_pillar': {
+      const P = pillarParts(b), pts: number[] = [];
+      for (const z of [P.za, P.zb]) for (let i = 0; i < P.n; i++) { const a = (i / P.n) * Math.PI * 2; pts.push(P.cx + Math.cos(a) * P.r, P.cy - Math.sin(a) * P.r, z); }
+      return { boxes: [P.head], hulls: [pts] };
+    }
+    case 'a_bentar': return { boxes: bentarParts(b), hulls: [] };
+    case 'a_ruin': { const P = ruinParts(b); return { boxes: [P.body, ...P.segs.filter(okBox)], hulls: [] }; }
+    case 'a_stupaS': return { boxes: stupaSParts(b), hulls: [] };
+    case 'a_stupa': { const P = stupaParts(b); return P ? { boxes: P.boxes, hulls: P.prisms.map(prismOf) } : null; }
+    case 'a_stall': {
+      const P = stallParts(b);
+      return { boxes: [P.top, P.body, ...P.cells.map(c => c.tray).filter(okBox), ...P.cells.flatMap(c => c.good ? [c.good] : [])], hulls: [] };
+    }
+    case 'a_wall': { const cap = wallCap(b); return cap > 0 ? { boxes: [], hulls: [wallCapHullPts(b, cap)] } : null; }
+  }
+  return null;
+}
 
 /** Pembatas tak terlihat di atas tanggul sungai (grup BARRIER: menahan karakter/granat/benda lepas; peluru & garis pandang tembus
  *  → tidak ada bekas peluru melayang di udara, sungai & perahu tetap terlihat). */
