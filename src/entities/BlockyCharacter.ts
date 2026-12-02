@@ -288,6 +288,19 @@ export class BlockyCharacter {
   /** Material bersama untuk balok tubuh yang berhamburan saat mati. */
   get debrisMaterial() { return characterArt(this.team, this.variant).debrisMat; }
 
+  /**
+   * Lepas material milik karakter ini (entitas dibuang di akhir match / ghost killcam diganti): material bersama + 7 material per
+   * bagian + rig Venny. Wajib: dengan bayangan (HIGH+) WebGLShadowMap three menyimpan satu klon MeshDepthMaterial per material
+   * ber-map + alphaTest dan baru melepasnya saat material.dispose() — dulu ±10 klon bocor per match (QA 2026-12-02, STB-04).
+   * Atlas/tekstur, geometri bagian, model senjata, WEAPON_MATERIAL & material serpihan = cache bersama karakter lain / DeathFx →
+   * TIDAK dilepas. Karakter tidak boleh dipakai lagi sesudahnya.
+   */
+  dispose() {
+    this.shared.dispose();
+    for (const k of PART_KEYS) this.mats[k].dispose();
+    if (this.venny) { this.root.remove(this.venny.root); this.venny.dispose(); this.venny = null; }
+  }
+
   /** Pemain lokal: tubuh dipindah ke layer 1 (tidak dirender kamera FPS, tetap kena raycaster). */
   setLayer(layer: number) {
     this.root.traverse(o => o.layers.set(layer));

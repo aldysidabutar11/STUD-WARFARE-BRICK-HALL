@@ -150,3 +150,20 @@ describe('Tiket kembali ke match (halaman ter-refresh / tertutup saat main baren
     expect(t.name).toHaveLength(16); expect(t.alt).toBeNull();
   });
 });
+
+describe('Data pindah host dari jaringan yang tidak dipercaya (QA 2026-12-02)', () => {
+  const evil = { toString: 1, valueOf: 1 };   // String(objek ini) melempar "Cannot convert object to primitive value"
+  it('rencana / cadangan / tiket berisi objek atau teks raksasa → ditolak / dibersihkan tanpa melempar', () => {
+    expect(parsePlan({ code: evil, order: ['p2'] })).toBeNull();
+    expect(parsePlan({ code: 'https://x/?room=%E0%A4%A', order: ['p2'] })).toBeNull();
+    const s = parseSave(JSON.parse(JSON.stringify(save({ ents: [ent(1)] })).replace('"akm"', JSON.stringify(evil)).replace('"holo"', JSON.stringify('x'.repeat(5000)))));
+    expect(s).not.toBeNull();
+    expect(s!.ents[0].weapon).toBe('');
+    expect(s!.ents[0].scope).toHaveLength(24);
+    const now = 1_800_000_000_000;
+    expect(parseTicket({ code: evil, pid: 'p3', name: 'A', t: now, match: false }, now)).toBeNull();
+    const t = parseTicket({ code: 'K7RB2X', pid: 'p3', name: 'A'.repeat(15) + String.fromCodePoint(0x1d400, 0x1d401), t: now, match: false }, now)!;
+    expect(Array.from(t.name)).toHaveLength(16);
+    expect(t.name.endsWith(String.fromCodePoint(0x1d400))).toBe(true);   // dipotong per huruf, bukan di tengah pasangan surrogate
+  });
+});

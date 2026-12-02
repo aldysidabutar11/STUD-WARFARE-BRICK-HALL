@@ -13,6 +13,9 @@ import { MV_LANES, MV_NAV } from '../src/world/maps/meridian/nav';
 import { meridianColliders } from '../src/world/maps/meridian/colliders';
 import { removeColliders } from '../src/world/maps/shared';
 import { PROP_SIZE } from '../src/world/propKinds';
+import { Geo } from '../src/world/maps/steelyard/visual/geo';
+import { emitMeridian } from '../src/world/maps/meridian/emit';
+import { zFights, zfText } from './geoCheck';
 
 const LEVELS = [0, 1.5, 3, 6.5];
 /** Penghalang badan karakter di lantai `lvl` (pita 0.6–4.9 di atas lantai), tanpa lantai/pelat di bawahnya. */
@@ -247,6 +250,20 @@ describe('Meridian Vault — collider = visual: plafon skylight & barikade papan
       expect(physics.losBlocked(o.x, o.y, o.z, far.x, far.y, far.z), b.id).toBe(true);
     }
   });
+});
+
+// QA 2026-12-02 (MAP-06, render GPU): papan barikade Spawn Merah sebidang dengan tiang/inti, karpet panggung B hanya 0.006 di atas marmer.
+// Pindaian Node (tests/geoCheck) juga menemukan layar CCTV 0.005 di depan monitor, tiang etalase sebidang tutupnya, pita barikade baja
+// sebidang ujung rangka, bingkai skylight West Long sebidang massa RS_TOP.
+describe('Meridian Vault — tanpa z-fighting (muka sebidang beda permukaan yang terlihat)', () => {
+  it('seluruh geometri statis: 0 pasangan muka sebidang (jarak < 0.008 u, searah) beda bucket/warna/UV di ruang terbuka', () => {
+    const g = new Geo();
+    emitMeridian(g, MV_BOXES);
+    const pr = physics.newPointProj();
+    const free = (x: number, y: number, z: number) => !(physics.projectPointInto({ x, y, z }, QUERY.LOS, undefined, pr) && pr.isInside);
+    const zf = zFights(g, { free, skip: new Set(['decalA', 'decalB', 'sign']) });   // decal & papan ber-polygonOffset
+    expect(zfText(zf)).toEqual([]);
+  }, 60000);
 });
 
 describe('Meridian Vault — area, permukaan, latihan, benda', () => {

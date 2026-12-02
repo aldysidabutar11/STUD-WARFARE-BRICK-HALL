@@ -1,6 +1,6 @@
 // tests/accounts.test.ts — aturan akun & leaderboard MURNI (src/game/Leaderboard.ts) + cermin aturan database (supabase/accounts.sql):
 // daftar nama terlarang, papan, map, parameter fungsi — harus identik dengan SQL (database = penegak sebenarnya).
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import SQL from '../supabase/accounts.sql?raw';
 import {
   BOARDS, RESERVED_NAMES, authErrorText, buildReport, dbErrorText, emailLooksValid, formatValue, isDbRejection, maskEmail, passwordProblem,
@@ -150,5 +150,45 @@ describe('laporan hasil match', () => {
       expect(reportIssues(r)).toEqual([]);
     }
     expect(made).toBeGreaterThan(200);
+  });
+});
+
+describe('api/keepalive.js — Vercel Cron (QA 2026-12-02: SEC-12a)', () => {
+  interface Out { code: number; body: Record<string, unknown> }
+  const SUPA = 'ISI-RESPONS-SUPABASE-JANGAN-DIGEMAKAN';
+  afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+  async function call(auth: string | undefined, secret: string | undefined, upstream: { ok: boolean; status: number } | 'throw' = { ok: true, status: 200 }) {
+    vi.stubEnv('CRON_SECRET', secret);
+    vi.stubEnv('VITE_SUPABASE_URL', 'https://proyek.supabase.co/');
+    vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'sb_publishable_uji');
+    const fetchMock = vi.fn(async () => {
+      if (upstream === 'throw') throw new Error('jaringan putus ' + SUPA);
+      return { ok: upstream.ok, status: upstream.status, text: async () => SUPA };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { default: handler } = await import(/* @vite-ignore */ new URL('../api/keepalive.js', import.meta.url).href);
+    const out: Out = { code: 0, body: {} };
+    const res = { status(c: number) { out.code = c; return this; }, json(b: Record<string, unknown>) { out.body = b; return this; } };
+    await handler({ headers: auth === undefined ? {} : { authorization: auth } }, res);
+    return { out, fetchMock };
+  }
+  it('CRON_SECRET terisi: header salah / tidak ada / beda panjang → 401 tanpa memanggil Supabase; header benar → 200', async () => {
+    for (const h of [undefined, 'Bearer salah', 'Bearer rahasia-panjang-x', 'rahasia-panjang', 'Bearer rahasia-panjan']) {
+      const { out, fetchMock } = await call(h, 'rahasia-panjang');
+      expect(out.code, String(h)).toBe(401);
+      expect(fetchMock).not.toHaveBeenCalled();
+    }
+    const { out, fetchMock } = await call('Bearer rahasia-panjang', 'rahasia-panjang');
+    expect(out.code).toBe(200);
+    expect(fetchMock).toHaveBeenCalledWith('https://proyek.supabase.co/rest/v1/keepalive?select=id&limit=1', { headers: { apikey: 'sb_publishable_uji' } });
+  });
+  it('isi respons / error Supabase tidak pernah digemakan (dulu body ≤ 300 karakter ikut di respons publik); tanpa CRON_SECRET tetap jalan', async () => {
+    for (const up of [{ ok: true, status: 200 }, { ok: false, status: 401 }, 'throw'] as const) {
+      const { out } = await call(undefined, undefined, up);
+      expect(JSON.stringify(out.body)).not.toContain(SUPA);
+      expect(out.body.ok).toBe(up !== 'throw' && up.ok);
+      expect(out.code).toBe(up !== 'throw' && up.ok ? 200 : 502);
+    }
   });
 });

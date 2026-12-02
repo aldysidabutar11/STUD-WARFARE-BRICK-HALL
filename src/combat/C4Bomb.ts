@@ -5,13 +5,15 @@
 // memajukan timer tampilan. Logika murni (matriks menang, damage, beep, giliran pembawa) di game/BombRules.ts.
 import * as THREE from 'three';
 import { RAPIER, physics } from '../physics/Physics';
-import { GROUPS } from '../physics/groups';
+import { GROUPS, QUERY } from '../physics/groups';
 import { BodyLerp } from '../core/BodyLerp';
 import { BOMB_CFG } from '../config/bombConfig';
 import { XCFG } from '../config/extraConfig';
 import { bus } from '../core/EventBus';
 import { ctx } from '../game/ctx';
-import { beepInterval, c4Damage, canDefuseFrom, pickCarrier, siteAt, type BombSiteDef, type TeamColor } from '../game/BombRules';
+import { beepInterval, c4Damage, c4OutY, canDefuseFrom, nearestNode3D, nodeLevelNear, pickCarrier, siteAt, type BombSiteDef,
+  type TeamColor } from '../game/BombRules';
+import { CFG } from '../config/gameConfig';
 import { currentMap } from '../world/maps/current';
 import * as R from '../audio/Recipes';
 import type { Entity } from '../entities/Entity';
@@ -73,6 +75,12 @@ export function c4Model(ledMat?: THREE.Material): { group: THREE.Group; led: THR
 }
 
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _d = new THREE.Vector3(), _imp = new THREE.Vector3();
+const _o = { x: 0, y: 0, z: 0 }, _down = { x: 0, y: -1, z: 0 }, _rot = { x: 0, y: 0, z: 0, w: 1 };
+/** Cincin titik pijak di sekitar C4 untuk cek "terjangkau" (pusat + 8 arah x 2 jari-jari di dalam jangkauan pungut). */
+const REACH_RINGS = [0, 0.45, 0.8].map(k => k * BOMB_CFG.c4.pickupRadius);
+/** Tinggi tangan pemungut di atas kaki & batas beda tinggi pungut (fixedUpdate: |kaki + 1 - C4| < 2.6), dengan margin 0.2. */
+const PICK_HAND = 1, PICK_DY = 2.6 - 0.2;
+const PL = CFG.player;
 const LED_ON = new THREE.Color(0xff2a1e), LED_OFF = new THREE.Color(0x3a0505);
 
 export class BombSystem {
@@ -91,6 +99,13 @@ export class BombSystem {
   private body: RAPIER.RigidBody | null = null;
   private readonly lerp = new BodyLerp();
   private restT = 0;
+  /** Posisi kaki pembawa saat C4 jatuh (cadangan relokasi), sah bila di dalam map; jumlah relokasi jatuh ini. */
+  private readonly dropAt = new THREE.Vector3();
+  private dropAtOk = false;
+  private relocs = 0;
+  /** Ambang keluar map per graf nav (dihitung sekali per map). */
+  private outNav: unknown = null; private outYv = -3;
+  private standCap: RAPIER.Capsule | null = null;
   private beepT = 0; private keypadT = 0; private ledT = 0;
   private readonly mesh: THREE.Group;
   private readonly ledMat = new THREE.MeshBasicMaterial({ color: LED_OFF.clone() });
@@ -110,7 +125,7 @@ export class BombSystem {
   reset() {
     this.removeBody();
     this.state = 'none'; this.carrier = -1; this.site = null; this.fuseLeft = 0;
-    this.planter = -1; this.plantT = 0; this.defuser = -1; this.defuseT = 0; this.restT = 0;
+    this.planter = -1; this.plantT = 0; this.defuser = -1; this.defuseT = 0; this.restT = 0; this.relocs = 0; this.dropAtOk = false;
     this.mesh.visible = false; this.dirty = true;
   }
   resetMatch() { this.reset(); this.carried.clear(); this.attackers = BOMB_CFG.attackers; }
@@ -189,9 +204,10 @@ export class BombSystem {
 
   private drop(c: Entity | undefined) {
     const p = c ? c.pos : this.pos;
+    this.dropAt.copy(p); this.dropAtOk = p.y >= this.outY(); this.relocs = 0;
     this.pos.set(p.x, p.y + 1.4, p.z);
     this.carrier = -1; this.planter = -1; this.plantT = 0; this.state = 'dropped'; this.restT = 0;
-    this.spawnBody(this.pos, c ? c.yaw : 0);
+    this.spawnBody(this.pos, c ? c.yaw : 0, true);
     if (c) c.c4Held = false;
     this.emit('drop', c ? c.id : -1);
   }
@@ -201,14 +217,15 @@ export class BombSystem {
     this.emit('carry', e.id);
   }
 
-  private spawnBody(p: THREE.Vector3, yaw: number) {
+  /** toss = lemparan kecil saat jatuh dari pembawa; relokasi / cadangan tanpa kecepatan (dulu dilempar ulang tiap relokasi). */
+  private spawnBody(p: THREE.Vector3, yaw: number, toss: boolean) {
     this.removeBody();
-    const w = physics.world;
+    const w = physics.world, v = toss ? 1.5 : 0;
     const body = w.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(p.x, p.y, p.z)
       .setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) })
-      .setLinvel(-Math.sin(yaw) * 1.5, 1.5, -Math.cos(yaw) * 1.5).setCcdEnabled(true).setLinearDamping(0.4).setAngularDamping(0.8));
+      .setLinvel(-Math.sin(yaw) * v, v, -Math.cos(yaw) * v).setCcdEnabled(true).setLinearDamping(0.4).setAngularDamping(0.8));
     w.createCollider(RAPIER.ColliderDesc.cuboid(...HALF).setTranslation(0, HALF[1], 0).setDensity(1.2).setFriction(0.8)
-      .setRestitution(0.15).setCollisionGroups(GROUPS.DEBRIS), body);
+      .setRestitution(0.15).setCollisionGroups(GROUPS.C4), body);
     this.body = body;
     this.lerp.snap(body);
   }
@@ -228,15 +245,17 @@ export class BombSystem {
         if (!e.alive || e.team !== this.attackers) continue;
         if (Math.hypot(e.pos.x - this.pos.x, e.pos.z - this.pos.z) <= C.pickupRadius && Math.abs(e.pos.y + 1 - this.pos.y) < 2.6) { this.pickup(e); return; }
       }
-      // C4 diam di tempat yang tidak terjangkau (di atas benda tinggi / keluar map) → pindah ke node nav terdekat
+      // keluar map (di bawah node nav terendah − outBelow) → pindah segera; diam BERTUMPU (di atas map/prop, bukan mayat) di tempat
+      // tak terjangkau (puncak peti/rak, celah) → pindah, dicek sekali per keadaan diam. Tujuan = node nav terdekat 3D yang tidak lebih
+      // tinggi dari C4 (dulu NavGraph.nearest ber-saring-lantai: teleport ±47 u ke panggung B Candi Arunika / Lembah Lonceng, ±15 u ke
+      // platform Mid Meridian), terlalu jauh → posisi kaki pembawa saat jatuh. Tanpa kecepatan lempar; dirty hanya saat pindah.
       const v = this.body?.linvel();
-      this.restT = v && Math.hypot(v.x, v.y, v.z) < 0.15 ? this.restT + dt : 0;
-      if (this.pos.y < -3 || this.restT > C.unreachableAfter) {
-        const n = ctx.nav.nodes[ctx.nav.nearest(this.pos.x, this.pos.y, this.pos.z)];
-        if (this.pos.y < -3 || Math.hypot(n.x - this.pos.x, n.y - this.pos.y, n.z - this.pos.z) > 2.6) {
-          this.pos.set(n.x, n.y + 0.4, n.z); this.spawnBody(this.pos, 0); this.dirty = true;
-        }
-        this.restT = -1e9;   // cek sekali per jatuh
+      this.restT = v && Math.hypot(v.x, v.y, v.z) < 0.15 && this.supported() ? this.restT + dt : 0;
+      if (this.pos.y < this.outY()) {
+        if (this.relocs < C.maxRelocs) this.relocate(true);
+      } else if (this.restT > C.unreachableAfter) {
+        this.restT = -1e9;   // sekali per keadaan diam
+        if (this.relocs < C.maxRelocs && !this.reachable()) this.relocate(false);
       }
     } else if (this.state === 'planted' && ctx.match.state === 'PLAYING') {
       this.fuseLeft -= dt;
@@ -244,6 +263,53 @@ export class BombSystem {
     }
   }
   postStep() { if (this.body) this.lerp.step(this.body); }
+
+  /** Ambang keluar map map aktif (node nav terendah − outBelow), dihitung sekali per graf nav. */
+  private outY(): number {
+    const nav = ctx.nav;
+    if (nav && nav !== this.outNav) { this.outNav = nav; this.outYv = c4OutY(nav.nodes); }
+    return this.outYv;
+  }
+
+  /** C4 bertumpu pada map / prop / BARRIER (sinar pendek ke bawah dari dasar C4) — bukan tertahan mayat atau masih di udara. */
+  private supported(): boolean {
+    _o.x = this.pos.x; _o.y = this.pos.y + 0.15; _o.z = this.pos.z;
+    return physics.raycast(_o, _down, 0.45, GROUPS.C4) >= 0;
+  }
+
+  /** C4 diam masih bisa dipungut: ada titik pijak (lantai landai, kapsul berdiri muat) dalam jangkauan pungut di sekitarnya yang setinggi
+   *  node nav di dekatnya (= jaringan jalan, bukan puncak peti / rak / atap tanpa node). Sekali per keadaan diam (±40 query). */
+  private reachable(): boolean {
+    const nodes = ctx.nav.nodes, p = this.pos;
+    const cap = this.standCap ??= new RAPIER.Capsule((PL.standHeight - 2 * PL.capsuleRadius) / 2, PL.capsuleRadius - 0.05);
+    for (const r of REACH_RINGS) {
+      for (let k = 0; k < (r > 0 ? 8 : 1); k++) {
+        const a = k * Math.PI / 4, x = p.x + Math.cos(a) * r, z = p.z + Math.sin(a) * r;
+        _o.x = x; _o.y = p.y + PICK_HAND + 0.2; _o.z = z;
+        const hit = physics.raycastNormal(_o, _down, PICK_HAND + 0.2 + PICK_DY + 1, QUERY.LOS);
+        if (!hit || hit.normal.y < 0.7) continue;
+        const gy = _o.y - hit.timeOfImpact;
+        if (Math.abs(gy + PICK_HAND - p.y) >= PICK_DY) continue;
+        _o.y = gy + PL.standHeight / 2 + 0.05;
+        if (physics.world.intersectionWithShape(_o, _rot, cap, undefined, GROUPS.C4) !== null) continue;
+        if (nodeLevelNear(nodes, x, gy, z, C.reachNodeR, C.reachLevelTol)) return true;
+      }
+    }
+    return false;
+  }
+
+  /** Pindahkan C4 jatuh ke node nav terdekat (3D, tidak lebih tinggi dari C4); terlalu jauh / keluar map (relokasi pertama) → posisi
+   *  kaki pembawa saat jatuh. */
+  private relocate(out: boolean) {
+    const nodes = ctx.nav.nodes, p = this.pos;
+    const i = nearestNode3D(nodes, p.x, p.y, p.z, p.y + 0.5);
+    if (i < 0) return;
+    const n = nodes[i], far = Math.hypot(n.x - p.x, n.y - p.y, n.z - p.z) > C.relocMaxDist;
+    if ((far || out) && this.dropAtOk && this.relocs === 0) this.pos.set(this.dropAt.x, this.dropAt.y + 0.4, this.dropAt.z);
+    else this.pos.set(n.x, n.y + 0.4, n.z);
+    this.relocs++; this.restT = 0;
+    this.spawnBody(this.pos, 0, false); this.dirty = true;
+  }
 
   /** Ledakan C4 (host/offline): damage ke SEMUA orang dalam 32 u (okklusi kepala/dada/perut), tanpa penyerang (tanpa kredit kill). */
   private detonate() {
@@ -335,7 +401,10 @@ export class BombSystem {
     for (const [id, k] of carried) this.carried.set(id, k);
     this.attackers = n.a; this.state = n.s; this.carrier = n.c; this.site = n.site; this.fuseLeft = n.f;
     this.pos.set(n.x, n.y, n.z);
-    if (n.s === 'dropped' && ctx.net.role !== 'client') this.spawnBody(this.pos, 0);
+    if (n.s === 'dropped' && ctx.net.role !== 'client') {
+      this.dropAt.set(n.x, n.y, n.z); this.dropAtOk = n.y >= this.outY(); this.relocs = 0;
+      this.spawnBody(this.pos, 0, false);
+    }
     this.dirty = true;
   }
 

@@ -39,6 +39,9 @@ export interface NetCtx {
   restore: (() => void) | null;
   /** Klien: serangan sendiri kena musuh menurut prediksi lokal → umpan balik instan (damage tetap dari host). */
   predictHit: ((victim: Entity, attacker: Entity, dmg: number, part: import('../core/EventBus').HitPart) => void) | null;
+  /** Host: arah tembakan penembak remote = bidikan klien SAAT menembak (perintah ber-tag tembakan, sebelum recoil) ke `out`; false = pakai
+   *  yaw/pitch perintah sekarang. */
+  shotAim: ((shooter: Entity, out: import('three').Vector3) => boolean) | null;
 }
 
 export interface Ctx {
@@ -62,5 +65,5 @@ export interface Ctx {
 
 export const ctx = {
   time: 0, fixedIndex: 0, player: null,
-  net: { role: 'offline', seed: 1, onShot: null, rewind: null, restore: null, predictHit: null },
+  net: { role: 'offline', seed: 1, onShot: null, rewind: null, restore: null, predictHit: null, shotAim: null },
 } as unknown as Ctx;

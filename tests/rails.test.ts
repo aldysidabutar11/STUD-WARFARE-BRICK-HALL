@@ -7,8 +7,8 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { physics, type RAPIER } from '../src/physics/Physics';
 import { GROUPS, QUERY } from '../src/physics/groups';
-import { BOXES, type Box } from '../src/world/MapData';
-import { railParts } from '../src/world/BrickHallBuilder';
+import { BOXES, STAIRS, type Box } from '../src/world/MapData';
+import { BH_HANDRAIL, railParts, stairHandrail, stairHandrailCollider, stairHandrailGeometry } from '../src/world/BrickHallBuilder';
 import { MV_BOXES, mvRailParts } from '../src/world/maps/meridian/layout';
 import { LC_BOXES, lcBalusHull, lcBalusParts } from '../src/world/maps/lonceng/layout';
 import { AP_D2, AP_SHAPE, AP_SLOPED_RAILS, D2_ROT_Y, apRailParts } from '../src/world/maps/apex/layout';
@@ -154,34 +154,56 @@ describe('pegangan tangga miring (Boston, Apex): collider = balok visual — dul
     { map: 'apex', rails: AP_SLOPED_RAILS.map((r, i) => ({ id: `AP_RAIL_${i}`, a: r.a, b: r.b })), w: AP_SHAPE.handrail, h: AP_SHAPE.handrail, seg: (a: number[], b: number[]) => Math.max(2, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) / 2.4)),
       geo: () => { const g = new Geo(); g.pushAt(0, 0, 0, D2_ROT_Y); emitApex(g); g.pop(); return g; } },
   ];
+  /** Sinar menyamping (tegak lurus pegangan, mendatar) di tengah tiap ruas: di dalam penampang harus kena visual & collider tepat di
+   *  muka balok (±0.01), di luar tepinya (±0.015, tegak lurus lereng) harus tembus keduanya. */
+  const check = (rails: { id: string; a: number[]; b: number[] }[], w: number, h: number, seg: (a: number[], b: number[]) => number,
+    visNear: (box: THREE.Box3) => THREE.Mesh, collider: (r: { id: string; a: number[]; b: number[] }) => RAPIER.Collider) => {
+    const rc = new THREE.Raycaster(), bad: string[] = [];
+    let nIn = 0, nOut = 0;
+    for (const r of rails) {
+      const { a, b } = r;
+      const col = collider(r);
+      physics.world.step();
+      const vis = visNear(new THREE.Box3().setFromPoints([new THREE.Vector3(a[0], a[1], a[2]), new THREE.Vector3(b[0], b[1], b[2])]).expandByScalar(0.7));
+      const A = new THREE.Vector3(a[0], a[1], a[2]), d = new THREE.Vector3(b[0], b[1], b[2]).sub(A), L = d.length(); d.normalize();
+      const side = new THREE.Vector3().crossVectors(d, new THREE.Vector3(0, 1, 0)).normalize(), up2 = new THREE.Vector3().crossVectors(side, d).normalize();
+      const n = seg(a, b);
+      for (let i = 0; i < n; i++) {                              // tengah ruas di antara tiang (tiang visual tanpa collider)
+        const c = A.clone().addScaledVector(d, L * (i + 0.5) / n);
+        for (const k of [-h / 2 + 0.012, 0, h / 2 - 0.012, -h / 2 - 0.015, h / 2 + 0.015]) for (const sg of [1, -1]) {
+          const o = c.clone().addScaledVector(up2, k).addScaledVector(side, 0.5 * sg), dir = side.clone().multiplyScalar(-sg);
+          rc.set(o, dir); rc.near = 0; rc.far = 1;
+          const hv = rc.intersectObject(vis, false)[0], hc = physics.raycast(o, dir, 1, QUERY.LOS);
+          const v = hv ? hv.distance : -1, inside = Math.abs(k) < h / 2, at = 0.5 - w / 2;
+          if (inside) { nIn++; if (Math.abs(v - at) > 0.01 || Math.abs(hc - at) > 0.01) bad.push(`${r.id} k ${k.toFixed(3)}: visual ${v.toFixed(3)} collider ${hc.toFixed(3)} (harus ${at})`); }
+          else { nOut++; if ((v >= 0 && v < at + 0.1) || (hc >= 0 && hc < at + 0.1)) bad.push(`${r.id} k ${k.toFixed(3)} (luar): visual ${v.toFixed(3)} collider ${hc.toFixed(3)}`); }
+        }
+      }
+      physics.world.removeCollider(col, false);
+    }
+    return { bad, nIn, nOut };
+  };
   for (const C of CASES) {
     it(`${C.map}: ${C.rails.length} pegangan — sinar menyamping di dalam penampang kena keduanya, di luar tepi (±0.015) tembus keduanya`, () => {
-      const g = C.geo(), rc = new THREE.Raycaster(), bad: string[] = [];
-      let nIn = 0, nOut = 0;
-      for (const r of C.rails) {
-        const { a, b } = r;
-        const col = beamCollider(a, b, C.w, C.h);
-        physics.world.step();
-        const vis = near(g, new THREE.Box3().setFromPoints([new THREE.Vector3(...a), new THREE.Vector3(...b)]).expandByScalar(0.7));
-        const A = new THREE.Vector3(...a), d = new THREE.Vector3(...b).sub(A), L = d.length(); d.normalize();
-        const side = new THREE.Vector3().crossVectors(d, new THREE.Vector3(0, 1, 0)).normalize(), up2 = new THREE.Vector3().crossVectors(side, d).normalize();
-        const n = C.seg(a, b);
-        for (let i = 0; i < n; i++) {                              // tengah ruas di antara tiang (tiang visual tanpa collider)
-          const c = A.clone().addScaledVector(d, L * (i + 0.5) / n);
-          for (const k of [-C.h / 2 + 0.012, 0, C.h / 2 - 0.012, -C.h / 2 - 0.015, C.h / 2 + 0.015]) for (const sg of [1, -1]) {
-            const o = c.clone().addScaledVector(up2, k).addScaledVector(side, 0.5 * sg), dir = side.clone().multiplyScalar(-sg);
-            rc.set(o, dir); rc.near = 0; rc.far = 1;
-            const hv = rc.intersectObject(vis, false)[0], hc = physics.raycast(o, dir, 1, QUERY.LOS);
-            const v = hv ? hv.distance : -1, inside = Math.abs(k) < C.h / 2, at = 0.5 - C.w / 2;
-            if (inside) { nIn++; if (Math.abs(v - at) > 0.01 || Math.abs(hc - at) > 0.01) bad.push(`${r.id} k ${k.toFixed(3)}: visual ${v.toFixed(3)} collider ${hc.toFixed(3)} (harus ${at})`); }
-            else { nOut++; if ((v >= 0 && v < at + 0.1) || (hc >= 0 && hc < at + 0.1)) bad.push(`${r.id} k ${k.toFixed(3)} (luar): visual ${v.toFixed(3)} collider ${hc.toFixed(3)}`); }
-          }
-        }
-        physics.world.removeCollider(col, false);
-      }
-      expect(nIn).toBeGreaterThan(30);
-      expect(nOut).toBeGreaterThan(20);
-      expect(bad.slice(0, 8)).toEqual([]);
+      const g = C.geo();
+      const r = check(C.rails, C.w, C.h, C.seg, (box) => near(g, box), (q) => beamCollider(q.a, q.b, C.w, C.h));
+      expect(r.nIn).toBeGreaterThan(30);
+      expect(r.nOut).toBeGreaterThan(20);
+      expect(r.bad.slice(0, 8)).toEqual([]);
     });
   }
+  // QA 2026-12-02 (MAP-17): pegangan tangga samping Brick Hall dulu convexHull 8 titik ±0.1 TEGAK (balok visual 0.183 tegak di lereng 35°)
+  // + toleransi GJK ±0.02 → selubung tak terlihat menahan peluru di bawah/atas pegangan. Kini collider ASLI builder = kotak berputar.
+  it('brickhall: 4 pegangan tangga samping — collider builder (stairHandrailCollider) = balok visual (stairHandrailGeometry)', () => {
+    const mat = new THREE.MeshBasicMaterial({ side: THREE.FrontSide });
+    const rails = STAIRS.map(s => ({ id: s.id, ...stairHandrail(s) }));
+    const r = check(rails, BH_HANDRAIL.w, BH_HANDRAIL.h, () => 6, (box) => {
+      const s = STAIRS.find(q => box.containsPoint(new THREE.Vector3(...stairHandrail(q).a)))!;
+      const m = new THREE.Mesh(stairHandrailGeometry(s), mat); m.updateMatrixWorld(true);
+      return m;
+    }, (q) => stairHandrailCollider(STAIRS.find(s => s.id === q.id)!));
+    expect(r.nIn).toBeGreaterThan(30);
+    expect(r.nOut).toBeGreaterThan(20);
+    expect(r.bad.slice(0, 8)).toEqual([]);
+  });
 });

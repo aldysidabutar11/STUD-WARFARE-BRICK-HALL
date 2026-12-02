@@ -175,3 +175,99 @@ describe('Pilihan map (multi-map): room & setelan', () => {
     expect(validate({ map: 'atlantis' } as never).map).toBe('brickhall');
   });
 });
+
+// ───────────────────────────── QA 2026-12-02 (ONL-05, SEC-10a, SEC-11, SEC-07b)
+const ch = (...cps: number[]) => String.fromCodePoint(...cps);
+/** Ada surrogate UTF-16 tunggal (potongan emoji / huruf matematika)? Dicek per unit kode (tanpa escape di sumber). */
+function loneSurrogate(s: string): boolean {
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff) { const n = s.charCodeAt(i + 1); if (!(n >= 0xdc00 && n <= 0xdfff)) return true; i++; }
+    else if (c >= 0xdc00 && c <= 0xdfff) return true;
+  }
+  return false;
+}
+
+describe('Teman simulasi tetap siap (ONL-05)', () => {
+  it('Acak Tim / pindah tim tidak mereset siap teman simulasi (dulu Mulai terkunci "Menunggu N pemain siap"); manusia tetap direset', () => {
+    const L = new Lobby('K7RB2X', S());
+    const host = L.join('Host', { local: true })!;
+    const sims = Array.from({ length: 5 }, (_, i) => { const p = L.join('Sim' + i, { sim: true })!; L.setReady(p.id, true); return p; });
+    const human = L.join('Manusia')!;
+    const rng = makeRng(3);
+    let humanMoved = 0;
+    for (let k = 0; k < 8; k++) {
+      L.setReady(human.id, true);
+      const before = human.team;
+      expect(L.shuffle(host.id, rng)).toBe(true);
+      if (human.team !== before) { humanMoved++; expect(human.ready).toBe(false); } else expect(human.ready).toBe(true);
+      expect(sims.every(p => p.ready)).toBe(true);
+    }
+    expect(humanMoved).toBeGreaterThan(0);
+    L.setReady(human.id, true);
+    expect(L.canStart(host.id)).toEqual({ ok: true });
+    const s0 = sims[0];
+    expect(L.switchTeam(s0.id, s0.team === 'blue' ? 'red' : 'blue')).toBe(true);
+    expect(s0.ready).toBe(true);
+    expect(L.canStart(host.id)).toEqual({ ok: true });
+  });
+  it('setReady: true hanya bila berubah (host tidak menyiarkan ulang room untuk aksi yang sama); host selalu siap', () => {
+    const { L, host, friends } = room(1);
+    expect(L.setReady(friends[0].id, true)).toBe(true);
+    expect(L.setReady(friends[0].id, true)).toBe(false);
+    expect(L.setReady(host.id, false)).toBe(false);
+    expect(host.ready).toBe(true);
+    expect(L.setReady('p99', true)).toBe(false);
+  });
+});
+
+describe('Nama aman dari karakter tak terlihat (SEC-10a)', () => {
+  it('pengisi Hangul & karakter tak terlihat dibuang; nama yang tampak kosong → "" (pemanggil memakai nama bawaan)', () => {
+    for (const cp of [0x3164, 0x115f, 0x1160, 0xffa0]) {
+      expect(cleanName(ch(cp).repeat(3)), cp.toString(16)).toBe('');
+      expect(cleanName('A' + ch(cp) + 'B'), cp.toString(16)).toBe('AB');
+    }
+    for (const cp of [0x200b, 0x200d, 0x2060, 0xfeff, 0xad, 0x34f, 0x61c, 0x180e, 0x17b4, 0x17b5, 0xfe0f, 0xe0041, 0x1d173, 0x206a, 0x2800, 0x3000])
+      expect(cleanName('A' + ch(cp) + 'B'), cp.toString(16)).toBe('AB');
+    expect(cleanName(ch(0x200b).repeat(5))).toBe('');
+    expect(cleanName(' _ . - ')).toBe('');                       // tanpa huruf / angka
+    expect(new Lobby('K7RB2X', S()).join(ch(0x3164, 0x3164))!.name).toBe('Pemain');
+  });
+  it('dipotong per huruf (tanpa surrogate tunggal), NFC; nama biasa utuh; bukan string → "" tanpa melempar', () => {
+    const s = cleanName('A'.repeat(15) + ch(0x1d400, 0x1d401));   // huruf matematika tebal = 2 unit UTF-16 per huruf
+    expect(Array.from(s)).toHaveLength(XCFG.lobby.nameMax);
+    expect(loneSurrogate(s)).toBe(false);
+    expect(cleanName('Jose' + ch(0x301))).toBe('Jos' + ch(0xe9));    // é terurai → satu huruf
+    for (const n of ['Budi', 'Siti_2', 'Ayu Putri', 'R' + ch(0xe9) + 'ka', ch(0x5c71, 0x7530)]) expect(cleanName(n)).toBe(n);
+    for (const v of [5, null, undefined, { toString: 1, valueOf: 1 }, ['Budi']]) expect(cleanName(v)).toBe('');
+    expect(cleanName('A'.repeat(1_000_000))).toBe('A'.repeat(XCFG.lobby.nameMax));
+  });
+});
+
+describe('Kode room dari link rusak (SEC-11)', () => {
+  it('%-escape rusak → null (dulu URIError tak tertangkap: boot berhenti & tombol Gabung diam); bukan string → null', () => {
+    expect(parseRoomCode('https://x/?room=%E0%A4%A')).toBeNull();
+    expect(parseRoomCode('https://x/?room=https%3A%2F%2Fx%2F%3Froom%3D%25E0%25A4%25A')).toBeNull();
+    expect(parseRoomCode('https://stud.example/?room=K7R%E0B2X')).toBeNull();
+    expect(parseRoomCode('https://stud.example/?room=K7R%2DB2X')).toBe('K7RB2X');   // %2D = '-'
+    for (const v of [5, null, undefined, { toString: 1, valueOf: 1 }]) expect(parseRoomCode(v)).toBeNull();
+  });
+});
+
+describe('Cermin room dari host yang bisa palsu (SEC-07b)', () => {
+  it('maks 2 × teamSize pemain & tepat satu host (yang pertama); state normal tidak berubah', () => {
+    const players = Array.from({ length: 5000 }, (_, i) => ({ id: 'p' + (i + 1), name: 'X' + i, team: i % 2 ? 'red' : 'blue', ready: true, host: i % 3 === 0 }));
+    const L = Lobby.fromState({ code: 'K7RB2X', settings: S(), nextId: 9999, players } as never, 'p2');
+    expect(L.players).toHaveLength(2 * XCFG.lobby.teamSize);
+    expect(L.players.filter(p => p.host).map(p => p.id)).toEqual(['p1']);
+    const many = Lobby.fromState({ code: 'K7RB2X', settings: S(), nextId: 4, players: [
+      { id: 'p1', name: 'A', team: 'blue', ready: true, host: false }, { id: 'p2', name: 'B', team: 'red', ready: true, host: true },
+      { id: 'p3', name: 'C', team: 'red', ready: true, host: true }] } as never, 'p1');
+    expect(many.players.filter(p => p.host).map(p => p.id)).toEqual(['p2']);
+    const { L: L0 } = room(5);
+    const back = Lobby.fromState(JSON.parse(JSON.stringify(L0.toState())), 'p3');
+    const row = (x: Lobby) => x.players.map(p => [p.id, p.name, p.team, p.ready, p.host]);
+    expect(row(back)).toEqual(row(L0));
+    expect(back.players.find(p => p.id === 'p3')!.local).toBe(true);
+  });
+});

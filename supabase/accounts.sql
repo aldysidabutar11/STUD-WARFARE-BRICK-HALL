@@ -147,6 +147,9 @@ declare
   today int;
 begin
   if uid is null then raise exception 'not_authenticated' using errcode = '28000'; end if;
+  -- kiriman satu pengguna diproses BERURUTAN (kunci sampai transaksi selesai): tanpa ini RPC paralel (READ COMMITTED) sama-sama
+  -- membaca max(created_at)/count(*) sebelum yang lain commit → batas laju di bawah terlewati (mis. 200 kiriman sekaligus)
+  perform pg_advisory_xact_lock(hashtext('sw.submit_match'), hashtext(uid::text));
   select * into prof from public.profiles where id = uid;
   if not found then raise exception 'no_profile' using errcode = '42501'; end if;
   if prof.banned then raise exception 'banned' using errcode = '42501'; end if;

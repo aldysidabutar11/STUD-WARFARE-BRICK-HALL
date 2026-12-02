@@ -196,6 +196,8 @@ export interface BosPart { tag: string; min: V3t; max: V3t }
 /** Bagian bentuk = SATU sumber visual (emit.ts) & collider: pagar jeruji besi, set sofa, meja marmer, rak TV, H-beam, dinding kaca, pot
  *  tanaman. barrier = balok utuh jadi pembatas BARRIER (gerak / granat seperti dulu) + bagian STATIC (peluru & garis pandang lewat celah
  *  yang terlihat); tanpa barrier = bagian STATIC saja (tapak sama). null = balok penuh biasa. */
+/** Konter / kios / resepsionis: badan masuk `inset` dari tepi daun marmer setebal `top`; kaki gelap (plint) masuk 0.02 lagi setinggi `kick`. */
+export const BOS_COUNTER = { inset: 0.08, top: 0.15, kick: 0.2 } as const;
 export function bosColShape(b: Box): { barrier: boolean; parts: BosPart[] } | null {
   const F = bosFrame(b), y0 = b.min[1], y1 = b.max[1], { L0, L1, T0, T1 } = F, tm = (T0 + T1) / 2;
   const [x0, , z0] = b.min, [x1, , z1] = b.max;
@@ -233,6 +235,11 @@ export function bosColShape(b: Box): { barrier: boolean; parts: BosPart[] } | nu
       const n = Math.max(1, Math.round((L1 - L0) / 2.6));
       for (let i = 0; i <= n; i++) { const l = L0 + (L1 - L0) * i / n; parts.push(P('frame', Math.max(L0, l - f / 2), y0, T0, Math.min(L1, l + f / 2), y1, T1)); }
       return { barrier: true, parts };
+    }
+    case 'o_counter': case 'o_kiosk': {   // badan masuk `inset` di bawah daun marmer (dulu kotak penuh: bibir collider 0.08 di lantai & di
+      // bawah daun yang menjorok menahan peluru di udara, QA 2026-12-02 CAFE_COUNTER_W / VER_KIOSK / RECEPTION)
+      const { inset: i, top: t } = BOS_COUNTER;
+      return { barrier: true, parts: [W('body', x0 + i, y0, z0 + i, x1 - i, y1 - t, z1 - i), W('top', x0, y1 - t, z0, x1, y1, z1)] };
     }
     case 'o_planter': {   // badan padat sampai permukaan tanah + bibir setebal rim (dulu tutup tak terlihat 0.2 u di atas tanah)
       const r = BOS_PLANTER.rim, s = y1 - BOS_PLANTER.soil;

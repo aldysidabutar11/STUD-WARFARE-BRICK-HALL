@@ -16,6 +16,8 @@ import { WEAPON_MATERIAL, createOpticMesh, weaponModel } from '../combat/WeaponM
 import type { TacticalBot } from './TacticalBot';
 import type { MeleeKind } from '../core/EventBus';
 import type { FlashExposure, NadeKind } from '../combat/Flash';
+import type { Slot } from '../combat/Slots';
+import type { MeleeReq } from '../combat/Melee';
 
 export interface Stats {
   kills: number; deaths: number; assists: number; score: number; shots: number; hits: number; hsHits: number; hsKills: number;
@@ -56,6 +58,8 @@ export class Entity {
   cookT = 0;                   // waktu sumbu berjalan
   throwOver = true;
   throwAnimT = -1;             // animasi lempar (s sejak lepas)
+  /** Slot yang diminta selama tangan kosong sesudah lempar (THROWN) — dipakai saat kembali (null = slot sebelum granat). */
+  nadeNext: Slot | null = null;
   stats: Stats = newStats();
   /** Kill beruntun sejak spawn terakhir (medali streak). */
   streak = 0;
@@ -68,6 +72,9 @@ export class Entity {
   // serangan jarak dekat (popor / pisau): meleeT = waktu sejak mulai (−1 = tidak), meleeCd = jeda sisa
   meleeT = -1; meleeCd = 0; meleeHit = false;
   meleeKind: MeleeKind = 'butt';
+  /** Serangan jarak dekat yang diminta tapi belum boleh (klik / F saat ayunan, angkat senjata, jeda): dijalankan begitu boleh selama
+   *  ≤ XCFG.weapons.pressBuffer s sejak meleeQAt (ctx.time) dan slot tidak berganti (meleeQSlot) — Melee.queueMelee/runMeleeQueue. */
+  meleeQ: MeleeReq | null = null; meleeQAt = -1e9; meleeQSlot: Slot = 'ar';
   /** Tebasan pisau bergantian: false = kanan→kiri, true = balik kiri→kanan (reset setelah jeda). */
   slashAlt = true; lastSlashT = -99;
   loadout: Loadout = { ...DEFAULT_LOADOUT };

@@ -11,7 +11,7 @@ import { ctx } from './ctx';
 import { currentMap } from '../world/maps/current';
 import type { BotObjective } from '../entities/TacticalBot';
 import type { Entity } from '../entities/Entity';
-import type { BombSiteDef } from './BombRules';
+import { nearestNode3D, type BombSiteDef } from './BombRules';
 
 type Role = 'carrier' | 'escort' | 'lurk' | 'holdA' | 'holdB' | 'holdMid';
 const UPDATE_EVERY = 0.25;
@@ -75,7 +75,7 @@ export class BombBots {
         return this.defend(e, sites, role);
       case 'dropped':
         if (att) {
-          if (this.nearestBot(b.attackers, true) === e) return this.point('pickup', b.pos.x, b.pos.y, b.pos.z, false, false);
+          if (this.nearestBot(b.attackers, true) === e) return this.point('pickup', b.pos.x, b.pos.y, b.pos.z, false, false, true);
           return this.hold(e, sites, role === 'lurk' ? other : this.site, 'atk');
         }
         return this.defend(e, sites, role);
@@ -101,10 +101,13 @@ export class BombBots {
     return best;
   }
 
-  /** Tujuan titik: node nav terdekat lalu titik itu didatangi lurus; use = tahan "pakai" setibanya; look = menghadap titik. */
-  private point(key: string, x: number, y: number, z: number, use: boolean, look: boolean): BotObjective {
+  /** Tujuan titik: node nav terdekat lalu titik itu didatangi lurus; use = tahan "pakai" setibanya; look = menghadap titik.
+   *  near3d (C4 jatuh): node terdekat 3D yang tidak lebih tinggi dari titik — NavGraph.nearest memilih node "selantai" ±levelTol, yang
+   *  untuk C4 di atas peti / di dekat panggung bisa node panggung / platform jauh. */
+  private point(key: string, x: number, y: number, z: number, use: boolean, look: boolean, near3d = false): BotObjective {
     const p = new THREE.Vector3(x, y, z);
-    return { key, node: ctx.nav.nearest(x, y, z), point: p, use, look: look ? p.clone().setY(y + 0.3) : null };
+    const node = near3d ? nearestNode3D(ctx.nav.nodes, x, y, z, y + 0.5) : ctx.nav.nearest(x, y, z);
+    return { key, node, point: p, use, look: look ? p.clone().setY(y + 0.3) : null };
   }
 
   private defend(e: Entity, sites: readonly BombSiteDef[], role: Role): BotObjective {

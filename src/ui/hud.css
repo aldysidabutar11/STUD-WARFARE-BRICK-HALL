@@ -23,7 +23,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #120b06; col
 /* teks penjelas di dalam tombol tetap huruf biasa (mudah dibaca); tombol Google mengikuti pedoman merek */
 .menu button small, .menu button i, .menu button span:not(.g-logo), .menu button.acct-google, .click-resume small { text-transform: none; }
 #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
-#hud { position: fixed; inset: 0; pointer-events: none; z-index: 2; }
+/* --chat-w: lebar kolom chat HUD (kiri bawah) — juga membatasi lebar kolom prompt/toast di tengah agar keduanya tidak bertabrakan:
+   jendela sempit (< ±1224 px) mempersempit chat sehingga kolom tengah tetap ≥ 240 px. Layar ≥ 1224 px = 460 px seperti dulu. */
+#hud { position: fixed; inset: 0; pointer-events: none; z-index: 2; --chat-w: min(460px, 42vw, calc(50vw - 152px)); }
 #ui { position: fixed; inset: 0; z-index: 5; pointer-events: none; }
 #ui > * { pointer-events: auto; }
 
@@ -143,6 +145,10 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #120b06; col
   font-size: calc(var(--ks-size) * 0.85); line-height: 1; color: var(--gold); font-variant-numeric: tabular-nums;
   text-shadow: 0 0 2px #2b1800, 0 2px 3px #000; }
 .ks-more:empty { display: none; }
+/* pemanasan efek bintang (KillStars WARM_FRAMES): dirasterisasi tak terlihat sekali begitu layar loading hilang (biasanya di menu
+   utama) → kill pertama tanpa frame patah. Wadah tetap di pojok kiri bawah, di bawah menu & HUD, tidak menerima sentuhan/klik. */
+.ks-warm-host { position: fixed; left: 0; bottom: 0; z-index: 0; pointer-events: none; }
+.ks-warm { position: absolute; left: 0; bottom: 0; display: flex; gap: 2px; opacity: 0.01; pointer-events: none; }
 .ks-more.pop { animation: ks-pop var(--ks-pop) cubic-bezier(0.2, 0.9, 0.3, 1.25) both; }
 .kstars.out .ks, .kstars.out .ks-more { animation: ks-out var(--ks-out) ease-in both; }
 .kstars.out .ks { animation-delay: calc(var(--i) * var(--ks-stagger)); }
@@ -192,9 +198,20 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #120b06; col
 .score .role.atk { background: #ff9a2e; color: #241000; }
 .score .role.def { background: #2ecfc0; color: #00211e; }
 
-.killfeed { position: absolute; top: 14px; right: 18px; display: flex; flex-direction: column; gap: 4px; align-items: flex-end; font-size: 14px; }
-.killfeed div { background: rgba(0, 0, 0, 0.5); padding: 3px 8px; border-radius: 3px; animation: kf 5s forwards; }
-.killfeed .bt { color: #79b8ff; } .killfeed .rt { color: #ff8a80; } .killfeed .w { opacity: 0.75; margin: 0 6px; }
+/* lebar maks = dari tepi kanan sampai sebelum kotak skor di tengah (kotak skor Bomb Mission ±370 px) — nama panjang dipotong "…"
+   (dulu killfeed nama 16 huruf menutup skor di jendela sempit). Layar lebar: ±745 px+ → tampil sama seperti dulu. */
+.killfeed { position: absolute; top: 14px; right: 18px; display: flex; flex-direction: column; gap: 4px; align-items: flex-end; font-size: 14px;
+  max-width: calc(50vw - 215px); }
+.killfeed div { background: rgba(0, 0, 0, 0.5); padding: 3px 8px; border-radius: 3px; animation: kf 5s forwards; max-width: 100%;
+  display: flex; align-items: center; white-space: nowrap; overflow: hidden; }
+.killfeed .n { min-width: 0; overflow: hidden; text-overflow: ellipsis; }   /* nama menyusut duluan, label senjata tetap utuh */
+.killfeed .n.s { flex-shrink: 0; }                                            /* nama pendek (Hud KF_SHORT) tidak dipotong */
+.killfeed div.notice { display: block; overflow: hidden; text-overflow: ellipsis; }
+.killfeed .bt { color: #79b8ff; } .killfeed .rt { color: #ff8a80; } .killfeed .w { opacity: 0.75; margin: 0 6px; flex: none; }
+@media (max-width: 1000px) {
+  .score { font-size: 16px; gap: 7px; padding: 4px 10px; }
+  .killfeed { font-size: 12px; max-width: calc(50vw - 180px); }
+}
 @keyframes kf { 0%, 85% { opacity: 1; } 100% { opacity: 0; } }
 
 .center-msg { position: absolute; left: 50%; bottom: 22%; transform: translateX(-50%); font-size: 22px; font-weight: 700;
@@ -300,9 +317,36 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #120b06; col
   display: none; }
 .rbar.on { display: block; }
 .rbar i { display: block; height: 100%; width: 0; background: var(--gold); }
-.prompt { position: absolute; left: 50%; top: calc(50% + 58px); transform: translateX(-50%); font-size: 15px; font-weight: 700;
-  text-shadow: 0 1px 3px #000; color: #f4efe6; white-space: nowrap; }
+/* kolom aksi di bawah crosshair (Hud .cue): prompt aksi (tanam / ambil / amunisi) + toast di baris sendiri (bertumpuk, terbaru di
+   bawah) — dulu satu baris nowrap: toast panjang menimpa chat & prompt saling menimpa. Lebar maks = ruang di antara kolom chat kiri
+   (--chat-w) dan sisi kanan yang sama → tidak pernah menabrak chat; teks membungkus. */
+.cue { position: absolute; left: 50%; top: calc(50% + 58px); transform: translateX(-50%); display: flex; flex-direction: column;
+  align-items: center; gap: 4px; width: max-content; max-width: calc(100vw - 2 * (32px + var(--chat-w))); text-align: center;
+  pointer-events: none; z-index: 4; }   /* di atas medali/banner sesaat (informasi tetap terbaca), di bawah papan skor (5) */
+.prompt { font-size: 15px; font-weight: 700; text-shadow: 0 1px 3px #000; color: #f4efe6; overflow-wrap: anywhere; }
+.prompt:empty { display: none; }
 .prompt.warn { color: #ff6b5e; }
+.toasts { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.toast { font-size: 14px; font-weight: 600; line-height: 1.3; padding: 1px 8px; border-radius: 4px; background: rgba(0, 0, 0, 0.42);
+  text-shadow: 0 1px 2px #000; color: #f4efe6; overflow-wrap: anywhere; }
+/* jendela pendek: kolom prompt/toast naik sedikit & lebih kecil, pesan tengah (Respawn / Terlindungi) turun di bawahnya — dulu saling
+   menimpa dengan bar slot / HP di 800×500 */
+@media (max-height: 600px) {
+  .cue { top: calc(50% + 44px); }
+  .prompt { font-size: 14px; }
+  .toast { font-size: 13px; }
+  .center-msg { bottom: 14%; font-size: 19px; }
+}
+/* jendela sempit (< ±1090 px): bar slot senjata (kanan bawah, ±400 px) melewati tengah layar → tumpukan toast pindah ke tengah atas
+   (di bawah skor & pip, di antara radar dan killfeed); prompt aksi tetap di bawah crosshair. Mode HP punya tata letak sendiri. */
+@media (max-width: 1090px) {
+  body:not(.mobile) .cue { display: contents; }
+  body:not(.mobile) .prompt { position: absolute; left: 50%; top: calc(50% + 58px); transform: translateX(-50%); width: max-content;
+    max-width: calc(100vw - 2 * (32px + var(--chat-w))); text-align: center; }
+  body:not(.mobile) .toasts { position: absolute; left: 50%; top: 74px; transform: translateX(-50%); width: max-content;
+    max-width: calc(100vw - 2 * (32px + var(--chat-w))); z-index: 4; }
+}
+@media (max-width: 1090px) and (max-height: 600px) { body:not(.mobile) .prompt { top: calc(50% + 44px); } }
 .ammo .wname { font-size: 13px; opacity: 0.8; margin-bottom: 2px; letter-spacing: 1px; }
 .ammo.low .cnt { color: #ff6b5e; }
 .score.practice > :not(:first-child) { display: none; }
@@ -468,10 +512,13 @@ body.dead #game { filter: grayscale(0.85) brightness(0.8); }
 }
 
 /* ── chat teks tim & semua (ui/Chat.ts): feed HUD kiri bawah di atas HP, kotak ketik, menu pesan cepat, panel di room/hasil/pause */
-.chat-feed { position: absolute; left: 24px; bottom: 96px; width: min(460px, 42vw); display: flex; flex-direction: column; gap: 2px;
-  font-size: 14px; line-height: 1.3; pointer-events: none; }
-.chat-line { padding: 2px 8px; border-radius: 4px; background: rgba(0, 0, 0, 0.38); text-shadow: 0 1px 2px #000; overflow-wrap: anywhere;
-  transition: opacity 0.6s; }
+/* tinggi maks: puncak feed tidak pernah naik melewati radar + daftar voice (±300 px dari atas) — dulu tumbuh tanpa batas & keluar
+   layar atas di jendela pendek. flex-end + overflow: baris TERLAMA yang terpotong di atas, baris terbaru tetap terlihat. */
+.chat-feed { position: absolute; left: 24px; bottom: 96px; width: var(--chat-w); display: flex; flex-direction: column; justify-content: flex-end;
+  gap: 2px; max-height: calc(100% - 96px - 300px); overflow: hidden; font-size: 14px; line-height: 1.3; pointer-events: none; }
+/* tiap pesan maks 2 baris (teks lengkap di panel chat menu); overflow: hidden juga memotong tanda diakritik bertumpuk (Zalgo) */
+.chat-line { flex-shrink: 0; padding: 2px 8px; border-radius: 4px; background: rgba(0, 0, 0, 0.38); text-shadow: 0 1px 2px #000; overflow-wrap: anywhere;
+  overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; transition: opacity 0.6s; }
 .chat-line.old { opacity: 0; }
 .chat-feed.open .chat-line { opacity: 1; }
 /* tanpa kotak ketik hanya XCFG.chat.feedMax (7) baris terakhir; saat mengetik riwayat lebih panjang tampil */
@@ -483,11 +530,12 @@ body.dead #game { filter: grayscale(0.85) brightness(0.8); }
 .chat-line.quick .tx { font-weight: 700; }
 .chat-line.bot .tx { font-style: italic; opacity: 0.9; }
 .chat-line.sys { font-style: italic; color: #d8d0c4; }
-.chat-bar { position: absolute; left: 24px; bottom: 62px; width: min(460px, 42vw); display: flex; align-items: center; gap: 8px;
+.chat-bar { position: absolute; left: 24px; bottom: 62px; width: var(--chat-w); display: flex; align-items: center; gap: 8px;
   padding: 5px 10px; border: 1px solid var(--gold); border-radius: 4px; background: rgba(10, 6, 3, 0.82); box-sizing: border-box; }
 .chat-tag { font-size: 12px; font-weight: 800; white-space: nowrap; }
 .chat-in { flex: 1; min-width: 0; font: inherit; font-size: 15px; color: var(--ink); background: transparent; border: none; outline: none; }
 .chat-bar small { font-size: 11px; opacity: 0.6; white-space: nowrap; }
+@media (max-width: 1000px) { .chat-bar small { display: none; } }   /* kotak ketik sempit: ruang untuk ketikan */
 .chat-quick { position: absolute; left: 24px; top: 50%; transform: translateY(-50%); min-width: 220px; padding: 8px 12px; font-size: 14px;
   border: 1px solid var(--gold); border-radius: 6px; background: rgba(10, 6, 3, 0.86); }
 .chat-quick .cq-h { margin-bottom: 4px; font-size: 12px; font-weight: 900; letter-spacing: 1px; color: var(--gold); }
@@ -682,7 +730,9 @@ body.mobile input, body.mobile textarea { -webkit-user-select: text; user-select
 /* HUD versi HP: tumpukan tengah bawah (amunisi · slot senjata yang bisa diketuk · HP), radar & chat kecil di kiri atas */
 body.mobile .minimap { left: calc(8px + env(safe-area-inset-left)); top: 50px; width: 108px; height: 108px; }
 body.mobile .minimap canvas { width: 108px; height: 108px; }
-body.mobile .minimap .zone { width: 108px; font-size: 10px; }
+/* nama area maks 2 baris (dulu satu baris terpotong: "RUANG SPAWN BAWA…") */
+body.mobile .minimap .zone { width: 108px; font-size: 9.5px; line-height: 1.1; letter-spacing: 0.5px; white-space: normal;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 body.mobile .hp { left: 50%; bottom: calc(5px + env(safe-area-inset-bottom)); transform: translateX(-50%); gap: 8px; }
 body.mobile .hp .num { font-size: 22px; min-width: 34px; text-align: right; }
 body.mobile .hp .bar { width: 140px; height: 7px; margin-bottom: 5px; }
@@ -696,21 +746,43 @@ body.mobile .ammo .meta { display: none; }
 body.mobile .ammo > :first-child { font-size: 11px; opacity: 0.8; }
 body.mobile .score { top: calc(6px + env(safe-area-inset-top)); font-size: 15px; padding: 3px 10px; }
 body.mobile .pips { top: calc(36px + env(safe-area-inset-top)); }
+/* killfeed: lebar maks = sebelum tombol K-400 bawaan (x 0.665, 44 px) → nama panjang dipotong "…", tidak menutup tombol */
 body.mobile .killfeed { top: calc(58px + env(safe-area-inset-top)); left: 50%; right: auto; transform: translateX(-50%); align-items: center;
-  font-size: 10.5px; gap: 2px; }
+  font-size: 10.5px; gap: 2px; max-width: calc(33vw - 52px); }
 body.mobile .killfeed div { padding: 2px 6px; }
-body.mobile .prompt { top: auto; bottom: calc(102px + env(safe-area-inset-bottom)); font-size: 13px; }
+/* prompt + toast: di atas panel amunisi & di atas tombol PUKUL bawaan (y 0.73), lebar maks = sebelum tombol ADS bawaan (x 0.765) —
+   saat tombol kontekstual AMBIL/TANAM/JINAK tampil (x 0.66) lebih sempit (.use). Teks membungkus; dulu satu baris nowrap menutup
+   tombol TEMBAK & PUKUL. */
+body.mobile .cue { top: auto; bottom: calc(27% + 30px + env(safe-area-inset-bottom)); gap: 2px; flex-direction: column-reverse;
+  max-width: min(calc(53vw - 70px), calc(100vw - 2 * (14px + var(--mchat-w) + var(--m-inset)))); }   /* + tidak menabrak kolom chat kiri */
+body.mobile .cue.use { max-width: min(calc(32vw - 72px), calc(100vw - 2 * (14px + var(--mchat-w) + var(--m-inset)))); }
+body.mobile .prompt { font-size: 13px; }
+body.mobile .toast { font-size: 11.5px; padding: 1px 6px; }
 body.mobile .center-msg { bottom: 34%; font-size: 16px; }
 body.mobile .banner { font-size: 34px; letter-spacing: 3px; }
 body.mobile .countdown { font-size: 64px; }
-body.mobile .chat-feed { left: calc(8px + env(safe-area-inset-left)); top: 184px; bottom: auto; width: min(300px, 34vw); font-size: 11px; }
+/* lebar kolom chat HP & inset layar (notch) terbesar — kolom prompt/toast di tengah menyesuaikan agar tidak menabrak chat */
+body.mobile #hud { --mchat-w: min(260px, 30vw); --m-inset: max(env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px)); }
+/* chat: di bawah radar (+ nama area 2 baris), tinggi maks sampai di atas bar slot senjata (dulu baris ke-5 keluar layar bawah &
+   menutup slot); terbaru tetap terlihat (flex-end) */
+body.mobile .chat-feed { left: calc(8px + env(safe-area-inset-left)); top: 188px; bottom: auto; width: var(--mchat-w); font-size: 11px;
+  max-height: calc(100% - 188px - 80px - env(safe-area-inset-bottom)); }
 body.mobile .chat-feed:not(.open) .chat-line:nth-last-child(n + 5) { display: none; }
 body.mobile .chat-bar { left: 50%; top: calc(6px + env(safe-area-inset-top)); bottom: auto; transform: translateX(-50%); width: min(560px, 76vw); z-index: 6; pointer-events: auto; }
 body.mobile .chat-bar small { display: none; }
-body.mobile .chat-quick { pointer-events: auto; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 15px; z-index: 6; }
+body.mobile .chat-quick { pointer-events: auto; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 15px; z-index: 6;
+  touch-action: none; }   /* ketukan baris = touchend (ui/Chat onTap), tanpa gulir/zoom yang membatalkannya */
 body.mobile .chat-quick .cq-i { padding: 8px 6px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
 body.mobile .vtalk { left: calc(124px + env(safe-area-inset-left)); top: 50px; font-size: 11px; }
 body.mobile .scoreboard { min-width: 0; width: 94vw; max-height: 84vh; overflow-y: auto; font-size: 11px; padding: 8px 10px; }
+/* layar hasil: tabel di dalam kartu yang sudah bisa digulir → satu tingkat gulir saja (tanpa tinggi maks / gulir sendiri), tabel
+   lebar boleh digeser ke samping; tombol Main Lagi / Menu menempel di bawah layar */
+body.mobile .menu .scoreboard.res-board { width: auto; max-height: none; overflow-x: auto; overflow-y: visible; padding: 0; }
+body.mobile .res-board table { font-size: 11px; }
+body.mobile .res-board th, body.mobile .res-board td { padding: 2px 4px; }
+body.mobile .menu .card.results { overflow: visible; }   /* kartu bukan kotak gulir → baris tombol menempel ke gulir halaman menu */
+body.mobile .menu .card.results > .row { position: sticky; bottom: 0; z-index: 1; margin-top: 8px; padding: 6px 0;
+  background: rgb(22, 14, 8); box-shadow: 0 -8px 10px -6px rgba(0, 0, 0, 0.6); }
 body.mobile .killer { font-size: 12px; }
 body.mobile .spec { bottom: 26%; }
 body.mobile .ping-warn { top: calc(36px + env(safe-area-inset-top)); }
@@ -719,7 +791,7 @@ body.mobile .ping-warn { top: calc(36px + env(safe-area-inset-top)); }
 body.mobile .menu { align-items: flex-start; overflow-y: auto; padding: calc(6px + env(safe-area-inset-top)) calc(6px + env(safe-area-inset-right))
   calc(6px + env(safe-area-inset-bottom)) calc(6px + env(safe-area-inset-left)); box-sizing: border-box; }
 body.mobile .menu .card { max-height: none; min-width: 0; max-width: calc(100vw - 16px); box-sizing: border-box; padding: 12px 14px; margin: auto; }
-body.mobile .menu button { min-height: 40px; }
+body.mobile .menu button, body.mobile .menu select { min-height: 40px; }   /* select dulu 23 px: susah diketuk */
 body.mobile .menu h1 { font-size: 26px; letter-spacing: 3px; }
 body.mobile .menu h2 { font-size: 18px; margin-bottom: 8px; }
 body.mobile .menu .sub { margin-bottom: 8px; letter-spacing: 6px; }

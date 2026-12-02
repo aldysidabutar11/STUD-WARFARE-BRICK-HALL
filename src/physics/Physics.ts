@@ -1,6 +1,7 @@
 // src/physics/Physics.ts — world Rapier + helper query (raycast, LOS, sphere cast)
 import RAPIER from '@dimforge/rapier3d-compat';
 import { CFG } from '../config/gameConfig';
+import { XCFG } from '../config/extraConfig';
 import { QUERY } from './groups';
 // map aktif lewat modul daun `current` (BUKAN registry): registry → builder map → Physics akan membentuk import melingkar
 import { currentMap } from '../world/maps/current';
@@ -84,6 +85,70 @@ class PhysicsWorld {
     const vel = { x: d.x, y: d.y, z: d.z };
     const hit = this.world.castShape(o, this.rot, vel, this.ball, 0, max, true, undefined, groups);
     return hit ? hit.time_of_impact : -1;
+  }
+
+  /**
+   * Sapuan bentuk TANPA alokasi hasil (hot loop: pijakan kaki tiap tick, cek jalur lurus bot): `out` dipakai ulang, true = kena
+   * (time_of_impact / witness1 / normal1 di `out`, dunia). Lewat broadPhase.castShape agar predikat filter tidak dibuat per panggilan
+   * (World.castShape membungkus closure baru tiap kali) dan hasil tidak dibuat baru. exclude = handle collider yang dilewati.
+   */
+  shapeCastInto(o: V3, rot: RAPIER.Rotation, d: V3, shape: RAPIER.Shape, max: number, groups: number, exclude: number | undefined,
+    out: RAPIER.ColliderShapeCastHit, stopAtPenetration = true): boolean {
+    const w = this.world;
+    return w.broadPhase.castShape(w.narrowPhase, w.bodies, w.colliders, o, rot, d, shape, 0, max, stopAtPenetration, undefined, groups,
+      exclude, undefined, undefined, out) !== null;
+  }
+
+  private walkCyl: RAPIER.Cylinder | null = null;
+  private walkHit: RAPIER.ColliderShapeCastHit | null = null;
+  private readonly wo = { x: 0, y: 0, z: 0 };
+  private readonly wv = { x: 0, y: 0, z: 0 };
+
+  /**
+   * Bot: garis lurus kaki a → kaki b bisa DIJALANI kapsul berdiri. Dulu sinar LOS STATIC setinggi tetap (+1.0 / +2.5 / +4.2 dan dua
+   * sinar ±0.8): buta terhadap pagar & langkan BARRIER, pegangan tangga miring (batang tipis +1.2 di atas permukaan ramp) dan tepi
+   * bordes → bot menabrak pegangan / melompatinya / jatuh ke es sungai. Kini (angka XCFG.bots.walk): sapuan SILINDER (jari-jari kapsul
+   * karakter + margin, dasar datar lift di atas garis — undakan ≤ autostep tidak menghalangi; silinder, bukan kapsul, agar benda rendah
+   * di samping garis (bemper mobil 0.76 u) tetap kena seperti bola bawah kapsul asli — sampai ±setinggi kepala) terhadap STATIC &
+   * BARRIER (tanpa karakter), lalu tanah tiap ≤ step u: harus ada tanah ≤ drop u di bawah garis (tidak menyeberangi jurang / celah).
+   */
+  walkLine(ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean {
+    const dx = bx - ax, dy = by - ay, dz = bz - az, h = Math.hypot(dx, dz);
+    if (h < 1e-3) return true;
+    const P = CFG.player, W = XCFG.bots.walk, r = P.capsuleRadius + W.margin, hh = (W.top - W.lift) / 2;
+    const cyl = this.walkCyl ??= new RAPIER.Cylinder(hh, r);
+    const hit = this.walkHit ??= this.newShapeHit();
+    const o = this.wo, v = this.wv;
+    o.x = ax; o.y = ay + W.lift + hh; o.z = az;
+    v.x = dx; v.y = dy; v.z = dz;
+    // mulai menempel dinding (KCC menjaga ±0.82 u) tidak dihitung terhalang selama arah gerak keluar dari tumpang-tindih
+    if (this.shapeCastInto(o, this.rot, v, cyl, 1, QUERY.WALK, undefined, hit, false)) return false;
+    const n = Math.ceil(h / W.step), ray = this.ray;
+    ray.dir.x = 0; ray.dir.y = -1; ray.dir.z = 0;
+    for (let i = 1; i < n; i++) {
+      const t = i / n;
+      ray.origin.x = ax + dx * t; ray.origin.y = ay + dy * t + 0.7; ray.origin.z = az + dz * t;
+      if (!this.world.castRay(ray, 0.7 + W.drop, true, undefined, QUERY.LOS)) return false;
+    }
+    return true;
+  }
+
+  /** Titik terdekat pada collider terdekat (padat) — tanpa alokasi hasil (`out` dipakai ulang). true = ada collider. */
+  projectPointInto(p: V3, groups: number, exclude: number | undefined, out: RAPIER.PointColliderProjection): boolean {
+    const w = this.world;
+    return w.broadPhase.projectPoint(w.narrowPhase, w.bodies, w.colliders, p, true, undefined, groups, exclude, undefined, undefined,
+      out) !== null;
+  }
+
+  /** Wadah hasil proyeksi titik kosong (untuk projectPointInto). */
+  newPointProj(): RAPIER.PointColliderProjection {
+    return new RAPIER.PointColliderProjection(null as unknown as RAPIER.Collider, { x: 0, y: 0, z: 0 }, false);
+  }
+
+  /** Wadah hasil sapuan kosong (untuk shapeCastInto). */
+  newShapeHit(): RAPIER.ColliderShapeCastHit {
+    return new RAPIER.ColliderShapeCastHit(null as unknown as RAPIER.Collider, 0, { x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 },
+      { x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 });
   }
 
   /** Material permukaan di bawah titik (langkah kaki §10.6). */

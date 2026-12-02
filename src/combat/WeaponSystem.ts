@@ -44,15 +44,19 @@ export class Gun {
 
   get mode(): FireMode { return this.def.modes[this.modeIdx]; }
 
-  /** Ganti jenis/optik (mode tembak kembali ke default bila jenis berubah). */
+  /** Ganti jenis/optik (mode tembak kembali ke default bila jenis berubah). Jenis berubah = senjata lain di tangan → jadwal tembak &
+   *  kokang senjata lama tidak diwarisi (dulu tukar AWM → M416 baru bisa menembak 1.58 s kemudian + bunyi pompa dari def baru). */
   set(id: WeaponId, scope: ScopeId) {
-    if (this.def.id !== id) this.modeIdx = 0;
+    if (this.def.id !== id) { this.modeIdx = 0; this.resetSchedule(); }
     this.def = WEAPONS[id]; this.scope = SCOPES[fitScope(this.def, scope)];
   }
 
+  /** Senjata "segar": tanpa jeda tembak, animasi kokang, atau bunyi kokang yang tertunda (spawn / senjata lain diambil). */
+  resetSchedule() { this.nextShot = 0; this.lastShot = -99; this.cycleAt = Infinity; }
+
   refill() {
     this.ammo = this.def.magSize; this.reserve = this.def.reserveAmmo;
-    this.nextShot = 0; this.lastShot = -99; this.cycleAt = Infinity;
+    this.resetSchedule();
   }
 
   /** Progres animasi kokang pompa/bolt 0..1 setelah tembakan (−1 bila tidak sedang mengokang). */

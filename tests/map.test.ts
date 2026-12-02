@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import * as THREE from 'three';
+import { shaftGeometry } from '../src/world/BrickHallBuilder';
 import { BOXES, SPAWN_SLOTS, STAIRS, obstaclesAtLevel } from '../src/world/MapData';
 import { NavGraph } from '../src/world/NavGraph';
 import { BRICKHALL_NAV } from '../src/world/maps/brickhall';
@@ -100,5 +102,31 @@ describe('NavGraph', () => {
       if (worst < CAPSULE) bad.push(`${A.id}-${B.id} clearance ${worst.toFixed(2)}`);
     }
     expect(bad).toEqual([]);
+  });
+});
+
+// QA 2026-12-02 (MAP-04, MEDIUM+): muka Z kotak berkas cahaya skylight (z = ±21 / ±29, ±4) sebidang dengan muka lemari arsip ARC_CAB1
+// (z = ±29) yang dilalui berkas miring di lantai 1 → material aditif ber-depthTest berkedip di muka lemari (4.7–39% piksel dari ±17 u).
+describe('berkas cahaya skylight (BrickHallBuilder.shaftGeometry)', () => {
+  it('tidak ada muka berkas yang sebidang (< 0.02 u, searah) dengan muka balok denah yang ditumpanginya', () => {
+    const geo = shaftGeometry().toNonIndexed(), p = geo.attributes.position;
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3(), e1 = new THREE.Vector3(), e2 = new THREE.Vector3();
+    const bad: string[] = [];
+    let zFaces = 0;
+    for (let i = 0; i < p.count; i += 3) {
+      a.fromBufferAttribute(p, i); b.fromBufferAttribute(p, i + 1); c.fromBufferAttribute(p, i + 2);
+      n.crossVectors(e1.subVectors(b, a), e2.subVectors(c, a)).normalize();
+      if (Math.abs(n.z) < 0.99) continue;                          // muka X miring (searah matahari) & atas/bawah: tidak sebidang muka balok
+      zFaces++;
+      const z = a.z, x0 = Math.min(a.x, b.x, c.x), x1 = Math.max(a.x, b.x, c.x), y0 = Math.min(a.y, b.y, c.y), y1 = Math.max(a.y, b.y, c.y);
+      for (const q of BOXES) {
+        if (q.style === 'hidden') continue;
+        const face = n.z > 0 ? q.max[2] : q.min[2];                 // muka balok yang searah normal berkas
+        if (Math.abs(face - z) >= 0.02 || q.max[0] <= x0 || q.min[0] >= x1 || q.max[1] <= y0 || q.min[1] >= y1) continue;
+        bad.push(`${q.id} z ${face} ↔ berkas z ${z.toFixed(3)}`);
+      }
+    }
+    expect(zFaces).toBeGreaterThan(0);
+    expect([...new Set(bad)]).toEqual([]);
   });
 });

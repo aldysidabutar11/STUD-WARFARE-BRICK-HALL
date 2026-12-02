@@ -9,9 +9,12 @@ import { attackersOf, bombRoundResult, type RoundReason } from './BombRules';
 import { bus, type MatchStateName } from '../core/EventBus';
 import { newStats } from '../entities/Entity';
 import type { MatchSave } from '../net/Migration';
+import { MATCH_STATES } from '../net/protocol';
 import { ctx } from './ctx';
 
 export type Winner = 'blue' | 'red' | 'draw';
+/** Bilangan bulat 0…hi (angka dari jaringan). */
+const clampInt = (v: number, hi: number) => Math.max(0, Math.min(hi, Math.round(v)));
 export type GameMode = 'tdm' | 'elim' | 'bomb' | 'practice';
 /** Mode berbasis ronde: tanpa respawn dalam ronde, menonton rekan, skor tim = ronde dimenangkan. */
 export const isRoundMode = (m: GameMode) => m === 'elim' || m === 'bomb';
@@ -88,8 +91,12 @@ export class MatchManager {
     if (s.state === 'RESULTS') this.onResults?.();
   }
 
-  /** Klien: keadaan dari host (snapshot / event). */
+  /** Klien: keadaan dari host (snapshot / event). Data jaringan tidak dipercaya: keadaan tak dikenal / angka tak-finit → diabaikan;
+   *  skor & ronde dijepit ke rentang protokol (ronde raksasa dulu membuat pembersihan ronde berikutnya tidak pernah jalan). */
   applyNet(state: MatchStateName, sb: number, sr: number, timeLeft: number, countdown: number, round: number) {
+    if (!MATCH_STATES.includes(state)) return;
+    if (!Number.isFinite(sb) || !Number.isFinite(sr) || !Number.isFinite(timeLeft) || !Number.isFinite(countdown) || !Number.isFinite(round)) return;
+    sb = clampInt(sb, 0xffff); sr = clampInt(sr, 0xffff); round = clampInt(round, 255);
     ctx.teams.scores.blue = sb; ctx.teams.scores.red = sr;
     this.timeLeft = timeLeft; this.countdown = countdown;
     if (round > this.round) {   // ronde baru (Eliminasi / Bomb Mission): bersihkan sisa visual ronde lalu

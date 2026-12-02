@@ -68,12 +68,22 @@ export class DynResController {
   private descentMs = 0;            // median interval frame saat mulai turun (0 = tidak sedang dinilai)
   private atMinLate = 0;            // detik di skala minimum & masih telat
   private recover = false;          // lantai laju baru dipasang: resolusi terbukti tidak menentukan laju → naik kembali secepat GDD (4 s)
+  private holdT = 0;                // sisa jeda keputusan (hold)
 
   constructor(private readonly pixelRatioAt: (scale: number) => number) {}
+
+  /** Tanpa keputusan apa pun selama `sec` detik (jam pengendali = dt sampel): frame tersendat yang BUKAN karena resolusi (kompilasi
+   *  ulang shader setelah konteks WebGL pulih) tidak menurunkan skala / memasang lantai laju. Dulu ULTRA turun 0.1 tiap pemulihan
+   *  (0.9 → 0.6) walau waktu GPU sebelum/sesudah sama (QA 2026-12-02, STB-08). */
+  hold(sec: number) { this.holdT = Math.max(this.holdT, sec); this.goodTime = 0; this.atMinLate = 0; }
 
   /** true bila skala berubah. */
   update(s: DynResSample): boolean {
     this.t += s.dt; this.sinceChange += s.dt;
+    if (this.holdT > 0) {                    // jendela frame telat (±1 s) berisi frame beku: tunggu sampai keluar
+      this.holdT -= s.dt; this.goodTime = 0; this.atMinLate = 0;
+      return false;
+    }
     // target berubah (taksiran refresh / lantai laju / batas FPS): kegagalan lama dinilai terhadap target lain → lupakan
     if (this.lastTarget > 0 && Math.abs(s.targetMs - this.lastTarget) > this.lastTarget * 0.05) {
       this.ceiling = Infinity; this.backoff = P.backoff.start;
@@ -163,6 +173,9 @@ export function fillDynResSample(S: DynResSample, pc: Pick<FramePacing, 'dynTarg
   return S;
 }
 
+/** devicePixelRatio saat ini (1 di lingkungan tanpa window). Properti murah — aman dibaca tiap frame (tanpa tata letak). */
+export const currentDpr = () => (typeof devicePixelRatio === 'number' && devicePixelRatio > 0 ? devicePixelRatio : 1);
+
 /** Persentil-p interval frame untuk keputusan lantai laju: floor.frames frame TERBARU sejak beban berganti (markLoad); 0 bila
  *  < floor.minFrames (belum dinilai). Satu jalur untuk DynamicResolution.update & uji. */
 export function dynResFrameMs(pc: Pick<FramePacing, 'framesSinceMark' | 'recentFramePct'>, p: number): number {
@@ -177,6 +190,12 @@ export class DynamicResolution {
   readonly lastChange: { t: number; from: number; to: number; why: DynResWhy | '' } = { t: 0, from: 1, to: 1, why: '' };
   /** Dipanggil tiap skala berubah (diagnosa: kotak hitam / log). */
   onChange: ((from: number, to: number, why: DynResWhy) => void) | null = null;
+  /** Dipanggil (update, tiap frame) bila devicePixelRatio berbeda dari yang terakhir diterapkan — Engine: resize → apply. Berubah TANPA
+   *  event resize saat jendela dipindah ke monitor berskala Windows lain; media query `resolution` juga tidak selalu memberi 'change'
+   *  (terukur: emulasi CDP) → dulu kanvas tetap memakai DPR lama sampai jendela di-resize (±2.1× biaya GPU terbuang / gambar buram;
+   *  QA 2026-12-02, STB-06). */
+  onDpr: (() => void) | null = null;
+  private appliedDpr = 0;
   private readonly sample: DynResSample = { dt: 0, targetMs: 0, lateFrac: 0, gpuMs: null, cpuMs: 0, frameMs: 0, frameHiMs: 0, refreshMs: 0 };
   private statsT = 1e9;
   private gpuMs: number | null = null;
@@ -203,14 +222,18 @@ export class DynamicResolution {
     return Math.min(pr, maxPr);
   }
 
-  apply() { this.renderer.setPixelRatio(this.pixelRatioAt(this.scale)); }
+  apply() { this.appliedDpr = currentDpr(); this.renderer.setPixelRatio(this.pixelRatioAt(this.scale)); }
 
   /** Beban berganti (match mulai, dipanggil Game): lantai laju hanya menilai frame sesudah ini (median saat mulai turun bukan frame
    *  menu). Skala & lantai yang sudah ada tetap. */
   markLoad() { this.pacing.markLoad(); this.ctrl.resetDescent(); this.statsT = 1e9; }
 
+  /** Tanpa perubahan skala otomatis selama `sec` detik (lihat DynResController.hold) — Engine: konteks WebGL pulih. */
+  hold(sec: number) { this.ctrl.hold(sec); this.statsT = 1e9; }
+
   /** Per frame. Timer GPU hanya aktif selama resolusi dinamis dipakai (atau overlay F3 terbuka). */
   update(dt: number) {
+    if (this.onDpr && currentDpr() !== this.appliedDpr) this.onDpr();   // pindah monitor berskala lain: ≤ 1 frame
     this.gpu.need('dynres', this.enabled);
     const pc = this.pacing;
     // statistik (sort ring CPU / GPU / frame) dihitung ulang ±10× per detik, bukan tiap frame

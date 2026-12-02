@@ -29,6 +29,17 @@ export const BOMB_CFG = {
     ],
     /** C4 jatuh di luar pijakan terjangkau (mis. di atas pagar / jatuh ke celah) → dipindah ke node nav terdekat setelah diam ini. */
     unreachableAfter: 1.5,
+    // Relokasi C4 jatuh (QA 2026-12-02: dulu teleport ±47 u ke panggung B / dibuat ulang tiap tick di hangar Apex & es Lonceng):
+    /** keluar map = di bawah node nav terendah map − outBelow (hangar Apex −5 & es Lonceng −3 = lantai sah, bukan "keluar map") */
+    outBelow: 3,
+    /** tujuan = node nav terdekat (3D, tidak lebih tinggi dari C4); lebih jauh dari ini → posisi kaki pembawa saat C4 jatuh */
+    relocMaxDist: 12,
+    /** relokasi maksimal per jatuh (keluar map berulang); diam tak terjangkau dicek sekali per keadaan diam */
+    maxRelocs: 3,
+    /** terjangkau = ada titik pijak (lantai landai, kapsul berdiri muat) dalam jangkauan pungut di sekitar C4 yang setinggi node nav
+     *  (± reachLevelTol) dalam radius datar reachNodeR — bagian jaringan jalan, bukan puncak peti/rak/atap yang tak bisa didaki */
+    reachLevelTol: 0.75,
+    reachNodeR: 20,
   },
   score: { plant: 200, defuse: 200 },
   /** Tim penyerang SETIAP ronde (dokumen: Merah/Rebels dari Barat Laut; keputusan pengguna 2026-12-01: Merah selalu menyerang &

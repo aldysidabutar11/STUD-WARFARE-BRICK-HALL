@@ -8,6 +8,8 @@ import type { Entity } from '../entities/Entity';
 import { BodyLerp } from '../core/BodyLerp';
 import { VennyRig } from '../entities/venny/rig';
 import { BAKE_UNIFORMS } from '../world/LightBake';
+import { bus } from '../core/EventBus';
+import { ctx } from '../game/ctx';
 
 const DX = XCFG.death;
 const _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _c = new THREE.Vector3();
@@ -40,12 +42,30 @@ export class DeathFx {
   private vcorpses = new Map<number, VCorpse>();
   readonly root = new THREE.Group();
 
-  constructor(scene: THREE.Scene) { scene.add(this.root); }
+  constructor(scene: THREE.Scene) {
+    scene.add(this.root);
+    // rig mayat Venny disiapkan saat entitas Venny SPAWN (tersembunyi, body fisika nonaktif), bukan di frame kematiannya: alokasi
+    // rig/kerangka/material keluar dari frame itu (program shader-nya — termasuk varian kedalaman bayangan — sudah dipanaskan
+    // Engine.warmup; QA 2026-12-02, STB-05: frame 44–56 ms saat Venny pertama mati)
+    bus.on('spawn', (s) => {
+      const e = ctx.byId?.get(s.entityId);
+      if (!e?.char.venny) return;
+      const map = this.vcorpse(e, false)?.rig.mat.map, eng = ctx.engine;
+      // atlas tim diunggah ke GPU sekarang (no-op bila sudah): tubuh pemain sendiri (layer 1) tidak pernah digambar kamera FPS →
+      // dulu atlas 1024² Venny baru diunggah di frame kematiannya (±7 ms texSubImage2D, profil CPU)
+      if (map && eng && !eng.contextLost) eng.renderer.initTexture(map);
+    });
+  }
 
-  private spawnVenny(e: Entity, impulse: THREE.Vector3) {
+  /** Mayat Venny milik entitas (dibuat sekali per entitas & tim; berganti tim → dibuat ulang). atDeath false (persiapan saat spawn):
+   *  mayat lama yang masih tampil tidak diganggu. */
+  private vcorpse(e: Entity, atDeath: boolean): VCorpse | null {
     const live = e.char.venny!;
     let c = this.vcorpses.get(e.id);
-    if (c && c.team !== e.team) { this.root.remove(c.holder); c.rig.dispose(); physics.world.removeRigidBody(c.body); c = undefined; }
+    if (c && c.team !== e.team) {
+      if (c.active && !atDeath) return null;
+      this.root.remove(c.holder); c.rig.dispose(); physics.world.removeRigidBody(c.body); c = undefined;
+    }
     if (!c) {
       const body = physics.world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0, -200, 0)
         .setLinearDamping(0.4).setAngularDamping(0.8).setEnabled(false));
@@ -60,6 +80,12 @@ export class DeathFx {
         q0: rig.bones.map(() => new THREE.Quaternion()), hipsQ: new THREE.Quaternion(), hipsY0: 2.5 };
       this.vcorpses.set(e.id, c);
     }
+    return c;
+  }
+
+  private spawnVenny(e: Entity, impulse: THREE.Vector3) {
+    const live = e.char.venny!;
+    const c = this.vcorpse(e, true)!;
     // pose terakhir (tanpa senjata) → titik awal lunglai
     live.bones.forEach((b, i) => { c!.rig.bones[i].position.copy(b.position); c!.rig.bones[i].quaternion.copy(b.quaternion); c!.q0[i].copy(b.quaternion); });
     c.hipsY0 = live.bones[1].position.y;

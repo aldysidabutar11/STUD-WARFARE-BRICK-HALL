@@ -14,6 +14,18 @@ import { opaqueSort } from './renderSort';
 
 /** Geometri kecil (posisi + normal + uv) untuk mengompilasi material yang belum punya mesh di scene. */
 const WARM_GEO = new THREE.BoxGeometry(0.01, 0.01, 0.01);
+/** Versi ber-skin (1 tulang) dari WARM_GEO: varian program KULIT (SkinnedMesh — Venny & mayatnya). */
+const WARM_SKIN_GEO = (() => {
+  const g = WARM_GEO.clone(), n = g.attributes.position.count, w = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) w[i * 4] = 1;
+  g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(new Uint16Array(n * 4), 4));
+  g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(w, 4));
+  return g;
+})();
+/** Detik (jam resolusi dinamis) tanpa perubahan skala otomatis setelah konteks WebGL pulih: frame kompilasi ulang shader (terukur
+ *  0.4–1.3 s) + jendela frame telat ±1 s keluar dulu (QA 2026-12-02, STB-08). */
+const RESTORE_HOLD_S = 3;
+const _warmP = new THREE.Vector3();
 
 export class Engine {
   readonly renderer: THREE.WebGLRenderer;
@@ -72,6 +84,8 @@ export class Engine {
     if (this.gfx.post) this.post = new PostFX(this.renderer, this.scene, this.camera, this.vmScene, this.vmCamera,
       { samples: this.gfx.ssao && this.preset.antialias ? 4 : 0, fxaa: !this.gfx.ssao, bloom: this.gfx.bloom, ssao: this.gfx.ssao, prepass: this.prepass });
     addEventListener('resize', () => this.resize());
+    // devicePixelRatio berubah tanpa resize (pindah monitor berskala lain): pixel ratio renderer & resolusi dinamis ikut (QA STB-06)
+    this.dynRes.onDpr = () => this.resize();
     // Konteks pulih → dipulihkan DI TEMPAT (three.js membangun ulang state GL-nya sendiri di listener yang terpasang lebih dulu;
     // Game menangkap ulang peta lingkungan & mengompilasi ulang shader). Dulu → location.reload(): bila terjadi di HOST, room &
     // match ikut hilang dan semua teman terlempar (laporan pengguna 2026-11-25).
@@ -79,7 +93,10 @@ export class Engine {
     canvas.addEventListener('webglcontextrestored', () => {
       this.contextLost = false;
       this.gpu.restore(this.renderer.getContext() as WebGL2RenderingContext);
-      this.shadowCache.install();   // three membuat WebGLShadowMap baru saat konteks pulih; cache lama hilang bersama konteks
+      // three membuat WebGLShadowMap baru saat konteks pulih; slot cache lama dilupakan (objek GL-nya hilang bersama konteks lama)
+      this.shadowCache.reinstall();
+      // frame kompilasi ulang shader sesudah ini tersendat BUKAN karena resolusi → skala tidak diturunkan karenanya
+      this.dynRes.markLoad(); this.dynRes.hold(RESTORE_HOLD_S);
       this.onContextRestored?.();
     });
   }
@@ -103,14 +120,104 @@ export class Engine {
     const r = this.renderer, prev = r.getRenderTarget();
     // pasca-proses merender ke target HDR (tanpa tone mapping, ruang warna linear) → kompilasi untuk target yang sama
     if (this.post) r.setRenderTarget(this.post.composer.readBuffer);
+    const mats = new Set(extra);
     const tmp = new THREE.Group();
-    for (const m of new Set(extra)) tmp.add(new THREE.Mesh(WARM_GEO, m));
+    for (const m of mats) tmp.add(new THREE.Mesh(WARM_GEO, m));
     this.scene.add(tmp);
     r.compile(this.scene, this.camera);
     this.scene.remove(tmp);
     r.compile(this.vmScene, this.vmCamera);
     r.setRenderTarget(prev);
+    // gambar pemanasan (varian bayangan & gambar pertama) di awal frame render berikutnya — lihat warmDraw
+    if (this.warmPending) for (const m of mats) this.warmPending.add(m); else this.warmPending = mats;
   }
+
+  /** Material pemanasan yang menunggu warmDraw (frame render berikutnya); null = tidak ada. */
+  private warmPending: Set<THREE.Material> | null = null;
+  /** Target 1×1 HDR (preset pasca-proses): format & kunci program = buffer composer, terpisah dari rantai pasca-proses. */
+  private warmRT: THREE.WebGLRenderTarget | null = null;
+
+  /** Lampu matahari berbayangan scene (null = preset/map tanpa bayangan). */
+  private shadowSun(): THREE.DirectionalLight | null {
+    let sun = null as THREE.DirectionalLight | null;
+    this.scene.traverseVisible(o => {
+      if (!sun && (o as THREE.DirectionalLight).isDirectionalLight && o.castShadow) sun = o as THREE.DirectionalLight;
+    });
+    return sun;
+  }
+
+  /**
+   * Pemanasan dengan GAMBAR sungguhan, di awal frame render (sebelum gambar frame itu; QA 2026-12-02, STB-05):
+   * - renderer.compile hanya membuat program pass utama. WebGLShadowMap baru membuat klon MeshDepthMaterial per material ber-map
+   *   + alphaTest (karakter, serpihan) dan varian ber-skin (Venny & mayatnya) pada render bayangan pertama yang memuatnya → frame awal
+   *   match & kematian Venny pertama macet 44–56 ms (HIGH/ULTRA).
+   * - Program yang dikompilasi tetapi belum pernah DIGAMBAR (tubuh Venny pemain sendiri ada di layer 1, tak terlihat kamera FPS →
+   *   program-nya baru dipakai mayatnya) → kompilasi tertunda driver (ANGLE/D3D11) membuat frame kematian ±33 ms walau thread utama
+   *   menganggur.
+   * Satu render scene INI (lampu, kabut, target sama → kunci program sama persis): benda contoh per material (balok; + kulit 1 tulang
+   * untuk material ber-map + alphaTest & material setiap SkinnedMesh di scene) di tengah kamera bayangan (pass bayangan) dan tepat di
+   * depan kamera pemanasan mungil jauh di atas map (pass utama — map & benda lain terpotong frustum), dibatasi 1 piksel. Preset
+   * pasca-proses → target 1×1 sendiri; tanpa pasca-proses → kanvas, lalu frame ini membersihkan & menggambar ulang seluruh kanvas
+   * (tanpa kedip: tidak pernah ditampilkan). Cache bayangan dimatikan selama render ini (jalur three asli, cache tidak menyimpan apa
+   * pun) → render berikutnya menyalin ulang peta statis dari cache → gambar tetap identik.
+   */
+  private warmDraw(mats: Set<THREE.Material>) {
+    const r = this.renderer, skins = new Set<THREE.Material>();
+    this.scene.traverse(o => {
+      const sk = o as THREE.SkinnedMesh;
+      if (sk.isSkinnedMesh && !Array.isArray(sk.material)) skins.add(sk.material);
+    });
+    if (!mats.size && !skins.size) return;
+    const sun = r.shadowMap.enabled ? this.shadowSun() : null;
+    const S = new THREE.Group(), M = new THREE.Group(), skel: THREE.Skeleton[] = [], sphere = new THREE.Sphere(new THREE.Vector3(), 0.05);
+    const add = (g: THREE.Group, m: THREE.Material, skinned: boolean, shadow: boolean) => {
+      let o: THREE.Mesh;
+      if (skinned) {
+        const sk = new THREE.SkinnedMesh(WARM_SKIN_GEO, m), bone = new THREE.Bone(), s = new THREE.Skeleton([bone]);
+        sk.add(bone); sk.bind(s); sk.boundingSphere = sphere; skel.push(s); o = sk;
+      } else o = new THREE.Mesh(WARM_GEO, m);
+      o.castShadow = shadow;
+      g.add(o);
+    };
+    const cutout = (m: THREE.Material) => { const mm = m as THREE.MeshLambertMaterial; return mm.alphaTest > 0 && !!(mm.map || mm.alphaMap); };
+    for (const m of mats) { add(M, m, false, false); if (sun) { add(S, m, false, true); if (cutout(m)) add(S, m, true, true); } }
+    for (const m of skins) { add(M, m, true, false); if (sun) add(S, m, true, true); }
+    const cam = new THREE.PerspectiveCamera(1, 1, 0.01, 0.02);
+    if (sun) {
+      sun.updateMatrixWorld(); sun.target.updateMatrixWorld();
+      sun.shadow.updateMatrices(sun);
+      _warmP.set(0, 0, 0).unproject(sun.shadow.camera);              // pusat kotak kamera bayangan ortografis (dunia)
+      S.position.copy(_warmP);
+    } else _warmP.set(0, 0, 0);
+    cam.position.set(_warmP.x, _warmP.y + 1e5, _warmP.z);           // jauh dari map & benda bayangan; menghadap −Z
+    M.position.set(_warmP.x, _warmP.y + 1e5, _warmP.z - 0.015);     // di dalam frustum mungil kamera pemanasan
+    cam.updateMatrixWorld();
+    const sc = this.shadowCache, cacheOn = sc.enabled, prev = r.getRenderTarget(), sm = r.shadowMap, smAuto = sm.autoUpdate;
+    const scis = r.getScissorTest(), box = r.getScissor(new THREE.Vector4()), over = this.scene.overrideMaterial;
+    sc.enabled = false;
+    this.scene.add(S, M);
+    try {
+      if (this.post) r.setRenderTarget(this.warmRT ??= new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType }));
+      else { r.setRenderTarget(null); r.setScissorTest(true); r.setScissor(0, 0, 1, 1); }
+      r.render(this.scene, cam);
+      if (this.post && this.gfx.ssao) {
+        // ULTRA: pass normal GTAO menggambar scene dengan material override MeshNormalMaterial → varian ber-kulit (mayat Venny) juga
+        // baru dikompilasi saat muncul pertama (terukur 33 + 56 ms). Program sama untuk material normal mana pun (tanpa kunci kustom).
+        sm.autoUpdate = false;                                          // peta bayangan sudah digambar di render pertama
+        // = GTAOPass.normalMaterial three: MeshNormalMaterial + NoBlending (blending ikut kunci program lewat 'opaque')
+        this.scene.overrideMaterial = this.warmNormal ??= new THREE.MeshNormalMaterial({ blending: THREE.NoBlending });
+        r.render(this.scene, cam);
+      }
+    } finally {
+      this.scene.overrideMaterial = over; sm.autoUpdate = smAuto;
+      this.scene.remove(S, M);
+      sc.enabled = cacheOn;
+      r.setRenderTarget(prev);
+      r.setScissor(box); r.setScissorTest(scis);
+      for (const s of skel) s.dispose();
+    }
+  }
+  private warmNormal: THREE.MeshNormalMaterial | null = null;
 
   /** Uji sekali per perangkat (saat memuat map): ekor pasca-proses gabungan identik dengan pass terpisah? (PostFX.selfTest) */
   verifyPost() {
@@ -121,6 +228,7 @@ export class Engine {
   render() {
     if (this.contextLost) return;
     const r = this.renderer;
+    if (this.warmPending) { const m = this.warmPending; this.warmPending = null; this.warmDraw(m); }   // sekali, sebelum gambar frame ini
     r.info.reset();
     this.shadowCache.beginFrame();
     this.prepass.sync();   // visibilitas proksi depth prepass dulu → matriksnya ikut dihitung di bawah

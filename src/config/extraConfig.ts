@@ -13,6 +13,18 @@ export const XCFG = {
     // + proyeksi lereng (lihat CLAUDE.md "Kehalusan lari").
     groundStick: 0,
     hipsCrouchY: 0.5,                     // §3.1 / E-02
+    // Pijakan (QA 2026-12-02 "memanjat dengan lompat berulang → keluar map"): Rapier menganggap kontak apa pun yang normalnya sedikit
+    // ke atas = menapak → menempel muka curam = melayang tanpa gravitasi + coyote terisi → lompat lagi tanpa batas. Coyote & lompat
+    // kini hanya dari PIJAKAN (PlayerController.footing): sapuan bola (jari-jari kapsul − footInset) turun offset KCC + footCast.
+    footInset: 0.02,
+    footCast: 0.1,
+    edgeFootNy: 0.25,                     // tepi/sudut = pijakan bila komponen tegak normal kontak ≥ ini (pusat menggantung ≤ ±0.75 u)
+    // menempel tanpa pijakan (Rapier: menapak, tanpa gravitasi) dibatasi, lewat itu gravitasi jalan (meluncur turun) sampai ada
+    // pijakan: muka curam / tanpa dorongan steepHoverMax; sambil mendorong TEPI yang muka atasnya landai ledgeHoverMax (KCC merayap
+    // naik ke atas peti/meja — naik meja Boston 2.2 terukur ±1.4 s, perilaku lama dipertahankan)
+    steepHoverMax: 0.3,
+    ledgeHoverMax: 2.5,
+    hoverFloor: 5,                        // batas bawah hitungan melayang (coyote negatif) agar angka keadaan tetap kecil
   },
   // §3.1 rig R6 v2 — ukuran (X,Y,Z), pusat saat berdiri, pivot
   rig: {
@@ -188,6 +200,10 @@ export const XCFG = {
      *  stuckRepath s → jalur ulang (goyang/langkah samping ±0.7 u dulu me-reset detektor 0.5 u → bot diam selamanya); jalur ulang
      *  kedua di tempat yang sama → tujuan ditinggalkan. Node lebih curam dari directSlope (naik/datar) tidak dianggap "bisa lurus". */
     stuckProgress: 2.0, directSlope: 0.9,
+    /** Jalur lurus bot (physics.walkLine; QA 2026-12-02: sinar LOS buta terhadap pagar BARRIER, pegangan tangga miring & tepi bordes):
+     *  sapuan silinder (jari-jari kapsul + margin) dari lift di atas garis (undakan ≤ autostep 0.6 lolos) sampai top (±kepala; kolong
+     *  jembatan 5.5 tetap lolos), tanah dicek tiap ≤ step u dan harus ≤ drop u di bawah garis (tidak menyeberangi jurang / celah). */
+    walk: { margin: 0.1, lift: 0.65, top: 4.35, step: 2, drop: 0.6 },
     thinkEveryFixedSteps: 6,
     // ── Bot manusiawi (permintaan pengguna 2026-11-25: "bot kurang realistis"; disetujui 3 paket bidikan/tempur/patroli & tim).
     //    Lapisan DI ATAS GDD §11 — tabel kesulitan §11.5 di atas (reaksi, FOV, jarak pandang, e0/eMin/τ, turn rate, kompensasi

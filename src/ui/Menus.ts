@@ -16,7 +16,7 @@ import { falloffOf, moveMultOf, pelletsOf } from '../combat/weaponStats';
 import { effectiveZoom } from '../combat/Damage';
 import { ACTIONS, DEFAULT_BINDS, PAD, PAD_HELP, isBindable, keyLabel, rebind, type Action } from '../core/Bindings';
 import type { PadState } from '../core/Input';
-import { DEFAULTS, FPS_CAPS, RENDER_SCALES, ROUNDS_TO_WIN, SCORE_LIMITS, TIME_LIMITS, XH_COLORS, validate, type Settings } from './Settings';
+import { FPS_CAPS, RENDER_SCALES, ROUNDS_TO_WIN, SCORE_LIMITS, TIME_LIMITS, XH_COLORS, resetSettings, validate, type Settings } from './Settings';
 import { Crosshair, XH_MODES, XH_PRESETS, XH_SHAPES } from './Crosshair';
 import { CFG } from '../config/gameConfig';
 import { XCFG } from '../config/extraConfig';
@@ -31,6 +31,7 @@ import { onlineConfigured } from '../net/Signaling';
 import { blackbox } from '../core/BlackBox';
 import { CharPreview } from './CharPreview';
 import { templateUsed } from '../core/touchLayout';
+import { pickMvp, resultRowsHtml, statN } from './Hud';
 import { account, type LbRow } from '../net/Account';
 import { BOARDS, NAME_PROBLEM_TEXT, PASSWORD_PROBLEM_TEXT, USERNAME_MAX, formatValue, passwordProblem, usernameProblem, weekResetText,
   type BoardId, type Period } from '../game/Leaderboard';
@@ -47,6 +48,8 @@ export interface MenuApi {
   play(practice?: boolean): void; resume(): void; quitToMenu(): void; replay(): void; fullscreen(): void;
   /** Main Cepat: Team Deathmatch lawan bot di map pilihan (setelan sekarang). */
   quickPlay(): void;
+  /** Loadout yang disimpan di tengah match langsung dipakai (Latihan offline) — selain itu berlaku pada spawn berikutnya. */
+  loadoutNow?(): boolean;
   /** Mode HP aktif (kontrol sentuh) & info perangkat. */
   mobile(): boolean;
   device(): { ios: boolean; android: boolean; standalone: boolean; vibrate: boolean };
@@ -113,7 +116,7 @@ const esc = (t: string) => t.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt
 
 const FIXED_KEYS: [string, string][] = [
   ['Klik kiri', 'Tembak / tebas pisau / masak granat → lempar jauh'], ['Klik kanan', 'ADS / tusuk pisau / masak granat → gelinding'],
-  ['Scroll', 'Ganti senjata (1 → 2 → 3)'], ['Left Ctrl (tahan)', 'Jongkok tahan — hanya saat fullscreen + Keyboard Lock'],
+  ['Scroll', 'Ganti senjata (1 → 5)'], ['Left Ctrl (tahan)', 'Jongkok tahan — hanya saat fullscreen + Keyboard Lock'],
   ['Esc', 'Pause (melepas pointer lock)'], ['F3', 'Overlay statistik'], ['` (Backquote)', 'Panel debug'],
 ];
 
@@ -129,7 +132,12 @@ function weaponBars(w: WeaponDef): [string, number][] {
   return [['Damage', norm(w.baseDamage * pelletsOf(w), 20, 150)], ['RPM', norm(w.rpm, 40, 1250)],
     ['Kontrol', norm(5 - w.recoilVert, 0, 4.4)], ['Gerak', norm(moveMultOf(w), 0.82, 1.06)], ['Jarak', norm(falloffOf(w)[0], 8, 90)]];
 }
-const FOCUSABLE = 'button:not(:disabled), select, input[type=range], .wcard, .mode';
+const FOCUSABLE = 'button:not(:disabled), select, input[type=range], input.txt:not([readonly]), .wcard, .mode';
+/** Kartu div yang berperan sebagai tombol (Enter / Spasi = klik, seperti <button>). */
+const CARD_BTN = '.wcard, .mode, [role="button"]';
+/** Kolom teks (Esc di dalamnya tidak menutup layar — ketikan tidak hilang tak sengaja). */
+const isTextField = (t: EventTarget | null) => t instanceof HTMLTextAreaElement
+  || (t instanceof HTMLInputElement && t.type !== 'range' && t.type !== 'checkbox' && t.type !== 'color');
 /** Lebar gambar denah kartu map (px CSS, 16:9): besar = Atur Match, kecil = setelan host room. */
 const THUMB = { big: 208, small: 132 };
 
@@ -143,7 +151,8 @@ export class Menus {
   private mSel: MeleeId = 'knife';
   private vSel: Variant = 'm';
   private stopCapture: (() => void) | null = null;
-  private settingsTab = 'mouse';
+  /** Tab Pengaturan terakhir ('' = belum dibuka: mode HP → Sentuh & Gyro, PC → Mouse & Kontrol). */
+  private settingsTab = '';
   // papan peringkat di menu utama (pilihan diingat selama halaman terbuka) & layar Akun
   private lbBoard: BoardId = 'points';
   private lbPeriod: Period = 'week';
@@ -151,7 +160,17 @@ export class Menus {
   private accountBack: (() => void) | null = null;
   private acctSig = '';
 
-  constructor(private api: MenuApi) {}
+  constructor(private api: MenuApi) {
+    // keyboard tanpa mouse: Esc = "Kembali" di layar yang punya tombol Kembali (menu pause & layar tanpa Kembali tidak berubah;
+    // mouse terkunci = sedang main, Esc milik Game/Chrome; kolom teks = Esc tidak membuang ketikan; ubah tombol memakai Esc = batal)
+    window.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || !this.current || this.stopCapture || document.pointerLockElement || isTextField(e.target)) return;
+      const b = this.root.querySelector<HTMLButtonElement>('[data-a="back"]');
+      if (!b || b.disabled) return;
+      e.preventDefault();
+      b.click();
+    });
+  }
 
   hide() { this.cancelCapture(); this.root.innerHTML = ''; this.current = null; }
   get open() { return this.current !== null; }
@@ -163,6 +182,14 @@ export class Menus {
     this.root.appendChild(m);
     this.current = name;
     m.querySelectorAll('button').forEach(b => b.addEventListener('click', () => this.api.click()));
+    // kartu div (senjata, mode): Enter / Spasi = klik seperti tombol (navigasi keyboard tanpa mouse; kartu dibangun ulang → delegasi)
+    m.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const t = e.target instanceof HTMLElement ? e.target : null;
+      if (!t || t instanceof HTMLButtonElement || !t.matches(CARD_BTN)) return;
+      e.preventDefault();
+      t.click();
+    });
     return m;
   }
 
@@ -187,7 +214,7 @@ export class Menus {
       <button data-a="practice">◎ Latihan Menembak <small class="bsub">· ${esc(mc === 'random' ? 'map acak' : MAPS[mc].name)}</small></button>
       <button data-a="loadout">Loadout</button><button data-a="settings">Pengaturan</button><button data-a="controls">Kontrol</button>
       <button data-a="fs" class="fs-btn">Layar Penuh</button></div>
-      <div class="note">Biru di Selatan menghadap Utara. Mode: Team Deathmatch atau Eliminasi melawan bot, atau Main Bareng di room (5 lawan 5, slot kosong diisi bot).
+      <div class="note">Biru di Selatan menghadap Utara. Mode: Team Deathmatch, Eliminasi, Bomb Mission melawan bot, Latihan Menembak, atau Main Bareng di room (5 lawan 5, slot kosong diisi bot).
         ${MAP_IDS.length} map: ${listNames(MAP_IDS.map(id => MAPS[id].name))} — pilih di ▶ Main (Latihan memakai map yang sama). Gamepad didukung.</div>
       <button class="bb-link" data-a="bbreport" title="Catatan kejadian teknis (koneksi, grafis, error) untuk dikirim ke pengembang">Salin laporan teknis</button></div>
       ${this.lbCardHtml()}</div>`);
@@ -223,7 +250,7 @@ export class Menus {
       <select class="lb-board" data-board aria-label="Jenis peringkat">${opts}</select>
       <div class="lb-desc" data-desc></div>
       <ol class="lb-list" data-list></ol>
-      <div class="note lb-foot">Masuk peringkat: punya akun, lalu main <b>online</b> (TDM / Eliminasi) bareng minimal 1 teman yang juga punya akun.</div></div>`;
+      <div class="note lb-foot">Masuk peringkat: punya akun, lalu main <b>online</b> (TDM / Eliminasi / Bomb Mission) bareng minimal 1 teman yang juga punya akun.</div></div>`;
   }
 
   private bindLeaderboard(m: HTMLElement) {
@@ -415,21 +442,23 @@ export class Menus {
     }));
   }
 
-  /** Atur match: mode (TDM / Eliminasi) + aturan + bot. Disimpan ke settings saat Mulai. */
+  /** Atur match: map, mode (TDM / Eliminasi / Bomb Mission) + aturan + bot. Disimpan ke settings saat Mulai. */
   showMatchSetup(back: () => void) {
     const s = { ...this.api.settings() };
     const opt = (k: keyof Settings, list: readonly number[], fmt: (v: number) => string) =>
       `<select data-k="${k}">${list.map(v => `<option value="${v}" ${s[k] === v ? 'selected' : ''}>${fmt(v)}</option>`).join('')}</select>`;
+    // tombol tanam & pegang C4 menurut perangkat (mode HP: tombol layar TANAM / slot C4 diketuk)
+    const mob = this.api.mobile(), plantKey = mob ? 'tombol TANAM' : keyLabel(s.binds.pickup), c4Key = mob ? 'ketuk slot C4' : `tombol ${keyLabel(s.binds.bomb)}`;
     const m = this.mount('setup', `<div class="card setup"><h2>Atur Match</h2>
       <div class="sec">Map</div>
       <div class="maps">${MAP_CHOICES.map(c => this.mapCard(c, this.api.mapChoice() === c, 'data-map', true)).join('')}</div>
       <div class="sec">Mode</div>
       <div class="modes">
-        <div class="mode" data-m="tdm" tabindex="0"><b>Team Deathmatch</b><span>Respawn 4 s. Tim pertama mencapai target kill, atau skor tertinggi saat waktu habis, menang.</span></div>
-        <div class="mode" data-m="elim" tabindex="0"><b>Eliminasi</b><span>Tanpa respawn dalam ronde (2:00). Habisi tim lawan; yang mati menonton rekan. Menang ronde terbanyak.</span></div>
-        <div class="mode" data-m="bomb" tabindex="0"><b>Bomb Mission</b><span>Meridian Vault / Candi Arunika / Lembah Lonceng / Apex Skyport, 1 nyawa per ronde. Penyerang menanam C4 di zona A/B (tahan E), bertahan menjinakkan. First to 5, tukar sisi setelah ronde 4.</span></div>
+        <div class="mode" data-m="tdm" tabindex="0" role="button"><b>Team Deathmatch</b><span>Respawn 4 s. Tim pertama mencapai target kill, atau skor tertinggi saat waktu habis, menang.</span></div>
+        <div class="mode" data-m="elim" tabindex="0" role="button"><b>Eliminasi</b><span>Tanpa respawn dalam ronde (2:00). Habisi tim lawan; yang mati menonton rekan. Menang ronde terbanyak.</span></div>
+        <div class="mode" data-m="bomb" tabindex="0" role="button"><b>Bomb Mission</b><span>${esc(BOMB_MAP_IDS.map(id => MAPS[id].name).join(' / '))}, 1 nyawa per ronde. Merah selalu menyerang: membawa C4 & menanamnya di zona A/B (tahan ${esc(plantKey)}); Biru bertahan & menjinakkan. First to 5.</span></div>
       </div>
-      <div class="set-row bomb-only"><span>Aturan</span><span class="bsub">Ronde 2:00 · sumbu C4 0:40 · tanam 4 s · jinak 5 s · tombol 6 pegang C4</span><span></span></div>
+      <div class="set-row bomb-only"><span>Aturan</span><span class="bsub">Ronde 2:00 · Merah selalu menyerang (membawa C4) · sumbu C4 0:40 · tanam 4 s · jinak 5 s · ${esc(c4Key)} pegang C4</span><span></span></div>
       <div class="set-row tdm-only"><span>Target kill</span>${opt('scoreLimit', SCORE_LIMITS, v => `${v} kill`)}<span></span></div>
       <div class="set-row tdm-only"><span>Batas waktu</span>${opt('timeLimit', TIME_LIMITS, v => `${v} menit`)}<span></span></div>
       <div class="set-row elim-only"><span>Ronde untuk menang</span>${opt('roundsToWin', ROUNDS_TO_WIN, v => `${v} ronde`)}<span></span></div>
@@ -567,14 +596,14 @@ export class Menus {
         <div class="maps small">${MAP_CHOICES.map(c => this.mapCard(c, st.map === c, 'data-rmap', false, !host)).join('')}
           <div class="map-now"><span>Map</span><b>${esc(choiceName(st.map))}</b><small>${esc(st.map === 'random' ? 'diundi host saat Mulai' : mapFacts(MAPS[st.map]))}</small></div></div>
         <div class="modes">
-          <div class="mode ${st.mode === 'tdm' ? 'sel' : ''}" data-m="tdm" tabindex="0"><b>Team Deathmatch</b><span>Respawn 4 s, target kill / skor tertinggi.</span></div>
-          <div class="mode ${st.mode === 'elim' ? 'sel' : ''}" data-m="elim" tabindex="0"><b>Eliminasi</b><span>Tanpa respawn dalam ronde, menang ronde terbanyak.</span></div>
-          <div class="mode ${st.mode === 'bomb' ? 'sel' : ''}" data-m="bomb" tabindex="0"><b>Bomb Mission</b><span>Map berzona bom (Meridian, Arunika, Lonceng, Apex): tanam / jinakkan C4, first to 5.</span></div>
+          <div class="mode ${st.mode === 'tdm' ? 'sel' : ''}" data-m="tdm" tabindex="0" role="button"><b>Team Deathmatch</b><span>Respawn 4 s, target kill / skor tertinggi.</span></div>
+          <div class="mode ${st.mode === 'elim' ? 'sel' : ''}" data-m="elim" tabindex="0" role="button"><b>Eliminasi</b><span>Tanpa respawn dalam ronde, menang ronde terbanyak.</span></div>
+          <div class="mode ${st.mode === 'bomb' ? 'sel' : ''}" data-m="bomb" tabindex="0" role="button"><b>Bomb Mission</b><span>${BOMB_MAP_IDS.length} map berzona bom: Merah menanam C4, Biru menjinakkan, first to 5.</span></div>
         </div>
         <div class="hs-grid">
           ${st.mode === 'tdm'
             ? `<label>Target kill ${opt('scoreLimit', SCORE_LIMITS, v => `${v} kill`)}</label><label>Batas waktu ${opt('timeLimit', TIME_LIMITS, v => `${v} menit`)}</label>`
-            : st.mode === 'bomb' ? `<label>Aturan <span class="bsub">First to 5 · tukar sisi setelah ronde 4 · tanam 4 s · jinak 5 s</span></label>`
+            : st.mode === 'bomb' ? `<label>Aturan <span class="bsub">First to 5 · Merah selalu menyerang (membawa C4) · tanam 4 s · jinak 5 s</span></label>`
             : `<label>Ronde untuk menang ${opt('roundsToWin', ROUNDS_TO_WIN, v => `${v} ronde`)}</label>`}
           <label>Kesulitan bot <select data-rk="difficulty" ${host ? '' : 'disabled'}>${[['easy', 'Mudah'], ['normal', 'Normal'], ['hard', 'Sulit']]
             .map(([v, t]) => `<option value="${v}" ${st.difficulty === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
@@ -669,7 +698,8 @@ export class Menus {
     const s = this.api.settings();
     this.wSel = s.weapon; this.sSel = s.scope; this.pSel = s.pistol; this.psSel = s.pscope; this.mSel = s.melee; this.vSel = s.charVariant;
     let tSel: Team = this.api.myTeam(), cSel: WeaponClass = classOf(WEAPONS[this.wSel]);
-    const m = this.mount('loadout', `<div class="card loadout"><h2>Loadout ${inMatch ? '<small style="font-size:13px;opacity:.7">— senjata berlaku pada spawn berikutnya</small>' : ''}</h2>
+    const lnote = !inMatch ? '' : this.api.loadoutNow?.() ? '— langsung dipakai' : '— senjata berlaku pada spawn berikutnya';
+    const m = this.mount('loadout', `<div class="card loadout"><h2>Loadout ${lnote ? `<small style="font-size:13px;opacity:.7">${lnote}</small>` : ''}</h2>
       <div class="lo-cols">
         <div class="lo-char">
           <div class="lo-prev" data-prev><span class="lo-fail">Pratinjau 3D tidak tersedia di perangkat ini</span></div>
@@ -708,7 +738,7 @@ export class Menus {
     const classes = CLASS_TABS.filter(([c]) => primaries.some(id => classOf(WEAPONS[id]) === c));
     const card = (id: WeaponId, sel: boolean) => {
       const w = WEAPONS[id];
-      return `<div class="wcard ${sel ? 'sel' : ''}" data-w="${id}" tabindex="0"><b>${w.name}</b><span class="wmeta">${w.caliber} · ` +
+      return `<div class="wcard ${sel ? 'sel' : ''}" data-w="${id}" tabindex="0" role="button"><b>${w.name}</b><span class="wmeta">${w.caliber} · ` +
         `${w.modes.map(x => x.replace('BURST', 'B')).join('/')} · ${w.magSize} peluru</span>` +
         (w.role ? `<span class="wrole">${w.role}</span>` : '') +
         weaponBars(w).map(([n, v]) => `<div class="stat"><span>${n}</span><i><b style="width:${Math.round(v * 100)}%"></b></i></div>`).join('') + '</div>';
@@ -725,7 +755,7 @@ export class Menus {
       mgrid.innerHTML = MELEE_ORDER.map(id => {
         const d = MELEES[id], bars: [string, number][] = [['Ringan', norm(d.light.damage, 20, 70)], ['Berat', norm(d.heavy.damage, 40, 110)],
           ['Cepat', norm(1.1 - d.light.duration, 0.3, 0.8)], ['Jangkau', norm(d.reach, 2.6, 3.9)], ['Lari', norm(d.moveMult, 1.0, 1.12)]];
-        return `<div class="wcard ${id === this.mSel ? 'sel' : ''}" data-m="${id}" tabindex="0"><b>${d.name}</b>` +
+        return `<div class="wcard ${id === this.mSel ? 'sel' : ''}" data-m="${id}" tabindex="0" role="button"><b>${d.name}</b>` +
           `<span class="wmeta">${d.light.damage} / ${d.heavy.damage} · belakang ${d.heavy.backDamage}</span><span class="wrole">${d.role}</span>` +
           bars.map(([n, v]) => `<div class="stat"><span>${n}</span><i><b style="width:${Math.round(v * 100)}%"></b></i></div>`).join('') + '</div>';
       }).join('');
@@ -822,7 +852,8 @@ export class Menus {
           [String(i), `Template ${i + 1}${templateUsed(t) ? (t.fixedStick ? ' · joystick tetap' : '') : ' (bawaan)'}`] as [string, string]))}
         ${rng('touchOpacity', 'Kepekatan tombol', 0.2, 1, 0.05)}
         ${rng('touchScale', 'Ukuran tombol', 0.7, 1.4, 0.05)}
-        <div class="row"><button data-a="tlayout">Atur tata letak & template…</button><button data-a="thint">Lihat petunjuk kontrol</button></div>
+        <div class="row">${this.api.mobile() ? '<button data-a="tlayout">Atur tata letak & template…</button>'
+          : '<button data-a="tlayout" disabled title="Editor tata letak tombol sentuh hanya aktif di mode HP">Atur tata letak & template… <small class="bsub">(aktif di mode HP)</small></button>'}<button data-a="thint">Lihat petunjuk kontrol</button></div>
         <div class="note">Kontrol sentuh aktif otomatis bila game dibuka dari HP/tablet. Kiri: joystick (dorong jauh ke atas = lari,
           terus ke atas = kunci lari). Kanan: geser untuk membidik; tahan TEMBAK sambil digeser untuk menembak sambil membidik.
           <b>Atur tata letak</b>: geser & ubah ukuran SEMUA tombol, joystick (mengambang / tetap), slot senjata & radar — 3 template
@@ -861,7 +892,8 @@ export class Menus {
         ${rng('brightness', 'Kecerahan', 0.6, 1.6, 0.05)}
         ${rng('shake', 'Gerak kamera & senjata (ayunan, miring, FOV sprint, guncangan)', 0, 100, 5)}
         ${sel('showFps', 'Tampilkan FPS', [['false', 'Off'], ['true', 'On']])}
-        <div class="note">Mengganti preset (MSAA/bayangan) memuat ulang halaman. Batas FPS selalu kelipatan refresh layar (${Math.round(hz)} Hz)
+        <div class="note">Mengganti preset (MSAA/bayangan) memuat ulang halaman — di tengah match/room baru berlaku setelah kembali ke menu
+          utama. Batas FPS selalu kelipatan refresh layar (${Math.round(hz)} Hz)
           agar setiap frame tampil sama lama — pilih ½ bila preset berat tidak kuat stabil di refresh penuh (resolusi otomatis menyesuaikan).</div>
       </div>
       <div class="tab" data-t="audio">
@@ -881,24 +913,25 @@ export class Menus {
         ${onOff('chatBots', 'Laporan musuh dari bot di chat tim')}
         ${sel('fullPause', 'Jeda penuh saat pause', [['false', 'Off (bot tetap jalan)'], ['true', 'On']])}
       </div>
-      <div class="row"><button class="primary" data-a="ok">Simpan</button><button data-a="reset">Reset default</button><button data-a="back">Kembali</button></div></div>`);
+      <div class="row"><button class="primary" data-a="ok">Simpan</button><button data-a="reset" title="Kembalikan pengaturan di layar ini ke bawaan (loadout, karakter, nama, aturan match & template tata letak sentuh tetap)">Reset ke bawaan</button><button data-a="back">Kembali</button></div></div>`);
     const showTab = (id: string) => {
       this.settingsTab = id;
       m.querySelectorAll<HTMLElement>('.tab').forEach(t => (t.style.display = t.dataset.t === id ? '' : 'none'));
       m.querySelectorAll<HTMLElement>('[data-tab]').forEach(b => b.classList.toggle('sel', b.dataset.tab === id));
     };
     m.querySelectorAll<HTMLElement>('[data-tab]').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab!)));
-    showTab(this.settingsTab);
+    showTab(this.settingsTab || (this.api.mobile() ? 'touch' : 'mouse'));
     const preview = this.crosshairPreview(m, s, back);
     this.bindInputs(m, s, fmtOf, preview);
     preview();
     this.bindTouchTab(m, s, back);
     this.on(m, 'ok', () => { this.api.applySettings(s); back(); });
+    // reset = pengaturan layar ini saja (data pemain: loadout, karakter, nama, template sentuh, ... tetap — Settings.KEEP_ON_RESET);
+    // klik kedua sebagai konfirmasi (semua pengaturan sekaligus hilang)
+    const rb = m.querySelector<HTMLButtonElement>('[data-a="reset"]');
     this.on(m, 'reset', () => {
-      const keep = this.api.settings();
-      this.api.applySettings(validate({ ...DEFAULTS, binds: keep.binds, weapon: keep.weapon, scope: keep.scope, mode: keep.mode,
-        scoreLimit: keep.scoreLimit, timeLimit: keep.timeLimit, roundsToWin: keep.roundsToWin, difficulty: keep.difficulty,
-        allies: keep.allies, enemies: keep.enemies, preset: keep.preset, map: keep.map }));
+      if (rb && !rb.dataset.sure) { rb.dataset.sure = '1'; rb.textContent = 'Yakin? Klik lagi untuk reset'; return; }
+      this.api.applySettings(resetSettings(this.api.settings()));
       this.showSettings(back);
     });
     this.on(m, 'back', back);
@@ -1116,23 +1149,17 @@ export class Menus {
     const title = winner === 'draw' ? 'SERI' : winner === playerTeam ? 'MENANG' : 'KALAH';
     const color = winner === 'draw' ? '#f5cd30' : winner === playerTeam ? '#7dff9a' : '#ff6b5e';
     const all = ctx.entities.filter(e => !e.dummyAt), bomb = ctx.match.mode === 'bomb';
-    const mvp = all.reduce<typeof all[number] | null>((b, e) => (!b || e.stats.score > b.stats.score ? e : b), null);
-    const rows = (team: 'blue' | 'red') => all.filter(e => e.team === team).sort((a, b) => b.stats.score - a.stats.score).map(e => {
-      const kd = e.stats.deaths ? (e.stats.kills / e.stats.deaths).toFixed(2) : e.stats.kills.toFixed(2);
-      const acc = e.stats.shots ? Math.round(100 * e.stats.hits / e.stats.shots) : 0;
-      const hs = e.stats.hits ? Math.round(100 * e.stats.hsHits / e.stats.hits) : 0;
-      return `<tr class="${e.isPlayer ? 'me' : ''}"><td>${e === mvp ? '★ ' : ''}${esc(e.name)}</td><td>${e.stats.kills}</td><td>${e.stats.deaths}</td><td>${e.stats.assists}</td>` +
-        `<td>${kd}</td><td>${e.stats.score}</td><td>${acc}%</td><td>${hs}%</td><td>${e.stats.damage}</td><td>${e.stats.bestStreak}</td>` +
-        (bomb ? `<td>${e.stats.plants}</td><td>${e.stats.defuses}</td>` : '') + '</tr>';
-    }).join('');
+    // statistik klien online datang dari host → setiap angka lewat statN, nama di-escape (Hud.resultRowsHtml); MVP hanya bila skor > 0
+    const mvp = pickMvp(all);
+    const rows = (team: 'blue' | 'red') => resultRowsHtml(all, team, mvp, bomb);
     const head = '<tr><th>Nama</th><th>K</th><th>D</th><th>A</th><th>K/D</th><th>Skor</th><th>Akurasi</th><th>% HS</th><th>Damage</th><th>Streak</th>'
       + (bomb ? '<th>Tanam</th><th>Jinak</th>' : '') + '</tr>';
     const unit = ctx.match.mode === 'elim' || bomb ? ' (ronde)' : '';
-    const m = this.mount('results', `<div class="card"><h1 style="color:${color}">${title}</h1>
+    const m = this.mount('results', `<div class="card results"><h1 style="color:${color}">${title}</h1>
       <div class="res-map">${esc(MAPS[this.api.mapId()].name)} · ${MODE_NAME[ctx.match.mode] ?? ''}</div>
-      <div class="sub">BIRU ${ctx.teams.scores.blue} — ${ctx.teams.scores.red} MERAH${unit}</div>
-      ${mvp ? `<div class="mvp">★ MVP: <b>${esc(mvp.name)}</b> — ${mvp.stats.score} poin</div>` : ''}
-      <div class="scoreboard on" style="position:static;transform:none;min-width:0;background:none;border:none;padding:0">
+      <div class="sub">BIRU ${statN(ctx.teams.scores.blue)} — ${statN(ctx.teams.scores.red)} MERAH${unit}</div>
+      ${mvp ? `<div class="mvp">★ MVP: <b>${esc(mvp.name)}</b> — ${statN(mvp.stats.score)} poin</div>` : ''}
+      <div class="scoreboard on res-board" style="position:static;transform:none;min-width:0;background:none;border:none;padding:0">
       <h3 class="b">BIRU</h3><table>${head}${rows('blue')}</table><h3 class="r">MERAH</h3><table>${head}${rows('red')}</table></div>
       ${online ? '<div class="room-chat" data-chat></div>' : ''}
       <div class="lb-res" data-lbres></div>
@@ -1162,13 +1189,23 @@ export class Menus {
     const lr = p.pressed(PAD.RIGHT) ? 1 : p.pressed(PAD.LEFT) ? -1 : 0;
     if (lr && i >= 0) {
       const x = items[i];
-      if (x instanceof HTMLInputElement) { if (lr > 0) x.stepUp(); else x.stepDown(); x.dispatchEvent(new Event('input')); }
+      // stepUp/stepDown hanya untuk slider (kolom teks nama / kode room: kiri-kanan = pindah item)
+      if (x instanceof HTMLInputElement && x.type === 'range') { if (lr > 0) x.stepUp(); else x.stepDown(); x.dispatchEvent(new Event('input')); }
       else if (x instanceof HTMLSelectElement) {
         x.selectedIndex = Math.max(0, Math.min(x.options.length - 1, x.selectedIndex + lr)); x.dispatchEvent(new Event('change'));
       } else go(lr);
     }
     if (p.pressed(PAD.A) && i >= 0) items[i].click();
-    if (p.pressed(PAD.B)) (m.querySelector('[data-a="back"],[data-a="resume"]') as HTMLElement | null)?.click();
+    if (p.pressed(PAD.B)) {
+      // B = kembali; tanpa Kembali: lanjut (pause) / mengerti (petunjuk sentuh); room: B pertama memfokus "Keluar Room", B kedua menekannya
+      const b = m.querySelector<HTMLElement>('[data-a="back"],[data-a="resume"]') ?? m.querySelector<HTMLElement>('[data-a="ok"]');
+      if (b) b.click();
+      else {
+        const leave = m.querySelector<HTMLElement>('[data-a="leave"]');
+        if (leave && document.activeElement === leave) leave.click();
+        else if (leave) { leave.focus(); leave.scrollIntoView({ block: 'nearest' }); }
+      }
+    }
   }
 
   private on(m: HTMLElement, action: string, fn: () => void) {

@@ -1,13 +1,14 @@
 // src/world/maps/lonceng/colliders.ts — collider statis Lembah Lonceng (tanpa visual; dipakai build.ts & tests/lonceng.test.ts):
 // balok denah (STATIC), ramp jembatan & tangga convexHull (prisma di bawah permukaan miring), bentuk bulat/miring convexHull (atap,
 // pohon, komidi putar, lokomotif, lonceng, gundukan salju — titiknya juga dipakai visual), bola manusia salju (ball = visual), pembatas
-// tak terlihat di atas kereta (grup BARRIER: menahan karakter/granat/benda lepas, peluru & garis pandang tembus).
+// tak terlihat di atas kereta & di atas semua tebing batas sampai Y 40 (grup BARRIER: menahan karakter/granat/benda lepas, peluru & garis
+// pandang tembus).
 import { RAPIER, physics } from '../../../physics/Physics';
 import { GROUPS } from '../../../physics/groups';
 import { addBoxColliders, beamCollider, cuboidCollider, railColliders } from '../shared';
 import { stairHullPoints } from '../boston/colliders';
 import {
-  LC_BARRIERS, LC_BOXES, LC_HORSE_PARTS, LC_HULLS, LC_ROCK_CORE, LC_SNOWMEN, LC_STAIRS, SNOWMAN_BALLS, lcBalusHull, lcBalusParts, lcCathRoofParts,
+  FOUNTAIN_SEG, LC_BARRIERS, LC_BOXES, LC_HORSE_PARTS, LC_HULLS, LC_ROCK_CORE, LC_SNOWMEN, LC_STAIRS, SNOWMAN_BALLS, lcBalusHull, lcBalusParts, lcCathRoofParts,
   lcColShape, lcHorse, lcRockFaces, lcRockGrid, type LcRockFace,
 } from './layout';
 
@@ -43,12 +44,15 @@ export function cliffColliders(out: RAPIER.Collider[] = []): RAPIER.Collider[] {
   for (const f of lcRockFaces()) out.push(rockFaceCollider(f));
   return out;
 }
-/** Hull lonceng per pasang cincin profil (profil BELL_PROFILE tidak cembung: satu hull = 0.11 u lebih gemuk dari visual di pinggang). */
-export function bellHulls(pts: readonly number[], seg = 16): Float32Array[] {
+/** Hull per pasang cincin profil putar (lathe): tiap pita antar-cincin = kerucut terpancung bersisi seg = muka visual latheGeo persis.
+ *  Untuk profil TIDAK cembung (lonceng BELL_PROFILE: satu hull 0.11 u lebih gemuk di pinggang; air mancur FOUNTAIN_JET: 0.085 u). */
+export function latheHulls(pts: readonly number[], seg = 16): Float32Array[] {
   const rings = pts.length / 3 / seg, out: Float32Array[] = [];
   for (let r = 0; r + 1 < rings; r++) out.push(new Float32Array(pts.slice(r * seg * 3, (r + 2) * seg * 3)));
   return out;
 }
+/** Nama lama (lonceng). */
+export const bellHulls = latheHulls;
 
 export function loncengColliders(out: RAPIER.Collider[] = []): RAPIER.Collider[] {
   const w = physics.world;
@@ -81,8 +85,9 @@ export function loncengColliders(out: RAPIER.Collider[] = []): RAPIER.Collider[]
   for (const m of cath.beams) out.push(beamCollider(m.a, m.b, m.w, m.h));
   for (const h of LC_HULLS) {
     if (h.id === 'CAT_ROOF') continue;
-    if (h.style === 'l_bell') {
-      for (const pts of bellHulls(h.pts)) out.push(w.createCollider(RAPIER.ColliderDesc.convexHull(pts)!.setCollisionGroups(GROUPS.STATIC)));
+    if (h.style === 'l_bell' || h.id === 'FTN_STATUE') {
+      for (const pts of latheHulls(h.pts, h.style === 'l_bell' ? 16 : FOUNTAIN_SEG))
+        out.push(w.createCollider(RAPIER.ColliderDesc.convexHull(pts)!.setCollisionGroups(GROUPS.STATIC)));
       continue;
     }
     if (h.id.startsWith('CAR_HORSE_')) {   // kuda: kotak hull = pembatas BARRIER, badan/kepala/kaki/tiang = STATIC (dulu kotak pejal)

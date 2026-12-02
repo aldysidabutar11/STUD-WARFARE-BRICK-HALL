@@ -9,12 +9,17 @@ import { bus } from '../core/EventBus';
 import { charGravity, moveFeel } from './moveFeel';
 import type { Team } from './BlockyCharacter';
 
-const P = CFG.player, K = CFG.kcc;
+const P = CFG.player, K = CFG.kcc, X = XCFG.player;
 const D2R = THREE.MathUtils.degToRad;
 const STAND_HH = (P.standHeight - 2 * P.capsuleRadius) / 2;   // 1.7
 const CROUCH_HH = (P.crouchHeight - 2 * P.capsuleRadius) / 2; // 1.05
 /** Normal permukaan dengan komponen Y ≥ ini = lantai/lereng yang bisa didaki (maxSlopeClimbDeg), bukan penahan gerak. */
 const WALKABLE_NY = Math.cos(THREE.MathUtils.degToRad(K.maxSlopeClimbDeg)) - 0.01;
+const DOWN = { x: 0, y: -1, z: 0 };
+/** Cek muka di titik sentuh tepi (footing): sinar tegak mulai EDGE_UP di atas titik sentuh, EDGE_IN ke dalam benda. */
+const EDGE_UP = 0.1, EDGE_IN = 0.05;
+/** Cek tepi yang sedang dipanjat (onLedge): sinar tegak mulai LEDGE_UP di atas titik sentuh, LEDGE_IN ke dalam benda. */
+const LEDGE_UP = 0.15, LEDGE_IN = 0.1;
 
 /** Keadaan gerak yang cukup untuk memutar ulang langkah KCC (prediksi + rekonsiliasi online). */
 export interface CtrlState {
@@ -59,6 +64,11 @@ export class PlayerController {
   private ident = { x: 0, y: 0, z: 0, w: 1 };
   private tv = { vx: 0, vz: 0 };
   private hit = new RAPIER.CharacterCollision();   // wadah tabrakan KCC dipakai ulang (mengurangi alokasi di hot loop)
+  /** Pijakan kaki (footing): bola sapuan, wadah hasil & titik awal dipakai ulang (tanpa alokasi per tick). */
+  private readonly footBall = new RAPIER.Ball(P.capsuleRadius - X.footInset);
+  private readonly footHit = physics.newShapeHit();
+  private readonly footO = { x: 0, y: 0, z: 0 };
+  private readonly ledgeProj = physics.newPointProj();
   onFallDamage: ((dmg: number) => void) | null = null;
   enabled = true;
   /** Replay prediksi klien: tanpa suara langkah / fall damage (event sudah terjadi saat langkah aslinya). */
@@ -87,7 +97,7 @@ export class PlayerController {
     this.body.setTranslation({ x, y, z }, true);
     physics.world.propagateModifiedBodyPositionsToColliders();
     this.pos.set(x, y, z); this.prevPos.copy(this.pos);
-    this.vel.set(0, 0, 0); this.velY = 0; this.peakY = y; this.grounded = true;
+    this.vel.set(0, 0, 0); this.velY = 0; this.peakY = y; this.grounded = true; this.coyote = P.coyoteTime;
     this.stepPhase = this.prevStepPhase = 0.5; // langkah pertama ±setengah interval setelah mulai jalan
     this.setCrouch(false, true);
   }
@@ -179,8 +189,8 @@ export class PlayerController {
       if (sp > this.airCap) { this.vel.x *= this.airCap / sp; this.vel.z *= this.airCap / sp; }
     }
 
-    // ── lompat: coyote 0.1 s + buffer 0.1 s; lompat saat jongkok = berdiri dulu
-    this.coyote = this.grounded ? P.coyoteTime : Math.max(0, this.coyote - dt);
+    // ── lompat: coyote 0.1 s + buffer 0.1 s; lompat saat jongkok = berdiri dulu. Coyote diisi di akhir tick (hanya dari PIJAKAN —
+    // lihat footing()), nilainya sama dengan yang dulu dihitung di sini dari `grounded` tick sebelumnya.
     this.jumpBuf = it.jump ? P.jumpBuffer : Math.max(0, this.jumpBuf - dt);
     let jumped = false;
     if (this.jumpBuf > 0 && this.coyote > 0) {
@@ -198,17 +208,23 @@ export class PlayerController {
     if (this.grounded && !jumped) {
       this.velY = 0;
       dy = XCFG.player.groundStick * dt;
+      // proyeksi lereng hanya untuk lereng yang bisa didaki (≤ maxSlopeClimb; tangga semua map ≤ 35°). Dulu batasnya 60° (n.y > 0.5):
+      // menempel lereng/atap 45–60° (melayang) + proyeksi ke atas = KCC "berniat naik" → berjalan mendaki muka yang mestinya dinding.
       const n = this.groundNormal();
-      if (n && n.y < 0.999 && n.y > 0.5) dy += -(n.x * this.vel.x + n.z * this.vel.z) * dt / n.y;
+      if (n && n.y < 0.999 && n.y >= WALKABLE_NY) dy += -(n.x * this.vel.x + n.z * this.vel.z) * dt / n.y;
     } else {
       const s = integrateVertical(this.velY, dt, charGravity(T));
       dy = s.dy; this.velY = s.velY;
     }
 
+    const vFall = this.velY;   // kecepatan tegak menuju kontak tick ini (sebelum dijepit gerak nyata di bawah)
     this.desired.x = this.vel.x * dt; this.desired.y = dy; this.desired.z = this.vel.z * dt;
     this.kcc.computeColliderMovement(this.collider, this.desired, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, this.moveGroups);
     const m = this.kcc.computedMovement();
     if (this.velY > 0 && m.y < this.desired.y * 0.5) this.velY = 0; // kepala terbentur
+    // turun tertahan (meluncur di permukaan curam / mendarat): kecepatan jatuh = gerak nyata — tanpa ini kecepatan jatuh terus
+    // bertambah selama KCC menahan (mis. lereng 45–50° yang tidak membuat meluncur) lalu terlepas sekaligus
+    else if (this.velY < 0 && m.y > this.desired.y * 0.5) this.velY = Math.min(0, m.y / dt);
     this.pos.x += m.x; this.pos.y += m.y; this.pos.z += m.z;
     this.body.setNextKinematicTranslation({ x: this.pos.x, y: this.pos.y, z: this.pos.z });
 
@@ -219,7 +235,23 @@ export class PlayerController {
     if (Math.hypot(ax, az) < this.speedH - 0.01 && this.touchedWall()) { this.vel.x = ax; this.vel.z = az; }
 
     const wasGrounded = this.grounded;
-    this.grounded = this.kcc.computedGrounded() && this.velY <= 0;
+    // menapak: Rapier menganggap kontak APA PUN yang normalnya sedikit ke atas (≥ 0.001) = menapak; maxSlopeClimb hanya membatasi
+    // gerak. Kontak tanpa pijakan (muka curam, sisi bola di tepi balok) tetap "menapak" sebentar (melayang tanpa gravitasi — naik ke
+    // atas peti/meja 2.0–2.1 bergantung padanya) tetapi TIDAK mengisi coyote (tanpa lompat ulang = tanpa memanjat) dan dibatasi
+    // waktunya: lewat batas, gravitasi jalan (meluncur turun) sampai kembali di pijakan.
+    const touch = this.kcc.computedGrounded() && this.velY <= 0;
+    const foot = touch && this.footing();
+    // coyote = detik tersisa sejak pijakan terakhir; di bawah 0 = lama melayang tanpa pijakan (disimpan di coyote → keadaan prediksi
+    // online CtrlState tidak bertambah, putar ulang identik). Sekali melayang, hitungan tidak kembali ke 0 sebelum ada pijakan.
+    if (foot) this.coyote = P.coyoteTime;
+    // jatuh lebih cepat dari kecepatan lompat (dari lebih tinggi daripada puncak lompatan) lalu menyerempet muka tanpa pijakan → tanpa
+    // melayang sama sekali (dulu tertangkap di tengah jatuh: berhenti di udara & fall damage terbelah dua)
+    else if (touch && !wasGrounded && vFall < -P.jumpVelocity * T) this.coyote = -X.hoverFloor;
+    else if (touch || this.coyote < 0) this.coyote = Math.max(-X.hoverFloor, this.coyote - dt);
+    else this.coyote = Math.max(0, this.coyote - dt);
+    // melayang: maks steepHoverMax di muka curam / tanpa dorongan; sambil MENDORONG tepi yang muka atasnya landai (naik ke peti/meja —
+    // KCC merayap naik, terukur sampai ±1.4 s di meja Boston 2.2) maks ledgeHoverMax
+    this.grounded = foot || (touch && (this.coyote > -X.steepHoverMax || (this.coyote > -X.ledgeHoverMax && this.onLedge())));
     if (!this.grounded) this.peakY = Math.max(this.peakY, this.pos.y);
     if (!wasGrounded && this.grounded) this.land();
     // lepas tanah TANPA lompat (puncak tangga/ramp, tepi lantai): batas kecepatan udara = kecepatan horizontal saat lepas landas (§3.4).
@@ -265,6 +297,44 @@ export class PlayerController {
       if (c && c.normal1.y < WALKABLE_NY) return true;
     }
     return false;
+  }
+
+  /**
+   * Pijakan di bawah kaki: sapuan bola (jari-jari kapsul − footInset) turun dari pusat bola bawah sejauh offset KCC + footCast,
+   * mengenai permukaan landai (normal ≥ WALKABLE_NY = maxSlopeClimb) atau TEPI/SUDUT yang muka atasnya landai (berdiri di tepi peti
+   * dengan pusat menggantung ≤ ±0.75 u: normal kontak miring tetapi muka yang dipijak datar). Muka curam (batang pohon meruncing,
+   * tebing, atap limas, lereng > 45°) dan sisi bola yang hanya menempel tepi = bukan pijakan.
+   */
+  private footing(): boolean {
+    const o = this.footO, h = this.footHit;
+    o.x = this.pos.x; o.y = this.pos.y + P.capsuleRadius; o.z = this.pos.z;
+    const maxToi = K.offset + X.footCast;
+    if (!physics.shapeCastInto(o, this.ident, DOWN, this.footBall, maxToi, this.moveGroups, this.collider.handle, h)) return false;
+    const n = h.normal1;
+    if (n.y >= WALKABLE_NY) return true;
+    if (n.y < X.edgeFootNy) return false;
+    // tepi/sudut: muka tepat di titik sentuh (sedikit ke dalam benda = berlawanan arah horizontal normal kontak) harus landai & setinggi
+    // titik sentuh. Muka curam → normal curam / titik awal di dalam benda (jarak 0) / permukaan jauh di bawah → ditolak.
+    const hl = Math.hypot(n.x, n.z) || 1, w = h.witness1;
+    o.x = w.x - n.x / hl * EDGE_IN; o.y = w.y + EDGE_UP; o.z = w.z - n.z / hl * EDGE_IN;
+    const r = physics.raycastNormal(o, DOWN, EDGE_UP + EDGE_IN + 0.02, this.moveGroups);
+    return !!r && Math.abs(r.timeOfImpact - EDGE_UP) <= EDGE_IN + 0.01 && r.normal.y >= WALKABLE_NY;
+  }
+
+  /** Melayang di TEPI yang muka atasnya landai setinggi titik sentuh (sisi bola menempel tepi peti/meja/pagar saat naik), bukan muka
+   *  curam: titik terdekat dari pusat bola bawah = titik sentuh; sinar tegak dari sedikit di dalam benda harus mengenai muka landai
+   *  setinggi titik sentuh (muka curam: sinar berawal di dalam benda / mengenai permukaan jauh di bawah / normal curam). Tidak memakai
+   *  daftar tabrakan KCC (kosong di sebagian tick walau tetap menempel). */
+  private onLedge(): boolean {
+    const o = this.footO, pr = this.ledgeProj, R = P.capsuleRadius;
+    const cx = this.pos.x, cy = this.pos.y + R, cz = this.pos.z;
+    o.x = cx; o.y = cy; o.z = cz;
+    if (!physics.projectPointInto(o, this.moveGroups, this.collider.handle, pr)) return false;
+    const p = pr.point, dx = p.x - cx, dz = p.z - cz, hl = Math.hypot(dx, dz);
+    if (hl < 1e-3 || Math.hypot(dx, p.y - cy, dz) > R + K.offset + 0.1) return false;
+    o.x = p.x + dx / hl * LEDGE_IN; o.y = p.y + LEDGE_UP; o.z = p.z + dz / hl * LEDGE_IN;
+    const r = physics.raycastNormal(o, DOWN, LEDGE_UP + 0.15, this.moveGroups);
+    return !!r && Math.abs(r.timeOfImpact - LEDGE_UP) <= 0.12 && r.normal.y >= WALKABLE_NY;
   }
 
   private approach(tx: number, tz: number, maxDelta: number) {

@@ -16,6 +16,9 @@ interface Voice { input: GainNode; out: AudioNode; occl: BiquadFilterNode; panne
   pos: THREE.Vector3 | null; nextCheck: number; occluded: boolean }
 
 const _fwd = new THREE.Vector3(), _up = new THREE.Vector3();
+/** Vektor berhingga (tanpa NaN/±∞). AudioParam menolak nilai tak-finit dengan TypeError (WebIDL `float`) — posisi NaN dari simulasi
+ *  dulu melempar di tengah handler event / update kamera (QA 2026-12-02, STB-02): suara itu dilewati, game tetap jalan. */
+const finite3 = (v: THREE.Vector3) => Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z);
 
 export class SpatialSynthAudio {
   ac: AudioContext | null = null;
@@ -75,7 +78,7 @@ export class SpatialSynthAudio {
 
   /** Efek telinga berdenging: lowpass master 800 Hz selama `sec`. */
   tinnitus(sec: number) {
-    if (!this.ac) return;
+    if (!this.ac || !(sec > 0) || !Number.isFinite(sec)) return;
     const f = this.tinnitusLp.frequency, t = this.ac.currentTime;
     f.cancelScheduledValues(t);
     f.setValueAtTime(XCFG.explosion.tinnitusHz, t);
@@ -86,6 +89,7 @@ export class SpatialSynthAudio {
   play(recipe: R.Recipe, cat: Category, pos: THREE.Vector3 | null, priority: number, gain = 1) {
     const ac = this.ac;
     if (!ac || ac.state !== 'running') return;
+    if (!Number.isFinite(gain) || (pos && !finite3(pos))) return;   // nilai rusak: lewati suara ini (bukan exception)
     const now = ac.currentTime;
     this.reap(now);
     if (this.voices.length >= CFG.audio.voiceLimit) {
@@ -144,8 +148,9 @@ export class SpatialSynthAudio {
     const ac = this.ac;
     if (!ac) return;
     const l = ac.listener, LS = XA.listener;
-    this.listenerPos.copy(cam.position);             // okklusi tetap memakai posisi terbaru setiap frame
     cam.getWorldDirection(_fwd); _up.set(0, 1, 0).applyQuaternion(cam.quaternion);
+    if (!finite3(cam.position) || !finite3(_fwd) || !finite3(_up)) return;   // kamera rusak sesaat: listener & okklusi tetap yang lama
+    this.listenerPos.copy(cam.position);             // okklusi tetap memakai posisi terbaru setiap frame
     const t = ac.currentTime;
     const changed = this.sentPos.distanceToSquared(cam.position) > LS.moveSq || this.sentFwd.dot(_fwd) < LS.turnDot
       || this.sentUp.dot(_up) < LS.turnDot;

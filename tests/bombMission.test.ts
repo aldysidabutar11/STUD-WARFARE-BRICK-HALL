@@ -1,5 +1,6 @@
 // tests/bombMission.test.ts — aturan murni Bomb Mission (dokumen pengguna §8.3 + keputusan pengguna 2026-11-27).
 import { describe, expect, it } from 'vitest';
+import type { Collider, RigidBody } from '@dimforge/rapier3d-compat';
 import { BOMB_CFG } from '../src/config/bombConfig';
 import {
   attackersOf, beepInterval, bombRoundResult, bombZoneName, c4Damage, canDefuseFrom, pickCarrier, roleOf, siteAt,
@@ -177,5 +178,115 @@ describe('Bomb Mission — data jaringan, cadangan, setelan', async () => {
     const all = new Set<string>();
     for (let i = 0; i < 300; i++) all.add(pickMap('random', rng, 'tdm'));
     expect(all.size).toBe(MAP_IDS.length);
+  });
+});
+
+// QA 2026-12-02 (MODE-02): C4 jatuh di atas balok mayat (DEBRIS, ±1.8 u) dianggap tak terjangkau → teleport ke node "selantai" jauh
+// (panggung B Candi Arunika / Lembah Lonceng ±47–52 u, platform Mid Meridian ±15 u); lantai sah di bawah −3 (hangar Apex −5 = zona B,
+// es Lonceng) dianggap keluar map → body C4 dibuat ulang & dilempar TIAP tick. BombSystem asli + collider map asli (Rapier).
+describe('Bomb Mission — C4 jatuh (Rapier, collider map asli)', async () => {
+  const THREE = await import('three');
+  const { physics, RAPIER } = await import('../src/physics/Physics');
+  const { GROUPS } = await import('../src/physics/groups');
+  const { setCurrentMap } = await import('../src/world/maps/registry');
+  const { removeColliders } = await import('../src/world/maps/shared');
+  const { NavGraph } = await import('../src/world/NavGraph');
+  const { ctx } = await import('../src/game/ctx');
+  const { BombSystem } = await import('../src/combat/C4Bomb');
+  const { nearestNode3D, c4OutY } = await import('../src/game/BombRules');
+  const builders = {
+    arunika: (await import('../src/world/maps/arunika/colliders')).arunikaColliders,
+    lonceng: (await import('../src/world/maps/lonceng/colliders')).loncengColliders,
+    meridian: (await import('../src/world/maps/meridian/colliders')).meridianColliders,
+    apex: (await import('../src/world/maps/apex/colliders')).apexColliders,
+  };
+  type MapKey = keyof typeof builders;
+  await physics.init();
+  const scene = new THREE.Scene();
+
+  /** Pembawa (Merah) mati di (x, y, z) dengan balok "mayat" DEBRIS opsional di bawahnya; jalankan `secs` detik. */
+  function dropAt(map: MapKey, x: number, y: number, z: number, corpse: boolean, secs = 4, extra?: () => Collider[]) {
+    const def = setCurrentMap(map);
+    const cols = builders[map]();
+    const more = extra ? extra() : [];
+    const corpses: Collider[] = [];
+    if (corpse) for (const [dx, dz] of [[0, 0], [0.5, 0.4], [-0.4, -0.5]]) {   // tumpukan balok tubuh ±1.8 u
+      corpses.push(physics.world.createCollider(RAPIER.ColliderDesc.cuboid(0.6, 0.9, 0.5).setTranslation(x + dx, y + 0.9, z + dz)
+        .setCollisionGroups(GROUPS.DEBRIS)));
+    }
+    physics.world.step();
+    const c = ctx as unknown as Record<string, unknown>;
+    c.match = { mode: 'bomb', state: 'PLAYING' };
+    c.nav = new NavGraph(def.nav); c.entities = []; c.byId = new Map();
+    ctx.net.role = 'offline';
+    const carrier = { id: 7, alive: false, team: 'red', yaw: 0.4, c4Held: true, pos: new THREE.Vector3(x, y, z) };
+    (ctx.byId as Map<number, unknown>).set(7, carrier);
+    const bs = new BombSystem(scene);
+    bs.attackers = 'red'; bs.state = 'carried'; bs.carrier = 7;
+    const priv = bs as unknown as { body: RigidBody | null; relocs: number };
+    const handles = new Set<number>(); let dirtyN = 0;
+    for (let i = 0; i < secs * 60; i++) {
+      bs.dirty = false;
+      bs.fixedUpdate(1 / 60);
+      physics.world.step();
+      bs.postStep();
+      if (priv.body) handles.add(priv.body.handle);
+      if (bs.dirty) dirtyN++;
+    }
+    const out = { state: bs.state, pos: bs.pos.clone(), relocs: priv.relocs, bodies: handles.size, dirtyN, nav: ctx.nav };
+    bs.reset();
+    removeColliders(cols); removeColliders(more);
+    for (const k of corpses) physics.world.removeCollider(k, false);
+    physics.world.step();
+    return out;
+  }
+  const near = (map: MapKey, x: number, z: number) => {
+    const def = setCurrentMap(map), nav = new NavGraph(def.nav);
+    const n = nav.nodes[nearestNode3D(nav.nodes, x, 0, z, 0.5)];
+    return n;
+  };
+
+  it.each(['arunika', 'lonceng', 'meridian'] as const)('%s: pembawa mati di lantai dekat tengah di atas mayat → C4 menembus mayat, diam ≤ 3 u dari titik jatuh, tanpa relokasi', (map) => {
+    const n = near(map, 0, 0);
+    const r = dropAt(map, n.x, n.y, n.z, true);
+    expect(r.state).toBe('dropped');
+    expect(Math.hypot(r.pos.x - n.x, r.pos.z - n.z)).toBeLessThan(3);
+    expect(r.pos.y).toBeLessThan(n.y + 0.6);                       // di lantai, bukan di atas mayat (±1.8)
+    expect(r.relocs).toBe(0);
+    expect(r.bodies).toBe(1);
+  });
+
+  it.each([
+    ['apex', 'botPlant zona B hangar (Y −5)', -47, -5, -7],
+    ['lonceng', 'es sungai (Y −3)', 0, -3, 6.5],
+  ] as const)('%s %s: lantai sah di bawah −3 → C4 diam, tanpa body baru / relokasi / siaran tiap tick', (map, _name, x, y, z) => {
+    const r = dropAt(map, x, y, z, false, 3);
+    expect(r.state).toBe('dropped');
+    expect(r.pos.y).toBeGreaterThan(c4OutY(r.nav.nodes));
+    expect(r.bodies).toBe(1);                                       // dulu body baru tiap tick (±180 dalam 3 s)
+    expect(r.dirtyN).toBeLessThanOrEqual(2);                       // jatuh (+ tanpa relokasi) — dulu ±60× per detik
+    expect(Math.hypot(r.pos.x - x, r.pos.z - z)).toBeLessThan(3);
+    expect(r.relocs).toBe(0);
+  });
+
+  it('keluar map (pembawa jatuh ke bawah map): dipindah SEKALI ke node nav terdekat, lalu diam', () => {
+    const def = setCurrentMap('meridian'), nav = new NavGraph(def.nav), outY = c4OutY(nav.nodes);
+    const r = dropAt('meridian', 10, outY - 6, 4, false, 4);
+    expect(r.relocs).toBe(1);
+    expect(r.pos.y).toBeGreaterThan(outY);
+    const n = nav.nodes[nearestNode3D(nav.nodes, r.pos.x, r.pos.y, r.pos.z)];
+    expect(Math.hypot(n.x - r.pos.x, n.y - r.pos.y, n.z - r.pos.z)).toBeLessThan(1.2);
+  });
+
+  it('diam di puncak menara 6 u (tak terjangkau): dipindah ke node di bawahnya; di puncak peti 2.4 kecil (terjangkau dari lantai): tetap', () => {
+    const n = near('arunika', 0, 0);
+    const tower = () => [physics.world.createCollider(RAPIER.ColliderDesc.cuboid(2, 3, 2).setTranslation(n.x + 3, n.y + 3, n.z).setCollisionGroups(GROUPS.STATIC))];
+    const hi = dropAt('arunika', n.x + 3, n.y + 6, n.z, false, 4, tower);
+    expect(hi.relocs).toBe(1);
+    expect(hi.pos.y).toBeLessThan(n.y + 1);                         // turun ke node lantai di samping menara
+    expect(Math.hypot(hi.pos.x - n.x, hi.pos.z - n.z)).toBeLessThan(1.5);
+    const crate = () => [physics.world.createCollider(RAPIER.ColliderDesc.cuboid(0.6, 1.2, 0.6).setTranslation(n.x, n.y + 1.2, n.z).setCollisionGroups(GROUPS.STATIC))];
+    const lo = dropAt('arunika', n.x, n.y + 2.4, n.z, false, 4, crate);
+    expect(lo.relocs).toBe(0);
   });
 });

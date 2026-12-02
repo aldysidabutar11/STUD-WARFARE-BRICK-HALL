@@ -110,7 +110,7 @@ export const PAD_ACTION: Partial<Record<Action, number>> = {
 };
 export const PAD_HELP: [string, string][] = [
   ['Stik kiri / kanan', 'Gerak / bidik'], ['RT / LT', 'Tembak / ADS (pisau: tebas / tusuk; granat: lempar jauh / gelinding)'], ['A', 'Lompat'], ['B', 'Jongkok'],
-  ['X', 'Reload / ambil senjata (dekat senjata tim)'], ['Y', 'Senjata sebelumnya (utama ↔ pistol)'], ['RB', 'Granat K-400 · RB 2× cepat = flashbang'], ['LB', 'Ganti mode tembak'],
+  ['X', 'Reload / ambil senjata · tahan di zona: tanam/jinak C4'], ['Y', 'Senjata sebelumnya (utama ↔ pistol)'], ['RB', 'Granat K-400 · RB 2× cepat = flashbang'], ['LB', 'Ganti mode tembak'],
   ['L3', 'Sprint (toggle)'], ['R3', 'Pukul (melee)'], ['D-pad ↑ / →', 'FPS-TPS / tukar bahu'], ['D-pad ↓', 'Pisau'], ['D-pad ←', 'Loadout'],
   ['View (Back)', 'Papan skor'],
   ['Menu (Start)', 'Pause'], ['Di menu', 'D-pad pilih · A oke · B kembali'],

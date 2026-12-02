@@ -1,6 +1,6 @@
 // src/net/sync.ts — alat sinkronisasi murni (diuji tanpa jaringan): perkiraan jam tick host di klien, buffer interpolasi
 // snapshot per entitas, riwayat perintah untuk prediksi + rekonsiliasi pemain lokal, antrean perintah pemain remote di host.
-import type { Command, EntState } from './protocol';
+import { shotTagOf, type Command, type EntState } from './protocol';
 
 const TAU = Math.PI * 2;
 
@@ -154,6 +154,11 @@ export class CommandHistory<S> {
   }
 }
 
+/** Jaring pengaman sesi baru (epoch paket sama secara kebetulan, 1 : 65536): seq AWAL sesi (≤ gap) yang jauh di BAWAH seq terakhir
+ *  diproses (> 2 s perintah) pada antrean kosong = klien memulai ClientRep baru (seq dari 1 lagi) → antrean dimulai ulang. Paket
+ *  lama yang sangat terlambat (seq besar) tetap dibuang sebagai basi. */
+export const SEQ_RESTART_GAP = 120;
+
 /** Antrean perintah satu pemain remote di host: buang duplikat/basi, satu perintah per tick (lebih bila menumpuk → kejar).
  *  Kosong → pemain DITAHAN (tidak mengarang masukan: hasil host = prediksi klien, tanpa koreksi); kosong terlalu lama → diam
  *  (masukan nol: gravitasi tetap jalan, tombol dilepas). */
@@ -166,7 +171,11 @@ export class CommandQueue {
   constructor(private maxQueue = 12) {}
   push(cmds: Command[]) {
     for (const c of cmds) {
-      if (c.seq <= this.lastSeq || this.q.some(x => x.seq === c.seq)) continue;
+      if (c.seq <= this.lastSeq) {
+        if (c.seq > SEQ_RESTART_GAP || this.lastSeq - c.seq <= SEQ_RESTART_GAP || this.q.length) continue;   // basi / duplikat
+        this.restart();                                                                                       // sesi baru di klien
+      }
+      if (this.q.some(x => x.seq === c.seq)) continue;
       this.q.push(c);
     }
     this.q.sort((a, b) => a.seq - b.seq);
@@ -193,4 +202,69 @@ export class CommandQueue {
   reset() { this.q.length = 0; this.last = null; this.idle = 0; this.lastHeld = 0; }
   /** Klien bergabung ulang (sesi baru → seq mulai dari 1 lagi): lupakan juga seq terakhir. */
   restart() { this.reset(); this.lastSeq = 0; }
+}
+
+/** Kelonggaran jatah perintah terhadap waktu nyata host (+0.2%): jam klien yang sedikit lebih cepat (selisih kristal antar-PC,
+ *  biasanya < 0.01%) tidak membuat antrean host menumpuk sepanjang match; keuntungan "speed hack" maksimal 0.2%. */
+export const BUDGET_SLACK = 1.002;
+
+/**
+ * Host: jatah perintah satu pemain remote menurut WAKTU NYATA (anti "speed hack"). Tiap `step` detik waktu nyata = satu jatah
+ * (maks `cap`); tiap perintah yang dijalankan memakai satu. Perintah biasa (satu per tick host) selalu jalan; perintah KEJAR (kedua
+ * dalam satu tick) hanya bila jatah ≥ 2 — yaitu bila sebelumnya ada waktu tanpa perintah (lag, paket hilang, atau host tersendat
+ * dan kehilangan tick). Dulu antrean > cmdCatchUp saja sudah cukup → klien yang terus mengirim 2 perintah per tick dijalankan
+ * 2 langkah KCC per tick selamanya (gerak, reload, ADS, masak granat 2× lebih cepat). Rata-rata jangka panjang ≤ waktu nyata ×
+ * BUDGET_SLACK + cap, berapa pun pola frame host. `now` disuntik (detik) → murni & teruji.
+ */
+export class CmdBudget {
+  private credit = 1;
+  private t = Number.NaN;
+  constructor(private cap: number, private step: number, private slack = BUDGET_SLACK) {}
+  /** Awal tick host (sekali per pemain per tick, sebelum mengambil perintah). */
+  accrue(now: number) {
+    if (now > this.t) this.credit = Math.min(this.cap, this.credit + ((now - this.t) / this.step) * this.slack);
+    if (!(now <= this.t)) this.t = now;   // juga tick pertama (t = NaN)
+  }
+  /** Boleh menjalankan perintah ekstra tick ini: antrean menumpuk > threshold DAN ada jatah tersimpan. */
+  canCatchUp(pending: number, threshold: number) { return pending > threshold && this.credit >= 2; }
+  /** Satu perintah dijalankan (biasa / kejar / diam sintetis). */
+  spend() { this.credit = Math.max(-this.cap, this.credit - 1); }
+  /** Sesi baru (bergabung ulang). */
+  reset() { this.credit = 1; this.t = Number.NaN; }
+  get value() { return this.credit; }
+}
+
+/**
+ * Host: bidikan TEMBAKAN klien per nomor tembakan — cincin 3 slot (tag = nomor mod 3, protocol.shotTagOf). Perintah ber-tag membawa
+ * yaw/pitch SAAT klien menembak (sebelum recoil). Jadwal tembak host memakai waktu host (frame host, jitter, kejar antrean) sehingga
+ * tembakan yang sama bisa jatuh beberapa perintah sebelum/sesudah perintah ber-tag-nya; bila sesudahnya, perintah berikutnya bisa
+ * sudah membawa bidikan tembakan SELANJUTNYA. Dulu: yaw/pitch perintah saat host menembak = sesudah recoil → host menembak satu
+ * hentakan lebih tinggi ("hit hantu"); satu slot + paritas pun masih tertimpa (simulasi semprot klien 144 Hz / host 60 Hz + jitter:
+ * galat 1.24° = satu hentakan M416). Saat host menembak n, bidikan n−1 dibuang (sudah lewat); kedaluwarsa setelah `keep` perintah.
+ */
+export class ShotAim {
+  /** Bidikan hasil take() terakhir yang berhasil. */
+  yaw = 0;
+  pitch = 0;
+  private readonly ys = [0, 0, 0];
+  private readonly ps = [0, 0, 0];
+  /** Perintah sejak bidikan slot disimpan; −1 = kosong. */
+  private readonly age = [-1, -1, -1];
+  constructor(private keep = 6) {}
+  /** Tiap perintah yang diproses (sebelum senjata digerakkan). */
+  onCommand(c: Command) {
+    for (let k = 0; k < 3; k++) if (this.age[k] >= 0 && ++this.age[k] > this.keep) this.age[k] = -1;
+    const tag = shotTagOf(c.held);
+    if (tag) { this.ys[tag - 1] = c.yaw; this.ps[tag - 1] = c.pitch; this.age[tag - 1] = 0; }
+  }
+  /** Tembakan host bernomor n (shotsFired sesudah dinaikkan): true = bidikan tembakan n dari klien ada → yaw/pitch. Sekali pakai. */
+  take(n: number): boolean {
+    const k = ((n % 3) + 3) % 3;
+    this.age[(k + 2) % 3] = -1;   // tembakan n−1 sudah lewat: bidikannya tidak boleh terpakai tembakan n+2
+    if (this.age[k] < 0) return false;
+    this.age[k] = -1; this.yaw = this.ys[k]; this.pitch = this.ps[k];
+    return true;
+  }
+  clear() { this.age[0] = this.age[1] = this.age[2] = -1; }
+  get pending() { return this.age[0] >= 0 || this.age[1] >= 0 || this.age[2] >= 0; }
 }

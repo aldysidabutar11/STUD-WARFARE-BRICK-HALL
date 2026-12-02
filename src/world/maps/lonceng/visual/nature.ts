@@ -8,7 +8,7 @@ import type { Geo } from '../../steelyard/visual/geo';
 import { hashStr } from '../../steelyard/visual/geo';
 import { makeRng, type Rng } from '../../../../core/Rng';
 import { vnoise } from '../../steelyard/visual/textures';
-import { LC_BOUNDS, LC_PINES, LC_SITES, LC_SNOWBANKS, LC_SNOWMEN, SNOWMAN_BALLS, lcRockFaces, lcRockGrid, pineTiers, type LcRockFace } from '../layout';
+import { LC_BOUNDS, LC_PINES, LC_SITES, LC_SNOWBANKS, LC_SNOWMEN, PINE_SEG, SNOWMAN_BALLS, lcRockFaces, lcRockGrid, pineTiers, type LcRockFace } from '../layout';
 import { C, icicles, stringLights, type K } from './deco';
 import { pineSkirt } from './emit';
 import { SIGN_UV } from './textures';
@@ -118,7 +118,7 @@ export function emitPines(g: Geo) {
   for (const [id, x, z, h] of LC_PINES) {
     const rng = makeRng(hashStr(id));
     g.color(0x5a3a24); g.prismY('timber', x, z, 0.35, 0, 2.2, 7, { rTop: 0.28, top: false });
-    for (const [y0, y1, r0, r1] of pineTiers(h)) pineSkirt(g, x, z, y0, y1, r0, r1, 10, rng, 0x2c5a36);
+    for (const [y0, y1, r0, r1] of pineTiers(h)) pineSkirt(g, x, z, y0, y1, r0, r1, PINE_SEG, rng, 0x2c5a36);
   }
 }
 export function emitSnowbanks(g: Geo) {
@@ -176,7 +176,8 @@ export function emitSnowmen(g: Geo) {
 // ───────────────────────── rel kereta, cerobong & asap, papan, decal zona
 export function emitTracks(g: Geo) {
   g.color(0x5a4030);
-  for (let x = -60; x < 60; x += 1.1) g.box('wood', x, 0, 75.6, x + 0.45, 0.12, 79.4);
+  // bantalan 0.05 di dalam muka luar roda bogie (z 75.6 / 79.4: dulu sebidang = z-fighting di kaki roda)
+  for (let x = -60; x < 60; x += 1.1) g.box('wood', x, 0, 75.65, x + 0.45, 0.12, 79.35);
   g.color(0x6a6e76);
   for (const z of [76.4, 78.6]) g.box('metal', -60, 0.12, z - 0.07, 60, 0.3, z + 0.07);
   g.color(C.snow);

@@ -4,7 +4,7 @@ import { isRoundMode } from './MatchManager';
 import * as THREE from 'three';
 import { CFG } from '../config/gameConfig';
 import { XCFG } from '../config/extraConfig';
-import { bus, type HitPart, type KillWeapon } from '../core/EventBus';
+import { bus, type HitPart, type KillWeapon, type MatchStateName } from '../core/EventBus';
 import { ctx } from './ctx';
 import type { Entity } from '../entities/Entity';
 import type { Team } from '../entities/BlockyCharacter';
@@ -12,6 +12,11 @@ import { flashWhite } from '../combat/Flash';
 
 const _imp = new THREE.Vector3();
 const XA = XCFG.announce;
+
+/** Hasil match sudah diputuskan (ENDED / RESULTS): damage, kematian, skor & statistik tidak berubah lagi. Dulu granat yang masih
+ *  terbang / bersumbu saat waktu habis meledak SESUDAH pemenang ditetapkan → layar hasil "SERI" dengan skor 2—0, statistik itu ikut
+ *  dikirim ke leaderboard (QA 2026-12-02, MODE-06). Mode ronde (ROUND_END) tidak terpengaruh. */
+export const matchDecided = (s: MatchStateName) => s === 'ENDED' || s === 'RESULTS';
 
 export class TeamManager {
   scores: Record<Team, number> = { blue: 0, red: 0 };
@@ -21,6 +26,7 @@ export class TeamManager {
   /** dir = arah datang (peluru) atau dorongan ledakan; grenadeImpulse diisi untuk kematian akibat granat. */
   applyDamage(victim: Entity, attacker: Entity | null, dmg: number, part: HitPart, weapon: KillWeapon,
     dir: THREE.Vector3, grenade: boolean, grenadeImpulse?: THREE.Vector3) {
+    if (matchDecided(ctx.match.state)) return;                              // match selesai: hasil beku (juga tanpa prediksi kena)
     if (ctx.net.role === 'client') {                                       // online: damage hanya dihitung host
       // serangan sendiri yang kena → hitmarker & suara instan (prediksi; host mengonfirmasi ±1 ping kemudian)
       if (attacker && attacker === ctx.player && victim !== attacker && victim.alive && dmg > 0 && victim.protectT <= 0
@@ -29,7 +35,8 @@ export class TeamManager {
     }
     if (!victim.alive || dmg <= 0) return;
     if (victim.protectT > 0) return;                                        // perlindungan spawn: kebal
-    if (victim.isPlayer && ctx.debug.god) return;
+    // god mode (panel debug) hanya main offline: host online yang kebal = statistik palsu yang dikonfirmasi teman jujur di leaderboard
+    if (victim.isPlayer && ctx.debug.god && ctx.net.role === 'offline') return;
     if (attacker && attacker !== victim && attacker.team === victim.team && !CFG.combat.friendlyFire) return;
     const before = victim.hp;
     victim.hp = Math.max(0, victim.hp - dmg);
@@ -54,14 +61,21 @@ export class TeamManager {
 
   kill(victim: Entity, attacker: Entity | null, weapon: KillWeapon, headshot: boolean, impulse: THREE.Vector3, grenade: boolean) {
     victim.alive = false; victim.hp = 0;
-    victim.stats.deaths++;
     victim.respawnT = ctx.match.mode === 'practice' && !victim.isPlayer ? XCFG.practice.dummyRespawn : CFG.player.respawnDelay;
     victim.grenadeState = 'NONE';
-    victim.meleeT = -1;
+    victim.meleeT = -1; victim.meleeQ = null;
     victim.streak = 0;
     ctx.deathFx.spawn(victim, impulse);
     victim.char.setVisible(false);
     victim.ctrl.setEnabled(false);
+    // match sudah diputuskan (pertahanan berlapis — applyDamage sudah menolak): mati tanpa mengubah kematian, kill, skor tim,
+    // streak, assist, maupun killfeed
+    if (matchDecided(ctx.match.state)) {
+      bus.emit('death', { entityId: victim.id, impulse, grenade });
+      victim.dmgBy.clear(); victim.flashedBy = 0;
+      return;
+    }
+    victim.stats.deaths++;
     // jatuh / granat sendiri setelah ditembak musuh (≤ 5 s): kill dikreditkan ke penyerang musuh terakhir
     let killer = attacker;
     if ((!killer || killer === victim) && weapon !== 'c4') {   // ledakan C4 (Bomb Mission): tanpa kredit kill (keputusan pengguna)

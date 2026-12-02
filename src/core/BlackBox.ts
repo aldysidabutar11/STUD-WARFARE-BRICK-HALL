@@ -186,6 +186,14 @@ export class BlackBox {
     this.save();
   }
 
+  /** Muat ulang yang disengaja game di MENU (di luar match & room) — mis. preset grafis baru yang ditunda sampai pemain kembali ke
+   *  menu utama: keadaan dipastikan bukan match / room online → halaman berikutnya TIDAK menampilkan banner "Sesi sebelumnya
+   *  berakhir tidak normal" (dulu ganti preset di tengah match memuat ulang seketika & bannernya muncul). */
+  closingAtMenu(reason: string) {
+    this.state({ inMatch: false, room: false });
+    this.closing(reason);
+  }
+
   /** Ringkasan masalah sesi sebelumnya untuk menu (null = tidak ada). */
   prevIssue(): { when: string; text: string } | null {
     const p = this.prev, why = p ? endSummary(p) : null;

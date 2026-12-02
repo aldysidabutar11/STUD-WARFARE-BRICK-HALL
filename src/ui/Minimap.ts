@@ -12,6 +12,7 @@ import { bus } from '../core/EventBus';
 import { ctx } from '../game/ctx';
 import { canvasFont } from './fonts';
 import { bombZoneName } from '../game/BombRules';
+import { currentDpr } from '../core/DynamicResolution';
 import type { Entity } from '../entities/Entity';
 
 const RD = XCFG.radar;
@@ -118,7 +119,7 @@ export class Minimap {
   }
 
   private resize() {
-    this.dpr = Math.min(2, devicePixelRatio || 1);
+    this.dpr = Math.min(2, currentDpr());
     this.canvas.width = Math.round(RD.size * this.dpr); this.canvas.height = Math.round(RD.size * this.dpr);
   }
 
@@ -152,6 +153,8 @@ export class Minimap {
     }
     if (this.frame % 6 === 0 && player.alive) this.spot(player);
     if (this.frame % 2) return; // gambar 30 Hz
+    // devicePixelRatio berubah tanpa resize (pindah monitor berskala lain): kanvas radar ikut agar tetap tajam (QA STB-06)
+    if (Math.min(2, currentDpr()) !== this.dpr) this.resize();
     const g = this.g, size = this.canvas.width, R = size / 2 - 2 * this.dpr, C = size / 2;
     const k = R / RD.range, S = RD.pxPerUnit, c = Math.cos(yaw), s = Math.sin(yaw), X0 = this.X0, Z0 = this.Z0;
     const px = focus.renderPos.x, pz = focus.renderPos.z;

@@ -8,7 +8,7 @@ import { XCFG } from '../config/extraConfig';
 import { gfxOf, isHigh } from '../config/presets';
 import {
   BOXES, CARPETS, CORRIDOR_LAMPS, INTERIOR_FLOORS, SKYLIGHTS, STAIRS, STAIR_RISE, STAIR_RUN, STAIR_STEPS, WINDOWS, type Box, type OutdoorStyle,
-  type Style,
+  type Stair, type Style,
 } from './MapData';
 import * as TX from './StudTextureGen';
 import { MeshBuckets, type SlotMats } from './BoxBuilder';
@@ -16,7 +16,7 @@ import { buildDecor } from './Decor';
 import * as SM from './SurfaceMaps';
 import { LightField, bakedMaterial, brickHallBake } from './LightBake';
 import type { BuiltMap } from './maps/types';
-import { disposeTree, railColliders, removeColliders } from './maps/shared';
+import { beamCollider, disposeTree, railColliders, removeColliders } from './maps/shared';
 
 export interface ShelfInfo { index: number; id: string; cx: number; cz: number; alongX: boolean }
 export type { BuiltMap };
@@ -141,22 +141,12 @@ export function buildBrickHall(scene: THREE.Scene, preset: Preset, presetName: P
       const cx = (s.x[0] + s.x[1]) / 2;
       solid.addBox([cx - 1.5, y, Math.min(za, zb)], [cx + 1.5, y + 0.03, Math.max(za, zb)], s.zFoot < 0 ? carpetSlots : carpetOf('red'), { bottom: true });
     }
-    // handrail miring di sisi terbuka: Y 1.2 di kaki → 11.2 di puncak
-    const len = Math.hypot(10, s.zTop - s.zFoot);
-    const beam = new THREE.BoxGeometry(0.15, 0.15, len);
-    const m = new THREE.Matrix4().makeRotationX(-dir * Math.atan2(10, Math.abs(s.zTop - s.zFoot)));
-    m.setPosition(s.openX, 6.2, (s.zFoot + s.zTop) / 2);
-    beam.applyMatrix4(m); railGeos.push(beam);
+    // handrail miring di sisi terbuka: Y 1.2 di kaki → 11.2 di puncak (visual & collider dari stairHandrail yang SAMA)
+    railGeos.push(stairHandrailGeometry(s));
     for (const [z, y0] of [[s.zFoot, 0], [s.zTop, 10]] as const) {
       const post = new THREE.BoxGeometry(0.2, 1.3, 0.2); post.translate(s.openX, y0 + 0.65, z); railGeos.push(post);
     }
-    const hx = 0.075, a = new THREE.Vector3(s.openX, 1.2, s.zFoot), bb = new THREE.Vector3(s.openX, 11.2, s.zTop);
-    const hp = new Float32Array([
-      a.x - hx, a.y - 0.1, a.z, a.x + hx, a.y - 0.1, a.z, a.x - hx, a.y + 0.1, a.z, a.x + hx, a.y + 0.1, a.z,
-      bb.x - hx, bb.y - 0.1, bb.z, bb.x + hx, bb.y - 0.1, bb.z, bb.x - hx, bb.y + 0.1, bb.z, bb.x + hx, bb.y + 0.1, bb.z,
-    ]);
-    const hr = RAPIER.ColliderDesc.convexHull(hp);
-    if (hr) { cols.push(world.createCollider(hr.setCollisionGroups(GROUPS.STATIC))); colliders++; }
+    cols.push(stairHandrailCollider(s)); colliders++;
   }
 
   if (railGeos.length) {
@@ -228,16 +218,9 @@ export function buildBrickHall(scene: THREE.Scene, preset: Preset, presetName: P
 
   // berkas cahaya skylight (MEDIUM+): volume miring searah matahari, pudar di ujung & tepi (lihat SHAFT_SHADER)
   let shafts: THREE.Mesh | null = null, dust: THREE.Points | null = null;
-  const shift = 28 / Math.tan(Math.atan2(55, 40)); // ±20.3 unit ke −X di lantai
+  const shift = SHAFT_SHIFT;
   if (gfx.shafts) {
-    const geos: THREE.BufferGeometry[] = [];
-    for (const s of SKYLIGHTS) {
-      const g = new THREE.BoxGeometry(s.size, 28, s.size, 1, 6, 1); g.translate(0, 14, 0);
-      const p = g.attributes.position as THREE.BufferAttribute;
-      for (let i = 0; i < p.count; i++) p.setX(i, p.getX(i) + s.x + (p.getY(i) / 28 - 1) * shift);
-      g.translate(0, 0, s.z); geos.push(g);
-    }
-    shafts = new THREE.Mesh(mergeGeometries(geos), shaftMaterial());
+    shafts = new THREE.Mesh(shaftGeometry(), shaftMaterial());
     shafts.renderOrder = 2; shafts.frustumCulled = false;
     group.add(shafts);
   }
@@ -266,6 +249,43 @@ export function buildBrickHall(scene: THREE.Scene, preset: Preset, presetName: P
     physics.groundHandle = -1;
   };
   return { group, shelves, sun, hemi, triangles: solid.triangles + nonShadow.triangles, colliders, light, dust, shafts, dispose };
+}
+
+/** Geser berkas cahaya skylight ke −X di lantai (searah matahari (40, 55, 0)): ±20.3 u. */
+export const SHAFT_SHIFT = 28 / Math.tan(Math.atan2(55, 40));
+/** Berkas cahaya 6 skylight: kotak miring Y 0…28, lebar skylight di X, (lebar − 0.1) di Z. Muka Z dulu tepat di z = ±21 / ±25 ± 4 =
+ *  muka lemari arsip ARC_CAB1 (z = ±29) yang dilalui berkas di lantai 1 → material aditif ber-depthTest berkedip di muka lemari
+ *  (QA 2026-12-02, MEDIUM+); kini 0.05 di dalam → muka berkas tersembunyi di balik muka lemari. */
+export function shaftGeometry(): THREE.BufferGeometry {
+  const geos: THREE.BufferGeometry[] = [];
+  for (const s of SKYLIGHTS) {
+    const g = new THREE.BoxGeometry(s.size, 28, s.size - 0.1, 1, 6, 1); g.translate(0, 14, 0);
+    const p = g.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < p.count; i++) p.setX(i, p.getX(i) + s.x + (p.getY(i) / 28 - 1) * SHAFT_SHIFT);
+    g.translate(0, 0, s.z); geos.push(g);
+  }
+  return mergeGeometries(geos);
+}
+
+/** Pegangan miring tangga samping (sisi terbuka openX): balok 0.15 × 0.15 dari Y 1.2 di kaki ke 11.2 di puncak — SATU sumber visual
+ *  (stairHandrailGeometry) & collider (stairHandrailCollider = kotak berputar shared.beamCollider). Dulu collider convexHull 8 titik ±0.1
+ *  TEGAK (visual 0.183 tegak di lereng 35°) + toleransi GJK ±0.02 → selubung tak terlihat di bawah/atas pegangan menahan peluru (QA MAP-17). */
+export const BH_HANDRAIL = { w: 0.15, h: 0.15, y0: 1.2, rise: 10 } as const;
+export function stairHandrail(s: Stair): { a: [number, number, number]; b: [number, number, number] } {
+  return { a: [s.openX, BH_HANDRAIL.y0, s.zFoot], b: [s.openX, BH_HANDRAIL.y0 + BH_HANDRAIL.rise, s.zTop] };
+}
+/** Geometri visual pegangan (BoxGeometry diputar di bidang tegak YZ). */
+export function stairHandrailGeometry(s: Stair): THREE.BufferGeometry {
+  const { a, b } = stairHandrail(s), dir = Math.sign(s.zTop - s.zFoot);
+  const beam = new THREE.BoxGeometry(BH_HANDRAIL.w, BH_HANDRAIL.h, Math.hypot(b[1] - a[1], b[2] - a[2]));
+  const m = new THREE.Matrix4().makeRotationX(-dir * Math.atan2(b[1] - a[1], Math.abs(b[2] - a[2])));
+  m.setPosition(a[0], (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);
+  return beam.applyMatrix4(m);
+}
+/** Collider STATIC pegangan = balok visualnya persis (beamCollider: penampang w mendatar × h tegak lurus lereng). */
+export function stairHandrailCollider(s: Stair): RAPIER.Collider {
+  const { a, b } = stairHandrail(s);
+  return beamCollider(a, b, BH_HANDRAIL.w, BH_HANDRAIL.h);
 }
 
 /** Plafon visual berlubang 6 skylight (collider tetap pejal). */

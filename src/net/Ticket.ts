@@ -23,10 +23,13 @@ const PID = /^p\d{1,6}$/;
 export function parseTicket(raw: unknown, now: number): Ticket | null {
   const r = raw as Record<string, unknown> | null;
   if (!r || typeof r !== 'object') return null;
-  const code = parseRoomCode(String(r.code ?? '')), alt = r.alt == null ? null : parseRoomCode(String(r.alt));
+  // parseRoomCode menerima nilai apa pun (bukan string → null; dulu String(objek) bisa melempar)
+  const code = parseRoomCode(r.code), alt = r.alt == null ? null : parseRoomCode(r.alt);
   const t = typeof r.t === 'number' && Number.isFinite(r.t) ? r.t : NaN;
   if (!code || typeof r.pid !== 'string' || !PID.test(r.pid) || !(now - t >= 0 && now - t <= XCFG.net.ticketTtl * 1000)) return null;
-  return { code, alt: alt && alt !== code ? alt : null, pid: r.pid, name: typeof r.name === 'string' ? r.name.slice(0, 16) : '', t, match: !!r.match };
+  // nama dipotong per huruf (code point), bukan unit UTF-16 — emoji / huruf matematika tidak jadi surrogate tunggal
+  const name = typeof r.name === 'string' ? Array.from(r.name.slice(0, 64)).slice(0, 16).join('') : '';
+  return { code, alt: alt && alt !== code ? alt : null, pid: r.pid, name, t, match: !!r.match };
 }
 
 function store(): Storage | null {

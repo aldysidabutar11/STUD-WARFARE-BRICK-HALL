@@ -69,12 +69,26 @@ export class ShadowCache {
 
   constructor(private readonly renderer: THREE.WebGLRenderer) { this.install(); }
 
-  /** Pasang di renderer.shadowMap (juga setelah konteks WebGL pulih: three membuat WebGLShadowMap baru). */
+  /** Pasang di renderer.shadowMap (konstruktor). */
   install() {
+    this.wrap();
+    this.dispose();
+  }
+
+  /** Konteks WebGL pulih: three membuat WebGLShadowMap baru → pasang ulang. Slot cache LAMA dilupakan TANPA dispose: objek GL-nya
+   *  hilang bersama konteks lama, dan dispose() di konteks baru = peringatan INVALID_OPERATION "object does not belong to this
+   *  context" tiap pemulihan (QA 2026-12-02, STB-08). Cache dibangun ulang pada render bayangan berikutnya (gambar tetap identik). */
+  reinstall() {
+    this.wrap();
+    this.slots.clear();
+    this.stale = true;
+    this.doneFrame = -1;
+  }
+
+  private wrap() {
     const sm = this.renderer.shadowMap as unknown as { render: ShadowRender };
     this.orig = sm.render.bind(sm);
     sm.render = (lights, scene, camera) => this.render(lights, scene, camera);
-    this.dispose();
   }
 
   /** Grup statis map aktif (null saat map dibongkar). Cache dibangun ulang pada render bayangan berikutnya. */

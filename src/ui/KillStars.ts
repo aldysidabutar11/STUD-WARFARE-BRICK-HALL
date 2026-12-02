@@ -62,6 +62,15 @@ export function starGeometry(inner: number): { clip: string; cy: number; pts: [n
 }
 
 const GEO = starGeometry(XK.inner);
+/**
+ * Pemanasan efek bintang (laporan QA 2026-12-02): efek CSS bintang (drop-shadow ×3, clip-path, conic-gradient, mask bolong headshot,
+ * animasi muncul) dirasterisasi pertama kali saat KILL PERTAMA → dengan cache shader GPU yang dingin (Chrome / driver baru diperbarui)
+ * proses GPU mengompilasi shader-nya: 2 frame patah 45–122 ms tepat saat kill. Kini satu bintang biasa + satu bolong digambar tak
+ * terlihat (opacity 0.01, .ks-warm-host di hud.css) selama WARM_FRAMES frame begitu layar loading hilang — biasanya di menu utama, atau
+ * hitung mundur match pertama bila match langsung dimulai — lalu dibuang. Sekali per halaman (cache shader GPU berlaku untuk seluruh
+ * proses). Tampilan bintang sungguhan tidak berubah.
+ */
+const WARM_FRAMES = 40;
 
 /** Widget DOM (dipasang Hud di dalam .hp, setelah bar HP). */
 export class KillStars {
@@ -74,6 +83,9 @@ export class KillStars {
   private more = 0;
   private outTimer = 0;
   private enabled = true;
+  /** Pemanasan: −1 belum, > 0 sisa frame, 0 selesai (WARM_FRAMES). */
+  private warmLeft = -1;
+  private warmEl: HTMLElement | null = null;
 
   constructor() {
     this.el.className = 'kstars';
@@ -86,7 +98,36 @@ export class KillStars {
     st.setProperty('--ks-pop', `${XK.popMs}ms`);
     st.setProperty('--ks-out', `${XK.outMs}ms`);
     st.setProperty('--ks-stagger', `${XK.outStaggerMs}ms`);
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(this.warmStep);
   }
+
+  /** Pemanasan efek bintang (WARM_FRAMES, loop animasi sendiri): menunggu layar loading hilang (tertutup layar buram = tidak
+   *  dirasterisasi), lalu wadah tetap tak terlihat di body selama WARM_FRAMES frame, lalu dibuang. */
+  private readonly warmStep = () => {
+    if (this.warmLeft > 0) {
+      if (--this.warmLeft === 0) { this.warmEl?.remove(); this.warmEl = null; return; }
+    } else {
+      const ld = document.getElementById('loading');
+      if (!document.body || (ld && !ld.classList.contains('hidden'))) { requestAnimationFrame(this.warmStep); return; }
+      const host = document.createElement('div');
+      host.className = 'kstars ks-warm-host';                 // variabel ukuran/bentuk bintang sama dengan widget sungguhan
+      host.setAttribute('aria-hidden', 'true');
+      host.style.cssText = this.el.style.cssText;
+      const w = document.createElement('span');
+      w.className = 'ks-warm';
+      for (const hs of [false, true]) {
+        const s = document.createElement('i');
+        s.className = 'ks pop' + (hs ? ' hs' : '');
+        s.appendChild(document.createElement('b'));
+        w.appendChild(s);
+      }
+      host.appendChild(w);
+      document.body.appendChild(host);
+      this.warmEl = host;
+      this.warmLeft = WARM_FRAMES;
+    }
+    requestAnimationFrame(this.warmStep);
+  };
 
   /** Jumlah bintang + headshot saat ini (diagnostik / uji browser). */
   get state() { return { kills: [...this.track.kills], dom: [...this.dom], more: this.more, out: this.el.classList.contains('out') }; }

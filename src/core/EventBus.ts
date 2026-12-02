@@ -1,7 +1,28 @@
 // src/core/EventBus.ts — event bus bertipe (GDD §2.6)
+// + ketahanan (QA 2026-12-02, STB-02): satu handler yang melempar tidak membatalkan handler lain & sisa langkah game (dulu exception
+//   di handler 'footstep' → sisa fixedUpdate batal → … → game beku tanpa pesan). Exception yang ditangkap dilaporkan (reportCaught).
 import type * as THREE from 'three';
 import type { WeaponId } from '../config/weaponsData';
 import type { MeleeId } from '../config/weaponsExtra';
+import { blackbox, stackBrief } from './BlackBox';
+
+/** Jeda minimum (ms) antar-laporan dari sumber yang sama: exception yang berulang tiap frame/tick tidak membanjiri konsol & kotak hitam. */
+const REPORT_EVERY_MS = 1000;
+const reportedAt = new Map<string, number>();
+/** Jumlah exception yang ditangkap (agar game tetap jalan) sejak halaman dimuat — diagnosa / uji. */
+export const caught = { count: 0 };
+
+/** Laporkan exception yang DITANGKAP agar game tetap jalan (loop game / handler event): konsol + kotak hitam, maks sekali per sumber
+ *  per detik. Hanya dipanggil saat error (jalur normal tanpa alokasi). */
+export function reportCaught(where: string, err: unknown) {
+  caught.count++;
+  const now = Date.now(), last = reportedAt.get(where);
+  if (last !== undefined && now - last < REPORT_EVERY_MS) return;
+  reportedAt.set(where, now);
+  console.error(`[${where}]`, err);
+  const msg = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+  blackbox.log('error', `${where}: ${msg}${stackBrief(err)}`);
+}
 
 export type HitPart = 'head' | 'upper' | 'lower' | 'limb';
 /** Material permukaan (langkah kaki, tumbukan peluru, pantulan granat). sand/metal: map luar ruang (Steel Yard); glass: Boston;
@@ -67,7 +88,10 @@ export class EventBus {
   emit<K extends keyof GameEvents>(type: K, payload: GameEvents[K]): void {
     const list = this.handlers.get(type);
     if (!list) return;
-    for (let i = 0; i < list.length; i++) list[i](payload);
+    for (let i = 0; i < list.length; i++) {
+      // satu handler gagal tidak menghentikan handler lain maupun pemancar (langkah fisika / tembakan / ledakan yang sedang berjalan)
+      try { list[i](payload); } catch (err) { reportCaught('event ' + type, err); }
+    }
   }
 }
 

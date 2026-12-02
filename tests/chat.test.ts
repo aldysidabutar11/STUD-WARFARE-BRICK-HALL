@@ -129,3 +129,33 @@ describe('Setelan room: chat & voice ke semua saat match', () => {
     expect(Lobby.fromState(JSON.parse(JSON.stringify(L.toState())), host.id).settings.allTalk).toBe(false);
   });
 });
+
+describe('Teks chat dari jaringan yang tidak dipercaya (QA 2026-12-02: SEC-05, SEC-10a)', () => {
+  it('bukan string → "" tanpa melempar (dulu String(objek) melempar di host); teks raksasa dipotong mentah dulu', () => {
+    for (const v of [{ toString: 1, valueOf: 1 }, 5, null, undefined, ['halo'], true]) expect(cleanChatText(v)).toBe('');
+    const big = cleanChatText('x'.repeat(256 * 1024));
+    expect(big).toHaveLength(C.maxLen);
+    expect(cleanChatText(ch(0x1f600).repeat(500))).toBe(ch(0x1f600).repeat(C.maxLen));
+    expect(parseChat({ scope: 'all', name: { toString: 1, valueOf: 1 }, team: 'blue', text: 'hai' })).toBeNull();
+  });
+  it('tak terlihat dibuang: format (Cf), Default_Ignorable, pengisi Hangul, Braille kosong, surrogate tunggal', () => {
+    for (const cp of [0x3164, 0x115f, 0x1160, 0xffa0, 0x2800, 0x61c, 0xad, 0x180e, 0x34f, 0x17b4, 0x17b5, 0xfe0f, 0xfe0e, 0xe0041,
+      0x1d173, 0x2062, 0x206a, 0x206f, 0xfff9, 0x1bca0]) {
+      const c = ch(cp);
+      expect(cleanChatText('x' + c + 'x').includes(c), cp.toString(16)).toBe(false);
+    }
+    expect(cleanChatText('x' + ch(0xfe0f) + 'y')).toBe('xy');
+    expect(cleanChatText(ch(0x3164).repeat(10))).toBe('');
+    expect(cleanChatText('a' + String.fromCharCode(0xd835) + 'b')).toBe('ab');   // potongan huruf matematika
+  });
+  it('Zalgo dibatasi 2 tanda per huruf; huruf beraksen / Vietnam tetap; emoji (ZWJ, VS16, keycap, bendera, warna kulit) utuh', () => {
+    const z = cleanChatText('Z' + ch(0x336, 0x337, 0x338, 0x300, 0x301, 0x302, 0x303).repeat(20));
+    expect(Array.from(z)).toHaveLength(1 + 2);
+    expect(cleanChatText('Vi' + 'e' + ch(0x323, 0x302) + 't Nam')).toBe('Vi' + ch(0x1ec7) + 't Nam');
+    expect(cleanChatText('caf' + 'e' + ch(0x301))).toBe('caf' + ch(0xe9));
+    for (const e of [ch(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467), ch(0x2764, 0xfe0f), '1' + ch(0xfe0f, 0x20e3), ch(0x1f1ee, 0x1f1e9),
+      ch(0x1f44d, 0x1f3fd), ch(0x2764, 0xfe0f, 0x200d, 0x1f525)]) expect(cleanChatText('a ' + e + ' b')).toBe('a ' + e + ' b');
+    expect(cleanChatText('a' + ch(0x200d) + 'b')).toBe('a b');                    // ZWJ di luar urutan emoji
+    expect(cleanChatText(ch(0x1f468, 0x200d))).toBe(ch(0x1f468));                  // ZWJ menggantung di akhir dibuang
+  });
+});

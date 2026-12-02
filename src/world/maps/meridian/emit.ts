@@ -90,7 +90,7 @@ function platform(g: Geo, b: Box, carpetCol: number) {
   const e = 0.35;
   if (x1 - x0 > 2 * e && z1 - z0 > 2 * e) {
     g.color(carpetCol);
-    const yy = y1 + 0.006;
+    const yy = y1 + 0.02;                                            // dulu +0.006: z-fighting karpet ↔ marmer dari ±25 u (QA 2026-12-02)
     for (let x = x0 + e; x < x1 - e - 1e-6; x += 2) for (let z = z0 + e; z < z1 - e - 1e-6; z += 2) {
       const a = x, bb = Math.min(x1 - e, x + 2), c = z, d = Math.min(z1 - e, z + 2);
       g.quad('carpet', [a, yy, d], [bb, yy, d], [bb, yy, c], [a, yy, c], [a, d, bb, d, bb, c, a, c], 1, 1, [0, 1, 0]);
@@ -130,10 +130,9 @@ function planks(g: Geo, b: Box) {   // bagian = collider (layout.mvColShape m_ba
 function steelBarrier(g: Geo, b: Box) {
   const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max;
   bx(g, 'steel', x0, y0, z0, x1, y1, z1, C.steelDark, SUB);
-  const alongZ = z1 - z0 > x1 - x0;
   for (let y = y0 + 0.8; y < y1 - 0.3; y += 1.6) {
-    if (alongZ) { bx(g, 'steel', x0 - 0.03, y, z0, x1 + 0.03, y + 0.35, z1, C.crateB); }
-    else bx(g, 'steel', x0, y, z0 - 0.03, x1, y + 0.35, z1 + 0.03, C.crateB);
+    // pita biru melingkar (juga menjorok 0.03 di kedua ujung; dulu ujungnya sebidang dengan ujung rangka → z-fighting baja ↔ pita)
+    bx(g, 'steel', x0 - 0.03, y, z0 - 0.03, x1 + 0.03, y + 0.35, z1 + 0.03, C.crateB);
   }
 }
 
@@ -178,8 +177,9 @@ function displayCase(g: Geo, b: Box) {
   bx(g, 'marble', x0, y0, z0, x1, mid, z1, C.marble);
   bx(g, 'gold', x0, mid, z0, x1, mid + 0.06, z1, C.gold);
   bx(g, 'glass', x0 + f, mid + 0.06, z0 + f, x1 - f, y1 - 0.1, z1 - f, 0xffffff);
+  // tiang sudut berhenti di bawah tutup marmer (dulu sampai y1: puncaknya sebidang dengan tutup → z-fighting emas ↔ marmer)
   for (const [xa, xb] of [[x0, x0 + f], [x1 - f, x1]] as const) for (const [za, zb] of [[z0, z0 + f], [z1 - f, z1]] as const)
-    bx(g, 'gold', xa, mid, za, xb, y1, zb, C.gold);
+    bx(g, 'gold', xa, mid, za, xb, y1 - 0.1, zb, C.gold);
   bx(g, 'marble', x0, y1 - 0.1, z0, x1, y1, z1, C.marble);
   // barang pajangan (batangan emas) di dalam kaca
   for (let i = 0; i < 3; i++) {
@@ -242,7 +242,7 @@ function cctvWall(g: Geo, b: Box) {
       const zf = face + dz * 0.06;
       bx(g, 'steel', x, y, Math.min(face, zf), x + 1.9, y + 1.3, Math.max(face, zf), C.steelDark);
       g.color(((x * 7 + y * 3) | 0) % 3 === 0 ? C.screen2 : C.screen);
-      const zs = face + dz * 0.065;
+      const zs = face + dz * 0.075;                                  // layar 0.015 di depan muka monitor (dulu 0.005 → z-fighting)
       if (dz < 0) g.quad('glow', [x + 1.8, y + 0.1, zs], [x + 0.1, y + 0.1, zs], [x + 0.1, y + 1.2, zs], [x + 1.8, y + 1.2, zs], undefined, 1, 1, [0, 0, -1]);
       else g.quad('glow', [x + 0.1, y + 0.1, zs], [x + 1.8, y + 0.1, zs], [x + 1.8, y + 1.2, zs], [x + 0.1, y + 1.2, zs], undefined, 1, 1, [0, 0, 1]);
     }

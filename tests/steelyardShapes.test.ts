@@ -12,6 +12,11 @@ import { syColliders } from '../src/world/maps/steelyard/build';
 import { Geo } from '../src/world/maps/steelyard/visual/geo';
 import { emitProp } from '../src/world/maps/steelyard/visual/props';
 import { emitContainer } from '../src/world/maps/steelyard/visual/containers';
+import { NavGraph } from '../src/world/NavGraph';
+import { SY_NAV } from '../src/world/maps/steelyard/nav';
+import { PlayerController } from '../src/entities/PlayerController';
+import { mapTempo, moveFeel } from '../src/entities/moveFeel';
+import { walkLine } from './geoCheck';
 
 /** handle collider Rapier → id prop pemiliknya (hull bentuk khusus; urutan = build.syColliders: balok, lalu hull per prop) */
 const owner = new Map<number, string>();
@@ -133,6 +138,54 @@ describe('Steel Yard — collider game = visual (prop bulat / miring)', () => {
   });
 });
 
+// QA 2026-12-02 (MAP-15): ban mobil tanpa tutup sisi dalam → dari kolong mobil ban tembus pandang (tanah terlihat di balik ban), padahal
+// collider roda (syPropHulls) prisma tertutup. (MAP-16): peti atas tumpukan PETI_BL diacak ±0.06 u & ±0.04 rad sedangkan collider = balok
+// data 3.0 × 5.6 × 3.0 → sudut collider menonjol ≤ 0.15 u di udara (tepi atas & sambungan). Peti atas kini rata dengan balok (acak dibuang;
+// urutan rng dipertahankan → warna/stensil peti atas tetap).
+describe('Steel Yard — ban mobil dari kolong & tumpukan peti: collider = visual', () => {
+  const frameOf = (p: SYProp) => {
+    const S = p.s ?? 1, c = Math.cos(p.rotY), s = Math.sin(p.rotY);
+    return {
+      pt: (x: number, y: number, z: number) => new THREE.Vector3(p.x + (x * c + z * s) * S, y * S, p.z + (-x * s + z * c) * S),
+      dir: (x: number, y: number, z: number) => new THREE.Vector3(x * c + z * s, y, -x * s + z * c).normalize(),
+    };
+  };
+  it('sisi dalam ke-4 ban tiap mobil terlihat dari kolong tepat di muka dalam collider roda', () => {
+    const W = SY_DIMS.carWheel;
+    let n = 0;
+    for (const p of SY.props.filter(q => q.kind === 'car')) {
+      const F = frameOf(p), vis = visual(g => emitProp(g, p)), S = p.s ?? 1;
+      for (const x of [W.x, -W.x]) for (const sd of [1, -1]) for (const dx of [-0.35, 0, 0.35]) for (const y of [0.3, 0.5]) {
+        const o = F.pt(x + dx, y, 0), d = F.dir(0, 0, sd), r = probe(vis, o, d, 3 * S);
+        if (r.own !== p.id || Math.abs(r.col - (W.z0 - 0.02) * S) > 0.2 * S) continue;   // kena muka dalam roda (bukan badan/tanah)
+        n++;
+        expect(Math.abs(r.vis - r.col), `${p.id} roda ${x},${sd} dx ${dx} y ${y}: visual ${r.vis.toFixed(2)} collider ${r.col.toFixed(2)}`).toBeLessThan(0.05);
+      }
+    }
+    expect(n).toBeGreaterThan(30);
+  });
+  it('tumpukan peti: sisi & puncak — visual tidak > 0.07 u di belakang collider (dulu sudut peti atas acak di luar balok)', () => {
+    const stacks = SY.props.filter(q => q.kind === 'crateStack');
+    expect(stacks.length).toBeGreaterThanOrEqual(4);
+    const bad: string[] = [];
+    let n = 0;
+    for (const p of stacks) {
+      const F = frameOf(p), vis = visual(g => emitProp(g, p)), S = p.s ?? 1, H = 5.6, E = 1.5;
+      for (const u of [-1.44, -1.2, -0.6, 0, 0.6, 1.2, 1.44]) for (const y of [0.4, 1.4, 2.75, 2.85, 4.2, 5.5, 5.58]) {
+        for (const [o, d] of [[F.pt(-E - 1, y, u), F.dir(1, 0, 0)], [F.pt(E + 1, y, u), F.dir(-1, 0, 0)], [F.pt(u, y, -E - 1), F.dir(0, 0, 1)],
+          [F.pt(u, y, E + 1), F.dir(0, 0, -1)], [F.pt(u, H + 1, y / H * 2 * E - E), F.dir(0, -1, 0)]] as [THREE.Vector3, THREE.Vector3][]) {
+          const r = probe(vis, o, d, 2 * E + 2);
+          if (Math.abs(r.col - S) > 0.02) continue;                         // hanya sinar yang kena muka balok tumpukan ini
+          n++;
+          if ((r.vis - r.col) * r.cn > 0.07) bad.push(`${p.id} y ${y} u ${u} arah ${d.toArray().map(q => q.toFixed(2))}: collider ${r.col.toFixed(2)} visual ${r.vis.toFixed(2)}`);
+        }
+      }
+    }
+    expect(n).toBeGreaterThan(400);
+    expect(bad.slice(0, 8)).toEqual([]);
+  });
+});
+
 describe('Steel Yard — garis pandang spawn dengan collider GAME (kolong mobil & lengkung roda kini terbuka)', () => {
   it('TIDAK ADA garis pandang slot spawn ↔ slot spawn musuh (kaki di kolong 0.3, kaki 1.0, jongkok, mata, kepala)', () => {
     const H = [0.3, 1.0, 3.2, 4.4, 5.0], seen: string[] = [];
@@ -165,4 +218,26 @@ describe('Steel Yard — daun pintu kontainer terbuka setinggi daun visual', () 
     }
     expect(n).toBeGreaterThanOrEqual(24);
   });
+});
+
+// QA 2026-12-02 (MAPGERAK-05): edge Lorong Kontainer → Bangkai Mobil (4 cermin) melintas celah sempit antara sudut palet PALET_HM & hull
+// buritan MOBIL → bot terjepit ±1.5 s lalu melompat. Kini palet digeser 1 u ke timur (celah hilang) & jalur lewat node antara
+// {H}_AISLES_{X}; test ini juga menjaga semua edge lain (garis lurus node → node = setir bot).
+describe('Steel Yard — nav: tiap edge ditempuh lurus tanpa lompat (kapsul pemain asli, collider game)', () => {
+  it('semua edge walk/door dua arah, jalan & sprint: sampai ≤ panjang / kecepatan jalan + 1.5 s', () => {
+    const nav = new NavGraph(SY_NAV), tempo0 = moveFeel.tempo, bad: string[] = [];
+    moveFeel.tempo = mapTempo('steelyard');
+    const c = new PlayerController(992, 0, 1, 0);
+    c.quiet = true;
+    try {
+      for (const e of nav.edges) {
+        if (e.kind !== 'walk' && e.kind !== 'door') continue;
+        for (const [A, B] of [[nav.nodes[e.a], nav.nodes[e.b]], [nav.nodes[e.b], nav.nodes[e.a]]]) for (const sprint of [false, true]) {
+          const len = Math.hypot(B.x - A.x, B.z - A.z), t = walkLine(c, A.x, A.y, A.z, B.x, B.z, len / (6 * moveFeel.tempo) + 1.5, sprint);
+          if (t < 0) bad.push(`${A.id} → ${B.id}${sprint ? ' (sprint)' : ''} berhenti di (${c.pos.x.toFixed(2)}, ${c.pos.y.toFixed(2)}, ${c.pos.z.toFixed(2)})`);
+        }
+      }
+    } finally { c.dispose(); moveFeel.tempo = tempo0; }
+    expect(bad).toEqual([]);
+  }, 60000);
 });

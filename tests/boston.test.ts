@@ -17,6 +17,12 @@ import {
 import { BOS_DROP_SPEC, BOS_LANES, BOS_NAV } from '../src/world/maps/boston/nav';
 import { bostonColliders } from '../src/world/maps/boston/colliders';
 import { removeColliders } from '../src/world/maps/shared';
+import { Geo } from '../src/world/maps/steelyard/visual/geo';
+import { emitBoston } from '../src/world/maps/boston/visual/emit';
+import { QUERY } from '../src/physics/groups';
+import { walkLine, zFights, zfText } from './geoCheck';
+import { PlayerController } from '../src/entities/PlayerController';
+import { moveFeel } from '../src/entities/moveFeel';
 
 const BLUE = BOS_SPAWNS.blue.upper, RED = BOS_SPAWNS.red.ground;
 /** Penghalang badan karakter di lantai `lvl` (pita 0.6–4.9 di atas lantai). */
@@ -257,6 +263,106 @@ describe('Boston — permukaan', () => {
     const [vx, vz] = rot(13.5, 0);
     expect(bosSurfaceAt(vx, 10, vz)).toBe('tile');
   });
+});
+
+// QA 2026-12-02 (MAP-06, render GPU): nosing anak tangga (Servis & Tangga Cokelat) sebidang dengan riser & hanya 0.005 di atas anak
+// tangga; tumpukan peti barikade spawn: badan peti sebidang dengan palang rangka di tiap batas tumpukan.
+describe('Boston — tanpa z-fighting di tangga & tumpukan peti', () => {
+  it('muka sebidang (jarak < 0.008 u, searah) beda bucket/warna/UV yang terlihat: 0 di ketiga tangga & semua tumpukan peti', () => {
+    const g = new Geo();
+    emitBoston(g, BOS_BOXES);
+    const pr = physics.newPointProj();
+    const free = (x: number, y: number, z: number) => !(physics.projectPointInto({ x, y, z }, QUERY.LOS, undefined, pr) && pr.isInside);
+    const boxes = [...BOS_STAIRS.map(s => { const f = stairFrame(s); return { min: [f.x[0], f.y0, f.z[0]], max: [f.x[1], f.y1 + 0.5, f.z[1]] }; }),
+      ...BOS_BOXES.filter(b => b.style.startsWith('o_crate'))];
+    expect(boxes.length).toBeGreaterThan(5);
+    expect(zfText(zFights(g, { boxes, free, pad: 0.2 }))).toEqual([]);
+  }, 60000);
+});
+
+// QA 2026-12-02 (MAP-18): collider di depan visual — ambang pintu (lintel o_wall Y 6 / 16) tanpa muka bawah visual (tembus pandang dari
+// bawah, collider menahan peluru) & konter/kios/resepsionis kotak penuh padahal badan visual masuk 0.08 di bawah daun (bibir collider di
+// lantai & di bawah daun yang menjorok).
+describe('Boston — collider = visual: ambang pintu & konter', () => {
+  let VIS: THREE.Mesh | null = null;
+  const vis = () => {
+    if (VIS) return VIS;
+    const g = new Geo(), out: number[] = [];
+    emitBoston(g, BOS_BOXES);
+    for (const k of g.keys()) {
+      if (['glassC', 'glassF', 'glow', 'plant'].includes(k)) continue;
+      const geo = g.geometry(k)!, pos = geo.attributes.position, idx = geo.index!;
+      for (let t = 0; t < idx.count; t++) { const i = idx.getX(t); out.push(pos.getX(i), pos.getY(i), pos.getZ(i)); }
+    }
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(out, 3));
+    VIS = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ side: THREE.FrontSide })); VIS.updateMatrixWorld(true);
+    return VIS;
+  };
+  const rc = new THREE.Raycaster();
+  const pair = (o: THREE.Vector3, d: THREE.Vector3, max: number) => {
+    rc.set(o, d); rc.near = 0; rc.far = max;
+    const h = rc.intersectObject(vis(), false)[0], c = physics.raycast(o, d, max, QUERY.LOS);
+    return { vis: h ? h.distance : Infinity, col: c < 0 ? Infinity : c };
+  };
+  it('ambang pintu (dinding plester tidak berdiri di lantai): sinar naik dari bawah kena muka bawah visual tepat di collider', () => {
+    const lintels = BOS_BOXES.filter(b => b.style === 'o_wall' && b.min[1] !== 0 && b.min[1] !== 10);
+    expect(lintels.length).toBe(3);
+    for (const b of lintels) for (const u of [0.2, 0.5, 0.8]) for (const v of [0.25, 0.75]) {
+      const x = b.min[0] + u * (b.max[0] - b.min[0]), z = b.min[2] + v * (b.max[2] - b.min[2]);
+      const r = pair(new THREE.Vector3(x, b.min[1] - 1, z), new THREE.Vector3(0, 1, 0), 3);
+      expect(r.col, `${b.id} collider`).toBeCloseTo(1, 3);
+      expect(Math.abs(r.vis - r.col), `${b.id} ${u},${v}`).toBeLessThan(0.02);
+    }
+  }, 60000);
+  it('konter, kios & resepsionis: dari 4 sisi (juga menyerempet lantai) & di bawah daun — visual tidak pernah > 0.03 u di belakang collider', () => {
+    const boxes = BOS_BOXES.filter(b => b.style === 'o_counter' || b.style === 'o_kiosk'), pr = physics.newPointProj();
+    expect(boxes.length).toBeGreaterThanOrEqual(4);
+    let n = 0;
+    for (const b of boxes) {
+      const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max;
+      for (const h of [0.05, 0.12, 0.6, 1.5, y1 - y0 - 0.3, y1 - y0 - 0.07]) for (const t of [0.3, 0.6]) {
+        const y = y0 + h, xs = x0 + t * (x1 - x0), zs = z0 + t * (z1 - z0);
+        for (const [o, d] of [[[x0 - 1, y, zs], [1, 0, 0]], [[x1 + 1, y, zs], [-1, 0, 0]], [[xs, y, z0 - 1], [0, 0, 1]], [[xs, y, z1 + 1], [0, 0, -1]]] as const) {
+          const O = new THREE.Vector3(...o), D = new THREE.Vector3(...d), r = pair(O, D, 1.5);
+          if (r.col === Infinity && r.vis === Infinity) continue;
+          // hanya sinar yang asalnya bebas & collider pertamanya milik konter ini (bukan dinding/benda tetangga)
+          if (physics.projectPointInto(O, QUERY.LOS, undefined, pr) && pr.isInside) continue;
+          const q = O.clone().addScaledVector(D, Math.min(r.col, r.vis) + 0.02);
+          if (q.x < x0 || q.x > x1 || q.z < z0 || q.z > z1 || q.y < y0 || q.y > y1) continue;
+          n++;
+          expect(r.vis - r.col, `${b.id} h${h.toFixed(2)} dari ${o.map(q => q.toFixed(2))}`).toBeLessThan(0.03);
+          expect(r.col - r.vis, `${b.id} h${h.toFixed(2)} hiasan dari ${o.map(q => q.toFixed(2))}`).toBeLessThan(0.03);
+        }
+      }
+      // di bawah daun yang menjorok (bibir 0.04 dari tepi): sinar naik kena muka bawah daun (dulu tanpa muka bawah: tembus pandang)
+      for (const [x, z] of [[x0 + 0.04, (z0 + z1) / 2], [x1 - 0.04, (z0 + z1) / 2], [(x0 + x1) / 2, z0 + 0.04], [(x0 + x1) / 2, z1 - 0.04]] as const) {
+        const r = pair(new THREE.Vector3(x, y0 + 1, z), new THREE.Vector3(0, 1, 0), y1 - y0);
+        expect(r.col, `${b.id} bawah daun collider`).toBeCloseTo(y1 - y0 - 1.15, 3);
+        expect(Math.abs(r.vis - r.col), `${b.id} bawah daun ${x.toFixed(2)},${z.toFixed(2)}`).toBeLessThan(0.02);
+      }
+    }
+    expect(n).toBeGreaterThan(100);
+  }, 60000);
+});
+
+// QA 2026-12-02 (MAPGERAK-05): edge WC_E → BR_FOOT memotong sudut ramp Tangga Cokelat & pegangannya → bot naik sisi ramp sampai Y 1.2,
+// tertahan pegangan ±1.75 s lalu melompatinya. Kini lewat node antara WC_BR di depan kaki tangga.
+describe('Boston — nav: tiap edge ditempuh lurus tanpa lompat (kapsul pemain asli)', () => {
+  it('semua edge walk/door (tanpa gerbang kaca) dua arah, jalan & sprint: sampai ≤ panjang / kecepatan jalan + 1.5 s', () => {
+    const nav = new NavGraph(BOS_NAV), bad: string[] = [];
+    const c = new PlayerController(993, 0, 1, 0);
+    c.quiet = true;
+    try {
+      for (const e of nav.edges) {
+        if ((e.kind !== 'walk' && e.kind !== 'door') || e.gate) continue;
+        for (const [A, B] of [[nav.nodes[e.a], nav.nodes[e.b]], [nav.nodes[e.b], nav.nodes[e.a]]]) for (const sprint of [false, true]) {
+          const len = Math.hypot(B.x - A.x, B.z - A.z), t = walkLine(c, A.x, A.y, A.z, B.x, B.z, len / (6 * moveFeel.tempo) + 1.5, sprint);
+          if (t < 0) bad.push(`${A.id} → ${B.id}${sprint ? ' (sprint)' : ''} berhenti di (${c.pos.x.toFixed(2)}, ${c.pos.y.toFixed(2)}, ${c.pos.z.toFixed(2)})`);
+        }
+      }
+    } finally { c.dispose(); }
+    expect(bad).toEqual([]);
+  }, 60000);
 });
 
 describe('Boston — benda kantor dinamis', () => {

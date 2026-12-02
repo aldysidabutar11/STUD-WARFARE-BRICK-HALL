@@ -20,6 +20,8 @@ import { emitApex } from '../src/world/maps/apex/visual/emit';
 import { D2_ROT_Y } from '../src/world/maps/apex/layout';
 import { CFG } from '../src/config/gameConfig';
 import { XCFG } from '../src/config/extraConfig';
+import { PlayerController, type MoveIntent } from '../src/entities/PlayerController';
+import { zFights, zfText } from './geoCheck';
 
 const LEVELS = [...AP_LEVELS];
 /** Penghalang badan karakter di lantai `lvl` (pita 0.6–4.9 di atas lantai), tanpa lantai/pelat di bawahnya. */
@@ -104,14 +106,15 @@ describe('Apex Skyport — balok & tinggi cover', () => {
 });
 
 describe('Apex Skyport — elevasi, tangga, VTOL, hangar', () => {
-  it('9 ramp: tangga hangar 17.4°, terowongan 14°, ramp menara & skybridge 18.4° (dokumen 26.6–33.7° sebelum ×2), ramp VTOL landai', () => {
+  it('10 ramp: tangga hangar 17.4°, terowongan 14°, ramp menara & skybridge 18.4° (dokumen 26.6–33.7° sebelum ×2), ramp VTOL landai, baji pintu samping 14°', () => {
     const deg = (id: string) => {
       const f = stairFrame(AP_STAIRS.find(s => s.id === id)!);
       return Math.atan2(f.y1 - f.y0, Math.abs(f.top - f.foot)) * 180 / Math.PI;
     };
-    expect(AP_STAIRS.length).toBe(9);
+    expect(AP_STAIRS.length).toBe(10);
     expect(deg('R_BW')).toBeCloseTo(17.4, 1);
     expect(deg('R_TW')).toBeCloseTo(14.0, 1);
+    expect(deg('R_VD')).toBeCloseTo(14.0, 1);
     expect(deg('R_NW')).toBeCloseTo(18.4, 1);
     expect(deg('R_SKE')).toBeCloseTo(18.4, 1);
     for (const s of AP_STAIRS) expect(deg(s.id), s.id).toBeLessThanOrEqual(18.5);
@@ -157,6 +160,28 @@ describe('Apex Skyport — elevasi, tangga, VTOL, hangar', () => {
     expect(physics.losBlocked(...G(4, 2.5, 2), ...G(4, 2.5, -8))).toBe(true);           // dinding Selatan
     expect(r2(up(...G(4, 0.05, -10), 10)! + 0.05)).toBe(6);                    // bawah sayap
   });
+  // QA 2026-12-02 (MAPGERAK-02): ambang pintu samping kabin 0.3 di bawah atap 5.5 → autostep Rapier tak punya ruang kepala (kapsul 5.0
+  // + langkah 0.6 > 5.5) dan tepi 0.3 terlalu curam sebagai lereng (normal ±50° > 45°) → pemain & bot tertahan di luar pintu (D2 z 8.2).
+  // Kini baji ambang R_VD (D2 z 8.8 → 7.6, Y 0 → 0.3, ±14°) seperti ramp kargo.
+  it('pintu samping Utara kabin VTOL: kapsul pemain asli (KCC) jalan & sprint lurus dari dek ke dalam kabin TANPA lompat', () => {
+    for (const x of [-0.8, 1, 2.8]) for (const sprint of [false, true]) {
+      const r = walkD2([x, 0, 12], [x, 3], sprint);
+      expect(r.arrived, `D2 x${x} sprint ${sprint} → berhenti di (${r2(r.x)}, ${r2(r.y)}, ${r2(r.z)})`).toBeGreaterThan(0);
+      expect(r.y, `D2 x${x}`).toBeCloseTo(0.3, 1);
+    }
+  });
+  it('bot: edge VT_DOOR_OUT ↔ VT_IN_C ditempuh lurus tanpa lompat ≤ 2 s (dulu macet ±1–5 s di luar pintu)', () => {
+    const nav = new NavGraph(AP_NAV), A = nav.nodes[nav.id('VT_DOOR_OUT')], B = nav.nodes[nav.id('VT_IN_C')];
+    const [ax, az] = toD2(A.x, A.z), [bx, bz] = toD2(B.x, B.z);
+    for (const sprint of [false, true]) {
+      const r = walkD2([ax, A.level, az], [bx, bz], sprint);
+      expect(r.arrived, `masuk sprint ${sprint} → (${r2(r.x)}, ${r2(r.y)}, ${r2(r.z)})`).toBeGreaterThan(0);
+      expect(r.arrived).toBeLessThanOrEqual(2);
+      const back = walkD2([bx, B.level, bz], [ax, az], sprint);
+      expect(back.arrived, `keluar sprint ${sprint}`).toBeGreaterThan(0);
+      expect(back.arrived).toBeLessThanOrEqual(2);
+    }
+  });
   it('hangar B tertutup: dinding Utara 3 pintu, atap dengan 2 skylight di atas pilar reaktor; pilar reaktor 7.2 lebar menembus skylight', () => {
     for (const x of [-30, 0, 30]) expect(physics.losBlocked(...G(x, 2.5, -19), ...G(x, 2.5, -27)), `pintu ${x}`).toBe(false);
     for (const x of [-17, 17]) expect(physics.losBlocked(...G(x, 2.5, -19), ...G(x, 2.5, -27)), `dinding ${x}`).toBe(true);
@@ -184,6 +209,27 @@ describe('Apex Skyport — elevasi, tangga, VTOL, hangar', () => {
 
 /** (x, y, z) → (x, z) untuk helper berargumen (x, z). */
 function pick(p: [number, number, number]): [number, number] { return [p[0], p[2]]; }
+
+/** Kapsul pemain ASLI (PlayerController + KCC Rapier) berjalan/sprint lurus dari titik D2 `from` [x, y, z] menuju D2 `to` [x, z] tanpa
+ *  lompat (arah diperbarui tiap tick seperti setir bot). arrived = detik sampai ≤ 0.4 u dari tujuan (−1 = tidak sampai dalam `secs`). */
+function walkD2(from: [number, number, number], to: [number, number], sprint: boolean, secs = 3) {
+  const [gx, gy, gz] = G(...from), [tx, tz] = toGame(to[0], to[1]);
+  const c = new PlayerController(990, gx, gy, gz);
+  c.quiet = true;
+  c.teleport(gx, gy + 0.05, gz);
+  const it: MoveIntent = { ix: 0, iz: 0, yaw: 0, jump: false, sprint, crouch: false, ads: false, cooking: false, wantFire: false, speedMult: 1 };
+  for (let i = 0; i < 20; i++) { c.fixedUpdate(1 / 60, it, false); c.syncCollider(); }     // mendarat dulu
+  let arrived = -1;
+  for (let i = 1; i <= secs * 60; i++) {
+    const dx = tx - c.pos.x, dz = tz - c.pos.z;
+    if (Math.hypot(dx, dz) < 0.4) { arrived = i / 60; break; }
+    it.yaw = Math.atan2(-dx, -dz); it.iz = 1;
+    c.fixedUpdate(1 / 60, it, false); c.syncCollider();
+  }
+  const [x, z] = toD2(c.pos.x, c.pos.z), y = c.pos.y;
+  c.dispose();
+  return { x, y, z, arrived };
+}
 
 describe('Apex Skyport — spawn & zona bom', () => {
   it('TDM: 5 slot per tim di dalam bunker, ≥ 1.2 u dari penghalang, spasi ≥ 4, simetris', () => {
@@ -507,12 +553,24 @@ describe('Apex Skyport — visual = collider (sinar muka depan vs Rapier)', () =
       expect(n, label).toBeGreaterThan(200);
     };
     for (const b of AP_D2.filter(q => q.style === 'x_truck' || q.style === 'x_console' || q.style === 'x_desk')) check(b, b.id);
-  });
+  }, 60000);   // raycast three tanpa BVH ke seluruh mesh visual: ±1–7 s (lambat saat suite paralel)
   it('ramp kargo VTOL: sisi baji tertutup (dulu celah 0…0.3 u di bawah tepi ramp)', () => {
     for (const x of [17, 19, 21]) for (const s of [-1, 1]) {
       const r = pair([x, 0.08, s < 0 ? -4.4 : 8.4], [0, 0, -s], 3);
       expect(r.col, `collider x${x} s${s}`).toBeCloseTo(2, 1);
       expect(Math.abs(r.vis - r.col), `ramp x${x} sisi ${s}`).toBeLessThan(0.03);
+    }
+  });
+  it('pintu samping kabin: baji ambang tertutup (collider = visual) & lubang pintu bersih (dulu panel gelap 0.3…1.7 + garis panel melayang)', () => {
+    for (const z of [7.9, 8.3, 8.6]) for (const s of [-1, 1]) {
+      const r = pair([s < 0 ? -4 : 6, 0.03, z], [-s, 0, 0], 3);
+      expect(r.col, `baji collider z${z} s${s}`).toBeCloseTo(2, 1);
+      expect(Math.abs(r.vis - r.col), `baji z${z} sisi ${s}`).toBeLessThan(0.03);
+    }
+    for (const x of [-1.5, 0, 1, 2, 3, 3.6]) for (const y of [0.6, 1.2, 1.6, 3.5, 5]) {
+      const r = pair([x, y, 12], [0, 0, -1], 20);
+      expect(r.col, `collider x${x} y${y}`).toBeGreaterThan(10);            // menembus pintu sampai dinding Selatan kabin
+      expect(Math.abs(r.vis - r.col), `lubang pintu x${x} y${y}`).toBeLessThan(0.05);
     }
   });
   it('barikade bunker: sambungan antar-peti tidak tembus pandang (dulu celah 0.04 ke ruang slot spawn)', () => {
@@ -526,6 +584,23 @@ describe('Apex Skyport — visual = collider (sinar muka depan vs Rapier)', () =
       }
     }
   });
+});
+
+// QA 2026-12-02 (MAP-03, render GPU dari posisi pemain): z-fighting di ujung barikade bunker (inti gelap sebidang dengan muka ujung peti,
+// terlihat tiap spawn), muka bawah sayap VTOL (tepi depan sebidang) & tutup parapet terowongan. Pindaian Node seluruh map (tests/geoCheck)
+// menemukan pola yang sama di pelat lampu plafon, pita kuning anak tangga, roda truk & pendarat, garis panel VTOL & ujung kaca skybridge.
+describe('Apex Skyport — tanpa z-fighting (muka sebidang beda permukaan yang terlihat)', () => {
+  it('seluruh geometri statis: 0 pasangan muka sebidang (jarak < 0.008 u, searah) dari bucket/warna berbeda di ruang terbuka', () => {
+    const g = new Geo();
+    g.pushAt(0, 0, 0, D2_ROT_Y); emitApex(g); g.pop();
+    const pr = physics.newPointProj();
+    // terlihat = titik 0.03 u di depan muka bebas (tidak di dalam collider) & di dalam batas peta (muka luar dinding batas tak terlihat)
+    const free = (x: number, y: number, z: number) => x >= AP_BOUNDS.x[0] && x <= AP_BOUNDS.x[1] && z >= AP_BOUNDS.z[0] && z <= AP_BOUNDS.z[1]
+      && !(physics.projectPointInto({ x, y, z }, QUERY.LOS, undefined, pr) && pr.isInside);
+    // papan & decal ber-polygonOffset, kaca transparan: urutan gambar tetap (bukan z-fighting)
+    const zf = zFights(g, { free, skip: new Set(['sign', 'decalPad', 'decalA', 'decalB', 'glass']) });
+    expect(zfText(zf)).toEqual([]);
+  }, 60000);
 });
 
 describe('Apex Skyport — area, permukaan, latihan', () => {

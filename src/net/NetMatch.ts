@@ -19,12 +19,17 @@ import { TacticalBot } from '../entities/TacticalBot';
 import { FIRE_PEND_TICKS, type TriggerInput } from '../combat/WeaponSystem';
 import type { GrenadeInput } from '../combat/GrenadeK400';
 import type { Slot } from '../combat/Slots';
-import { castShot, waterSplash } from '../combat/Ballistics';
+import { castShot, shotAim, waterSplash } from '../combat/Ballistics';
 import { sameLoadout, type Loadout } from '../combat/Loadout';
 import type { Variant } from '../entities/CharacterArt';
-import { CommandHistory, CommandQueue, HitLedger, HostClock, InterpBuffer, SnapStats } from './sync';
+import { isWeaponId } from '../config/weaponsData';
+import { isMeleeId } from '../config/weaponsExtra';
+import type { RoundReason } from '../game/BombRules';
+import type { Winner } from '../game/MatchManager';
+import { CmdBudget, CommandHistory, CommandQueue, HitLedger, HostClock, InterpBuffer, ShotAim, SnapStats } from './sync';
 import {
-  EF, H, I, MATCH_STATES, SHOT_PELLET, encodeCommands, encodeSnapshot, packBounce, qAxis, qPitch, qYaw, unpackBounce,
+  EF, H, I, MATCH_STATES, SHOT_PELLET, encodeCommands, encodeSnapshot, epochOf, netNumOk, packBounce, qAxis, qPitch, qYaw, shotTagBits,
+  unpackBounce,
   type Command, type EntState, type MiscFx, type OwnState, type ShotFx, type Snapshot,
 } from './protocol';
 import { SURFACE_COLOR, surfaceCode, surfaceOf } from '../world/surfaces';
@@ -34,6 +39,8 @@ import { cleanLoadout, type NetClient, type NetHost } from './Session';
 import { captureSave } from './Resume';
 
 const NET = XCFG.net, STEP = CFG.world.fixedStep;
+/** Efek kosmetik (MiscFx) per snapshot — batas host saat mengumpulkan & batas klien saat memutar (host nakal tidak bisa membanjiri). */
+const MAX_FX = 32;
 /** Kode slot di snapshot (urutan tetap; 'flash' dulu tidak tercatat → tampil sebagai senapan). */
 const SLOTS: Slot[] = ['ar', 'knife', 'grenade', 'flash', 'pistol'];
 const GSTATES = ['NONE', 'EQUIP', 'READY', 'COOKING', 'THROWN'] as const;
@@ -46,9 +53,66 @@ const _v = new THREE.Vector3(), _a = new THREE.Vector3(), _b = new THREE.Vector3
  *  'connecting' = sudah bergabung ulang, menunggu perintah pertamanya. */
 export type AfkReason = '' | 'client' | 'silent' | 'gone' | 'connecting';
 
+/** Pesan "AFK — dimainkan bot" / "kembali" di layar semua pemain: maks 2 per pemain tiap `gap` detik (satu siklus AFK sah: pergi ≥
+ *  afkAfter s lalu kembali = 2 pesan, siklus berikutnya baru setelah ≥ afkAfter s lagi → tidak pernah tertahan). Klien nakal yang
+ *  bolak-balik AFK 300× dulu memunculkan 300 toast di tiap pemain. prev2At = waktu pesan ke-2 terakhir (pesan 'terputus' tidak
+ *  dihitung); 'gone' (terputus) selalu tampil. */
+export const afkNoticeDue = (reason: AfkReason, prev2At: number, now: number, gap: number) => reason === 'gone' || now - prev2At >= gap;
+
+// ───────────────────────────── validasi data host di klien (host jahat / palsu / bug tidak boleh merusak halaman teman)
+/** Angka dari pesan JSON: hanya number finit & wajar (|v| ≤ NET_NUM_MAX), selain itu NaN (Number({toString:1}) dulu melempar
+ *  TypeError di handler; Number('a') = NaN dulu sampai ke AudioParam / kamera). */
+export const finNum = (v: unknown) => (typeof v === 'number' && netNumOk(v) ? v : Number.NaN);
+const fin0 = (v: unknown) => (typeof v === 'number' && netNumOk(v) ? v : 0);
+
+/** Senjata pembunuh di event 'kill' (tampil di killfeed / killcam): id yang dikenal, selain itu 'melee' — kill tetap diproses. */
+export function cleanKillWeapon(w: unknown): KillWeapon {
+  return w === 'k400' || w === 'c4' || w === 'fall' || w === 'melee' || isMeleeId(w) || isWeaponId(w) ? w : 'melee';
+}
+
+/** Baris statistik papan skor dari host: [id, kill, mati, assist, skor, tembakan, kena, hs kena, hs kill, damage, streak terbaik,
+ *  ping, tanam, jinak]. null = baris rusak (bukan array / id tak-finit / < 11 kolom). Statistik = bilangan bulat 0…1e7 (rusak → 0);
+ *  ping −3…99999 (−1 bot, −2 host, −3 belum terukur; rusak → −1). */
+export function parseStatsRow(row: unknown): number[] | null {
+  if (!Array.isArray(row) || row.length < 11 || typeof row[0] !== 'number' || !Number.isFinite(row[0])) return null;
+  const out = [row[0] as number];
+  for (let i = 1; i < 14; i++) {
+    const v: unknown = row[i], ok = typeof v === 'number' && Number.isFinite(v);
+    out.push(i === 11 ? (ok ? Math.max(-3, Math.min(99999, Math.round(v as number))) : -1) : ok ? Math.max(0, Math.min(1e7, Math.round(v as number))) : 0);
+  }
+  return out;
+}
+
+const HIT_PARTS: readonly HitPart[] = ['head', 'upper', 'lower', 'limb'];
+/** Event 'hit' dari host: bagian tubuh dikenal & semua angka finit, selain itu null (diabaikan). */
+export function parseHitEvent(m: Record<string, unknown>): GameEvents['hit'] | null {
+  const a = finNum(m.a), v = finNum(m.v), d = finNum(m.d), dist = finNum(m.dist), fx = finNum(m.fx), fz = finNum(m.fz);
+  if (!HIT_PARTS.includes(m.p as HitPart) || !Number.isFinite(a + v + d + dist + fx + fz)) return null;
+  return { attackerId: a, victimId: v, part: m.p as HitPart, damage: d, headshot: m.hs === true, dist, fromX: fx, fromZ: fz };
+}
+
+/** Event 'mstate' dari host: keadaan harus dikenal & angka finit (null = diabaikan); pemenang tak dikenal → seri / tidak ada. */
+export function parseMState(m: Record<string, unknown>): { s: MatchStateName; w: Winner; rw: Winner | null; rr: RoundReason | null;
+  sb: number; sr: number; tl: number; r: number } | null {
+  const s = m.s, sb = finNum(m.sb), sr = finNum(m.sr), tl = finNum(m.tl), r = finNum(m.r);
+  if (typeof s !== 'string' || !(MATCH_STATES as string[]).includes(s) || !Number.isFinite(sb + sr + tl + r)) return null;
+  const win = (x: unknown): Winner | null => (x === 'blue' || x === 'red' || x === 'draw' ? x : null);
+  const rr = m.rr === 'elim' || m.rr === 'detonated' || m.rr === 'defused' || m.rr === 'time' ? m.rr : null;
+  return { s: s as MatchStateName, w: win(m.w) ?? 'draw', rw: win(m.rw), rr, sb, sr, tl, r };
+}
+
 /** Host: kendali manusia di perangkat lain (antrean perintah + masukan senjata miliknya). */
 export class RemoteHuman {
   readonly queue = new CommandQueue(NET.cmdQueueMax);
+  /** Jatah perintah menurut waktu nyata: kejar antrean (2 perintah per tick) hanya setelah ada waktu tanpa perintah — klien yang
+   *  membanjiri perintah tetap dijalankan 1 per tick (anti speed hack). Batas = antrean penuh + tick yang bisa hilang saat host
+   *  tersendat (GameLoop maxSubSteps) → antrean sah sesudah host tersendat tetap dikejar habis. */
+  readonly budget = new CmdBudget(NET.cmdQueueMax + CFG.world.maxSubSteps, STEP);
+  /** Bidikan klien SAAT menembak per nomor tembakan (perintah ber-tag) untuk tembakan host (Ballistics.fireOne lewat ctx.net.shotAim). */
+  readonly aim = new ShotAim();
+  /** Waktu (ctx.time) dua pesan AFK / kembali terakhir pemain ini (pembatas pesan, lihat afkNoticeDue). */
+  noticeAt = -Infinity;
+  notice2At = -Infinity;
   readonly frame: ActionFrame = emptyFrame();
   readonly trig: TriggerInput = { pressed: false, held: false, reload: false, modeSwitch: false, ads: false, sprinting: false };
   readonly gIn: GrenadeInput = { equip: null, toSlot: null, lPress: false, lHeld: false, lRelease: false, rPress: false, rHeld: false, rRelease: false };
@@ -152,8 +216,15 @@ export class HostRep {
   private slowUntil = new Map<string, number>();
   private carry = new Map<string, { shots: ShotFx[]; fx: MiscFx[] }>();
   private baseN = 0;
+  /** Epoch match ini (header paket perintah & snapshot) — perintah ClientRep match sebelumnya dibuang. */
+  readonly epoch: number;
+  /** Varian karakter terakhir yang diketahui klien per entitas ('start' / spawn / 'look') — ganti karakter di tengah match tersiar. */
+  private readonly looks = new Map<number, Variant>();
+  /** Varian yang diminta pemain remote (setLoadout) & belum dipasang: dipasang + disiarkan tiap statsEvery (sendLooks) atau saat dia
+   *  spawn → klien yang membanjiri ganti karakter (300 pesan bergantian) memicu maks 1 setVariant per detik, bukan 300 (±300 ms). */
+  private readonly wantLook = new Map<number, Variant>();
 
-  constructor(private net: NetHost) {}
+  constructor(private net: NetHost) { this.epoch = epochOf(ctx.net.seed); }
   /** Room dibuka ulang di tengah match (host tanpa teman gagal gabung ke room teman) → replikasi pindah ke koneksi baru. */
   rebind(net: NetHost) { this.net = net; }
 
@@ -169,11 +240,18 @@ export class HostRep {
     ctx.net.rewind = (shooter) => (shooter.remote && !shooter.remote.afk && shooter.remote.viewTick > 0
       ? this.lag.rewind(shooter, shooter.remote.viewTick, this.nowTick) : false);
     ctx.net.restore = () => this.lag.restore();
+    ctx.net.shotAim = (e, out) => this.remoteAim(e, out);
+    this.looks.clear();
+    for (const e of ctx.entities) this.looks.set(e.id, e.char.variant);   // = varian di pesan 'start'
     const on = <K extends keyof GameEvents>(k: K, fn: (p: GameEvents[K]) => void) => this.offs.push(bus.on(k, fn));
     const all = (m: Record<string, unknown>) => this.net.sendAll({ t: 'ev', ...m });
     on('spawn', (p) => {
       const e = ctx.byId.get(p.entityId);
-      if (e) all({ e: 'spawn', id: e.id, x: e.pos.x, y: e.pos.y, z: e.pos.z, yaw: e.yaw, w: e.loadout.weapon, s: e.loadout.scope,
+      if (!e) return;
+      const want = this.wantLook.get(e.id);   // karakter yang dipilih di tengah match berlaku paling lambat saat spawn berikutnya
+      if (want) { this.wantLook.delete(e.id); this.applyLook(want, e.id); }
+      this.looks.set(e.id, e.char.variant);
+      all({ e: 'spawn', id: e.id, x: e.pos.x, y: e.pos.y, z: e.pos.z, yaw: e.yaw, w: e.loadout.weapon, s: e.loadout.scope,
         p: e.loadout.pistol, ps: e.loadout.pscope, m: e.loadout.melee, v: e.char.variant });
     });
     on('death', (p) => this.deathImp.set(p.entityId, { x: p.impulse.x, y: p.impulse.y, z: p.impulse.z, grenade: p.grenade }));
@@ -203,12 +281,15 @@ export class HostRep {
   }
 
   private pushFx(type: number, ent: number, a: number, pos: { x: number; y: number; z: number }) {
-    if (this.fx.length < 32) this.fx.push({ type, ent, a, x: pos.x, y: pos.y, z: pos.z });
+    if (this.fx.length < MAX_FX) this.fx.push({ type, ent, a, x: pos.x, y: pos.y, z: pos.z });
   }
 
   onCommands(pid: string, cmds: Command[]) {
     const e = this.byPid.get(pid), r = e?.remote;
-    if (!e || !r) return;
+    if (!e || !r || !cmds.length) return;
+    // paket match lain (ClientRep lama yang masih mengirim saat match baru dimulai: Main Lagi / Ulangi) → dibuang SEBELUM antrean &
+    // bukan tanda hidup. Dulu seq basinya (±1700) mengunci antrean baru: perintah match baru (seq 1…) dianggap basi sampai seq > 1700
+    for (const c of cmds) if (c.epoch !== this.epoch) return;
     r.queue.push(cmds); r.silentT = 0;
     if (r.afk === 'silent' || r.afk === 'connecting') this.setAfk(e, '');   // perintah datang lagi → kendali kembali ke pemiliknya
   }
@@ -219,6 +300,7 @@ export class HostRep {
     if (!r || r.afk === reason) return;
     const was = r.afk;
     r.afk = reason;
+    r.aim.clear();
     if (reason) {
       if (!e.bot) { e.bot = new TacticalBot(e, ctx.settings.difficulty, 20 + e.id); if (e.alive) e.bot.onSpawn(); }
     } else {
@@ -230,7 +312,10 @@ export class HostRep {
     const text = reason === 'gone' ? `${e.name} terputus — dimainkan bot sampai kembali`
       : reason === 'client' || reason === 'silent' ? `${e.name} AFK — dimainkan bot`
       : !reason && was ? `${e.name} kembali` : '';
-    if (text) this.notice(text);
+    if (!text || !afkNoticeDue(reason, r.notice2At, ctx.time, NET.afkAfter)) return;
+    // 'terputus' tidak dihitung (selalu tampil; tidak bisa dibanjiri lewat pesan) → "kembali" sesudah bergabung ulang tetap tampil
+    if (reason !== 'gone') { r.notice2At = r.noticeAt; r.noticeAt = ctx.time; }
+    this.notice(text);
   }
 
   /** Pesan singkat di layar semua pemain. */
@@ -247,17 +332,20 @@ export class HostRep {
   onPeerRejoined(pid: string) {
     const e = this.byPid.get(pid), r = e?.remote;
     if (!e || !r) return;
-    r.queue.restart(); r.silentT = 0; r.has = false;
+    r.queue.restart(); r.budget.reset(); r.aim.clear(); r.silentT = 0; r.has = false;
     this.slowUntil.delete(pid); this.carry.delete(pid);
     this.setAfk(e, 'connecting', true);
   }
 
-  /** Fixed step, sebelum KCC: perintah berikutnya tiap pemain remote → niat gerak. Antrean menumpuk → satu perintah ekstra
-   *  disimulasikan penuh dulu (kejar). Tanpa perintah → pemain ditahan tick ini (Game memanggil ctrl.hold()). */
+  /** Fixed step, sebelum KCC: perintah berikutnya tiap pemain remote → niat gerak. Antrean menumpuk DAN ada jatah waktu nyata
+   *  tersimpan → satu perintah ekstra disimulasikan penuh dulu (kejar). Tanpa perintah → pemain ditahan tick ini (Game memanggil
+   *  ctrl.hold()). */
   fixedRemote(dt: number) {
+    const now = performance.now() / 1000;
     for (const e of this.byPid.values()) {
       const r = e.remote;
       if (!r) continue;
+      r.budget.accrue(now);
       r.silentT += dt;
       if (!r.afk && r.silentT > NET.silentAfk) this.setAfk(e, 'silent');
       if (r.afk) {   // dimainkan bot: perintah yang masuk dibuang tapi tetap di-ack (prediksi klien terkoreksi ke posisi bot)
@@ -265,10 +353,13 @@ export class HostRep {
         r.has = false;
         continue;
       }
-      if (r.queue.pending > NET.cmdCatchUp && this.take(e, r, dt)) {
+      // kejar hanya dengan jatah tersimpan: klien yang terus mengirim 2 perintah per tick dulu dijalankan 2 langkah KCC per tick
+      // selamanya (speed hack: 17 u/s, reload/ADS/masak granat 2× cepat); antrean sah sesudah lag / host tersendat tetap dikejar
+      if (r.budget.canCatchUp(r.queue.pending, NET.cmdCatchUp) && this.take(e, r, dt)) {
+        r.budget.spend();
         if (e.alive) { e.ctrl.fixedUpdate(dt, e.intent, e.weapon.adsActive, e.weapon.adsWant); e.ctrl.syncCollider(); }
       }
-      this.take(e, r, dt);
+      if (this.take(e, r, dt)) r.budget.spend();
     }
   }
 
@@ -279,6 +370,7 @@ export class HostRep {
     const c = n.cmd, it = e.intent, control = e.alive && !ctx.match.locked;
     r.viewTick = c.viewTick;
     e.yaw = c.yaw; e.pitch = c.pitch;
+    r.aim.onCommand(c);   // bidikan tembakan klien (tag tembakan) dicatat SEBELUM senjata digerakkan
     e.bombUse = ctx.match.mode === 'bomb' && control && !!(c.held & H.USE);
     // tombol senjata DULU, baru niat gerak: tombol di perintah ini diproses klien di frame SEBELUM tick-nya, jadi gerak prediksinya
     // memakai keadaan senjata sesudahnya (ADS, niat ADS, pegang senjata, masak granat) — juga posisi tembak = posisi saat klien
@@ -302,19 +394,50 @@ export class HostRep {
       r.trig, r.gIn);
   }
 
-  /** Klien mengganti loadout di tengah match: berlaku pada spawn berikutnya (sama dengan pemain lokal); tampilan langsung. */
+  /** Klien mengganti loadout di tengah match: berlaku pada spawn berikutnya (sama dengan pemain lokal). Karakter (varian) dipasang
+   *  ≤ statsEvery kemudian & tersiar ke semua klien lewat 'look' (sendLooks). Pesan yang tidak mengubah apa pun diabaikan; banjir ganti
+   *  karakter digabung (dulu tiap pesan = setVariant → 300 pesan membuat frame host tersendat ±300 ms). */
   setLoadout(pid: string, lo: Loadout, variant: Variant) {
     const e = this.byPid.get(pid);
     if (!e) return;
-    e.pendingLoadout = lo;
-    if (e.char.variant !== variant) e.char.setVariant(variant);
+    if (!sameLoadout(lo, e.pendingLoadout ?? e.loadout)) e.pendingLoadout = lo;
+    if (variant === e.char.variant) this.wantLook.delete(e.id); else this.wantLook.set(e.id, variant);
+  }
+
+  /** Pasang varian yang diminta (callback tetap untuk Map.forEach → tanpa alokasi). */
+  private readonly applyLook = (v: Variant, id: number) => {
+    const e = ctx.byId.get(id);
+    if (e && e.char.variant !== v) e.char.setVariant(v);
+  };
+
+  /** fireOne (host) untuk penembak remote: arah = bidikan klien SAAT menembak tembakan bernomor sama (perintah ber-tag, sebelum
+   *  recoil, belum kedaluwarsa); false = yaw/pitch perintah sekarang. Bot yang memainkan pemain AFK
+   *  memakai bidikannya sendiri. */
+  private remoteAim(e: Entity, out: THREE.Vector3): boolean {
+    const r = e.remote;
+    if (!r || r.afk || e.bot || !r.aim.take(e.weapon.shotsFired)) return false;
+    const cp = Math.cos(r.aim.pitch);
+    out.set(-Math.sin(r.aim.yaw) * cp, Math.sin(r.aim.pitch), -Math.cos(r.aim.yaw) * cp);   // = Entity.aimDir
+    return true;
+  }
+
+  /** Ganti karakter (varian) di tengah match — pemain remote lewat setLoadout, pemain host lewat Game.setLoadout — dulu hanya
+   *  terlihat di host & pemain itu sendiri sampai respawn → tiap statsEvery dibandingkan & disiarkan ke semua klien ('look'). */
+  private sendLooks() {
+    if (this.wantLook.size) { this.wantLook.forEach(this.applyLook); this.wantLook.clear(); }
+    for (const e of ctx.entities) {
+      const v = e.char.variant;
+      if (this.looks.get(e.id) === v) continue;
+      this.looks.set(e.id, v);
+      this.net.sendAll({ t: 'ev', e: 'look', id: e.id, v });
+    }
   }
 
   /** Setelah world.step: snapshot 20 Hz (per klien: ack perintah + keadaan geraknya) & statistik tiap detik. Senjata pemain remote
    *  sudah dijalankan di take() sebelum geraknya (urutan yang sama dengan prediksi klien). */
   afterStep() {
     this.statsT += STEP;
-    if (this.statsT >= NET.statsEvery) { this.statsT = 0; this.sendStats(); }
+    if (this.statsT >= NET.statsEvery) { this.statsT = 0; this.sendStats(); this.sendLooks(); }
     if (ctx.match.mode === 'bomb') {
       this.bombT += STEP;
       if (ctx.bomb.dirty || this.bombT >= 0.5) { this.bombT = 0; ctx.bomb.dirty = false; this.net.sendAll({ t: 'ev', e: 'bomb', b: ctx.bomb.netState() }); }
@@ -325,7 +448,7 @@ export class HostRep {
     if (++this.tickN % NET.snapEvery !== 0) return;
     const m = ctx.match;
     const base = {
-      tick: ctx.fixedIndex,
+      epoch: this.epoch, tick: ctx.fixedIndex,
       match: { state: Math.max(0, MATCH_STATES.indexOf(m.state)), sb: ctx.teams.scores.blue, sr: ctx.teams.scores.red, timeLeft: m.timeLeft,
         countdown: m.countdown, round: m.round },
       ents: ctx.entities.map(entState), nades: [] as Snapshot['nades'], shots: this.shots, fx: this.fx,
@@ -340,11 +463,11 @@ export class HostRep {
       if (odd && (this.slowUntil.get(pid) ?? 0) > now) {   // lewati snapshot ini untuk klien lambat; efeknya ikut snapshot berikut
         if (!c) { c = { shots: [], fx: [] }; this.carry.set(pid, c); }
         for (const x of base.shots) if (c.shots.length < NET.maxShotFx) c.shots.push(x);
-        for (const x of base.fx) if (c.fx.length < 32) c.fx.push(x);
+        for (const x of base.fx) if (c.fx.length < MAX_FX) c.fx.push(x);
         continue;
       }
       const shots = c?.shots.length ? c.shots.concat(base.shots).slice(-NET.maxShotFx) : base.shots;
-      const fx = c?.fx.length ? c.fx.concat(base.fx).slice(-32) : base.fx;
+      const fx = c?.fx.length ? c.fx.concat(base.fx).slice(-MAX_FX) : base.fx;
       if (c) { c.shots.length = 0; c.fx.length = 0; }
       this.net.sendUnr(pid, encodeSnapshot({ ...base, shots, fx, ack: e.remote.queue.lastSeq, own: e.alive ? ownState(e) : null }));
     }
@@ -376,7 +499,7 @@ export class HostRep {
   end() {
     for (const off of this.offs) off();
     this.offs = [];
-    ctx.net.onShot = null; ctx.net.rewind = null; ctx.net.restore = null;
+    ctx.net.onShot = null; ctx.net.rewind = null; ctx.net.restore = null; ctx.net.shotAim = null;
   }
 }
 
@@ -396,7 +519,11 @@ export class ClientRep {
   private readonly hist = new CommandHistory<CtrlState>(256);
   private readonly extra: (CmdExtra | null)[] = new Array(256).fill(null);
   private readonly nades = new Map<number, NadeTrack>();
+  /** id granat yang masih ada di snapshot terakhir (= kunci `nades`, dirawat di onSnapshot) → netPrune tanpa Set baru tiap frame. */
+  private readonly liveNades = new Set<number>();
   private readonly lastStep = new Map<number, number>();
+  /** Epoch match ini (header paket perintah & snapshot). */
+  readonly epoch: number;
   private readonly st: EntState = { id: 0, flags: 0, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, vx: 0, vz: 0, hp: 0, crouchT: 0, slot: 0, gstate: 0,
     meleeKind: 0, meleeT: -1, reloadP: -1, throwAnimT: -1, stepPhase: 0 };
   private readonly it: MoveIntent = { ix: 0, iz: 0, yaw: 0, jump: false, sprint: false, crouch: false, ads: false, cooking: false, wantFire: false, speedMult: 1 };
@@ -416,6 +543,8 @@ export class ClientRep {
   readonly diag = { snaps: 0, corrections: 0, lastErr: 0 };
 
   constructor(private net: NetClient) {
+    this.epoch = epochOf(ctx.net.seed);
+    shotAim.set = false;
     ctx.net.predictHit = (v, a, dmg, part) => this.predictHit(v, a, dmg, part);
   }
 
@@ -430,11 +559,16 @@ export class ClientRep {
       fromX: a.pos.x, fromZ: a.pos.z, predicted: true });
   }
 
-  /** Fixed step pemain lokal: perintah dari niat gerak (dikuantisasi sama dengan host). */
+  /** Fixed step pemain lokal: perintah dari niat gerak (dikuantisasi sama dengan host). Ada tembakan sejak perintah lalu → yaw/pitch
+   *  perintah ini = bidikan SAAT tembakan pertamanya (sebelum recoil; Ballistics.shotAim) + tag nomor tembakan → host menembak dengan
+   *  bidikan yang sama persis (dulu satu hentakan recoil lebih tinggi = "hit hantu"). it.yaw ikut → gerak prediksi = host. */
   command(it: MoveIntent, p: Entity): Command {
+    const shot = shotAim.set;
+    shotAim.set = false;
     const c: Command = {
-      seq: ++this.seq, mx: qAxis(it.ix), mz: qAxis(it.iz), yaw: qYaw(p.yaw), pitch: qPitch(p.pitch),
-      held: this.held | (it.crouch ? H.CROUCH : 0) | (it.sprint ? H.SPRINT : 0), imp: this.imp | (it.jump ? I.JUMP : 0),
+      seq: ++this.seq, mx: qAxis(it.ix), mz: qAxis(it.iz), yaw: qYaw(shot ? shotAim.yaw : p.yaw), pitch: qPitch(shot ? shotAim.pitch : p.pitch),
+      held: this.held | (it.crouch ? H.CROUCH : 0) | (it.sprint ? H.SPRINT : 0) | (shot ? shotTagBits(shotAim.n) : 0),
+      imp: this.imp | (it.jump ? I.JUMP : 0),
       viewTick: Math.max(0, Math.round(this.renderTick)),
     };
     this.imp = 0;
@@ -446,10 +580,11 @@ export class ClientRep {
   /** Setelah world.step: simpan hasil prediksi untuk seq ini; kirim perintah (+ beberapa sebelumnya: tahan paket hilang). */
   afterStep(c: Command, p: Entity) {
     this.hist.put(c, p.ctrl.getState());
-    if (++this.tickN % NET.cmdEvery === 0) this.net.sendCommands(encodeCommands(this.hist.recent(this.seq, NET.cmdRedundancy)));
+    if (++this.tickN % NET.cmdEvery === 0) this.net.sendCommands(encodeCommands(this.hist.recent(this.seq, NET.cmdRedundancy), this.epoch));
   }
 
   onSnapshot(s: Snapshot) {
+    if ((s.epoch ?? this.epoch) !== this.epoch) return;   // snapshot match lain (mis. layar hasil match lama sesudah Main Lagi)
     if (s.tick <= this.lastSnapTick) return;   // datang terlambat / tidak berurutan
     this.lastSnapTick = s.tick;
     this.diag.snaps = ++this.snapN;
@@ -472,16 +607,29 @@ export class ClientRep {
     ctx.match.applyNet((MATCH_STATES[m.state] ?? 'PLAYING') as MatchStateName, m.sb, m.sr, m.timeLeft, m.countdown, m.round);
     for (const n of s.nades) {
       const tr = this.nades.get(n.id);
-      if (!tr) this.nades.set(n.id, { a: { t: s.tick, x: n.x, y: n.y, z: n.z }, b: { t: s.tick, x: n.x, y: n.y, z: n.z }, fuse: n.fuse, owner: n.owner, seen: s.tick, kind: n.kind });
-      else { tr.a = tr.b; tr.b = { t: s.tick, x: n.x, y: n.y, z: n.z }; tr.fuse = n.fuse; tr.owner = n.owner; tr.seen = s.tick; }
+      if (!tr) {
+        this.nades.set(n.id, { a: { t: s.tick, x: n.x, y: n.y, z: n.z }, b: { t: s.tick, x: n.x, y: n.y, z: n.z }, fuse: n.fuse, owner: n.owner, seen: s.tick, kind: n.kind });
+        this.liveNades.add(n.id);
+      } else { tr.a = tr.b; tr.b = { t: s.tick, x: n.x, y: n.y, z: n.z }; tr.fuse = n.fuse; tr.owner = n.owner; tr.seen = s.tick; }
     }
-    for (const [id, tr] of this.nades) if (tr.seen !== s.tick) this.nades.delete(id);
-    for (const f of s.shots) if (!p || f.shooter !== p.id) this.remoteShot(f);
-    for (const f of s.fx) if (!p || f.ent !== p.id || f.type === 4) this.playFx(f);
+    for (const [id, tr] of this.nades) if (tr.seen !== s.tick) { this.nades.delete(id); this.liveNades.delete(id); }
+    // batas = batas host (maxShotFx tembakan / MAX_FX efek per snapshot): host nakal tidak bisa membanjiri raycast & VFX klien
+    for (let i = 0, n = Math.min(s.shots.length, NET.maxShotFx); i < n; i++) {
+      const f = s.shots[i];
+      if (!p || f.shooter !== p.id) this.remoteShot(f);
+    }
+    for (let i = 0, n = Math.min(s.fx.length, MAX_FX); i < n; i++) {
+      const f = s.fx[i];
+      if (!p || f.ent !== p.id || f.type === 4) this.playFx(f);
+    }
   }
 
   /** Bandingkan prediksi pada seq ack dengan host; bila meleset: pakai keadaan host lalu putar ulang perintah sesudahnya. */
   private reconcile(ack: number, own: OwnState, p: Entity) {
+    // keadaan host tak-finit (decodeSnapshot sudah menolaknya; jaga-jaga untuk jalur lain) → jangan diterapkan: NaN di KCC = kamera
+    // NaN permanen
+    if (!Number.isFinite(own.x + own.y + own.z + own.vx + own.vz + own.velY + own.crouchT + own.coyote + own.jumpBuf + own.airCap
+      + own.peakY + own.stepPhase)) return;
     const pred = this.hist.state(ack);
     const err = pred ? Math.hypot(pred.x - own.x, pred.y - own.y, pred.z - own.z) : Infinity;
     // amunisi/granat: ikut host saat tidak sedang menembak/reload/granat (prediksi tidak berebut dengan konfirmasi)
@@ -509,7 +657,7 @@ export class ClientRep {
     }
     c.quiet = false;
     this.smooth.add(_a.sub(c.pos));
-    if (this.smooth.lengthSq() > 9) this.smooth.set(0, 0, 0);   // teleport / beda besar: tanpa penghalusan
+    if (!(this.smooth.lengthSq() <= 9)) this.smooth.set(0, 0, 0);   // teleport / beda besar / tak-finit: tanpa penghalusan
   }
 
   /** Per frame (sebelum animasi): pemain lain & granat di posisi interpolasi; langkah kaki boneka; koreksi meluruh. */
@@ -523,13 +671,16 @@ export class ClientRep {
       if (!b || !b.sample(this.renderTick, this.st, NET.extrapTicks)) continue;
       this.applyPuppet(e, this.st);
     }
-    for (const [id, tr] of this.nades) {
-      const span = tr.b.t - tr.a.t, k = span > 0 ? Math.max(0, Math.min(1, (this.renderTick - tr.a.t) / span)) : 1;
-      ctx.grenades.netSet(id, tr.a.x + (tr.b.x - tr.a.x) * k, tr.a.y + (tr.b.y - tr.a.y) * k, tr.a.z + (tr.b.z - tr.a.z) * k, tr.fuse, tr.owner, tr.kind);
-    }
-    ctx.grenades.netPrune(new Set(this.nades.keys()));
+    this.nades.forEach(this.nadeFrame);
+    ctx.grenades.netPrune(this.liveNades);   // dulu new Set(...) tiap frame (alokasi di hot loop)
     this.smooth.multiplyScalar(Math.exp(-dt / NET.smoothT));
   }
+
+  /** Granat di posisi interpolasi (callback tetap → tanpa alokasi iterator per frame). */
+  private readonly nadeFrame = (tr: NadeTrack, id: number) => {
+    const span = tr.b.t - tr.a.t, k = span > 0 ? Math.max(0, Math.min(1, (this.renderTick - tr.a.t) / span)) : 1;
+    ctx.grenades.netSet(id, tr.a.x + (tr.b.x - tr.a.x) * k, tr.a.y + (tr.b.y - tr.a.y) * k, tr.a.z + (tr.b.z - tr.a.z) * k, tr.fuse, tr.owner, tr.kind);
+  };
 
   private applyPuppet(e: Entity, s: EntState) {
     const c = e.ctrl, w = e.weapon;
@@ -594,76 +745,97 @@ export class ClientRep {
     else if (f.type === 8) bus.emit('cycle', { entityId: f.ent, kind: f.a === 1 ? 'bolt' : 'pump' });
   }
 
-  /** Event reliable dari host. */
+  /** Event reliable dari host. Data host TIDAK dipercaya (host jahat / palsu / bug): angka wajib harus finit (selain itu event
+   *  diabaikan — NaN dulu mematikan kamera & audio klien), teks & id divalidasi sebelum sampai ke HUD / killfeed / papan skor. */
   onEvent(m: Record<string, unknown>) {
-    const p = ctx.player, num = (k: string) => Number(m[k] ?? 0);
+    const p = ctx.player, num = (k: string) => finNum(m[k]);
     switch (m.e) {
       case 'spawn': {
-        const e = ctx.byId.get(num('id'));
-        if (!e) break;
+        const e = ctx.byId.get(num('id')), x = num('x'), y = num('y'), z = num('z'), yaw = num('yaw');
+        if (!e || !Number.isFinite(x + y + z + yaw)) break;
         const lo = cleanLoadout(m.w, m.s, m.p, m.ps, m.m);
         if (!sameLoadout(lo, e.loadout)) e.pendingLoadout = lo;
         if (isVariant(m.v) && e !== p && e.char.variant !== m.v) e.char.setVariant(m.v);
         this.bufs.get(e.id)?.clear(); this.lastStep.delete(e.id);
-        ctx.spawns.applySpawn(e, num('x'), num('y') - 0.05, num('z'), num('yaw'));
+        ctx.spawns.applySpawn(e, x, y - 0.05, z, yaw);
         if (e === p) this.smooth.set(0, 0, 0);
         break;
       }
       case 'kill': this.applyKill(m); break;
       case 'assist': {
-        const a = ctx.byId.get(num('id'));
+        const id = num('id'), v = num('v');
+        if (!Number.isFinite(id + v)) break;
+        const a = ctx.byId.get(id);
         if (a) { a.stats.assists++; a.stats.score += XCFG.announce.assistScore; }
-        bus.emit('assist', { entityId: num('id'), victimId: num('v'), flash: m.fl === true });
+        bus.emit('assist', { entityId: id, victimId: v, flash: m.fl === true });
         break;
       }
       case 'hit': {
-        if (p && num('v') === p.id) p.lastDamageT = ctx.time;   // HP sendiri dari snapshot (absolut, tanpa hitung ganda)
+        const h = parseHitEvent(m);   // bagian tubuh palsu / angka rusak → diabaikan
+        if (!h) break;
+        if (p && h.victimId === p.id) p.lastDamageT = ctx.time;   // HP sendiri dari snapshot (absolut, tanpa hitung ganda)
         // serangan sendiri yang sudah tampil saat prediksi → jangan tampil dua kali
-        if (p && num('a') === p.id && num('v') !== p.id && this.ledger.confirm(num('v'), performance.now() / 1000)) break;
-        bus.emit('hit', { attackerId: num('a'), victimId: num('v'), part: m.p as HitPart, damage: num('d'), headshot: !!m.hs, dist: num('dist'),
-          fromX: num('fx'), fromZ: num('fz') });
+        if (p && h.attackerId === p.id && h.victimId !== p.id && this.ledger.confirm(h.victimId, performance.now() / 1000)) break;
+        bus.emit('hit', h);
         break;
       }
-      case 'boom': ctx.grenades.explodeFx(new THREE.Vector3(num('x'), num('y'), num('z')), num('o')); break;
-      case 'flashbang': ctx.grenades.flashFx(new THREE.Vector3(num('x'), num('y'), num('z')), num('o'), m.h === 1); break;
-      case 'glass': ctx.breakables.breakPanel(num('i')); break;
-      case 'mstate':
-        ctx.match.winner = (m.w as never) ?? 'draw'; ctx.match.roundWinner = (m.rw as never) ?? null;
-        ctx.match.roundReason = m.rr === 'elim' || m.rr === 'detonated' || m.rr === 'defused' || m.rr === 'time' ? m.rr : null;
-        ctx.match.applyNet(m.s as MatchStateName, num('sb'), num('sr'), num('tl'), ctx.match.countdown, num('r'));
+      case 'boom': case 'flashbang': {
+        const x = num('x'), y = num('y'), z = num('z'), o = num('o');
+        if (!Number.isFinite(x + y + z + o)) break;
+        if (m.e === 'boom') ctx.grenades.explodeFx(new THREE.Vector3(x, y, z), o);
+        else ctx.grenades.flashFx(new THREE.Vector3(x, y, z), o, m.h === 1);
         break;
-      case 'stats':
-        for (const row of (m.s as number[][]) ?? []) {
-          const e = ctx.byId.get(row[0]);
-          if (!e) continue;
+      }
+      case 'glass': { const i = num('i'); if (Number.isInteger(i) && i >= 0) ctx.breakables.breakPanel(i); break; }
+      case 'mstate': {
+        const s = parseMState(m);   // keadaan tak dikenal / angka rusak → diabaikan
+        if (!s) break;
+        ctx.match.winner = s.w; ctx.match.roundWinner = s.rw; ctx.match.roundReason = s.rr;
+        ctx.match.applyNet(s.s, s.sb, s.sr, s.tl, ctx.match.countdown, s.r);
+        break;
+      }
+      case 'stats': {
+        const rows = m.s;
+        if (!Array.isArray(rows)) break;
+        for (let i = 0, n = Math.min(rows.length, 64); i < n; i++) {
+          const row = parseStatsRow(rows[i]);   // string / objek / NaN / Infinity → 0 (dulu masuk apa adanya → toFixed bukan fungsi)
+          const e = row && ctx.byId.get(row[0]);
+          if (!row || !e) continue;
           const st = e.stats;
           [st.kills, st.deaths, st.assists, st.score, st.shots, st.hits, st.hsHits, st.hsKills, st.damage, st.bestStreak] = row.slice(1, 11);
-          e.ping = typeof row[11] === 'number' ? row[11] : -1;
-          st.plants = typeof row[12] === 'number' ? row[12] : 0; st.defuses = typeof row[13] === 'number' ? row[13] : 0;
+          e.ping = row[11]; st.plants = row[12]; st.defuses = row[13];
         }
         break;
-      case 'notice': ctx.hud.toast(String(m.text ?? '')); break;
+      }
+      case 'notice': if (typeof m.text === 'string') ctx.hud.toast(m.text.slice(0, 200)); break;
       case 'bomb': { const b = parseBombNet(m.b); if (b) ctx.bomb.applyNet(b); break; }
+      case 'look': {   // pemain lain ganti karakter di tengah match (host: sendLooks); karakter sendiri sudah diganti lokal
+        const e = ctx.byId.get(num('id'));
+        if (e && e !== p && isVariant(m.v) && e.char.variant !== m.v) e.char.setVariant(m.v);
+        break;
+      }
     }
   }
 
+  /** Kill dari host: korban tetap mati di klien walau id senjatanya tidak dikenal ('melee'); impuls rusak → 0. */
   private applyKill(m: Record<string, unknown>) {
-    const num = (k: string) => Number(m[k] ?? 0);
-    const v = ctx.byId.get(num('v')), k = ctx.byId.get(num('k'));
+    const kId = finNum(m.k), vId = finNum(m.v);
+    if (!Number.isFinite(kId + vId)) return;
+    const v = ctx.byId.get(vId), k = ctx.byId.get(kId), hs = m.hs === true;
     if (v && v.alive) {
       v.alive = false; v.hp = 0; v.stats.deaths++; v.grenadeState = 'NONE'; v.meleeT = -1; v.streak = 0;
       v.respawnT = CFG.player.respawnDelay;   // hanya tampilan hitung mundur — spawn tetap dari host
-      const imp = new THREE.Vector3(num('ix'), num('iy'), num('iz'));
+      const imp = new THREE.Vector3(fin0(m.ix), fin0(m.iy), fin0(m.iz));
       ctx.deathFx.spawn(v, imp);
       v.char.setVisible(false); v.ctrl.setEnabled(false);
-      bus.emit('death', { entityId: v.id, impulse: imp, grenade: !!m.gr });
+      bus.emit('death', { entityId: v.id, impulse: imp, grenade: m.gr === true });
     }
     if (k && v && k !== v && k.team !== v.team) {
-      k.stats.kills++; k.stats.score += XCFG.scoring.kill + (m.hs ? XCFG.scoring.headshotBonus : 0);
-      if (m.hs) k.stats.hsKills++;
+      k.stats.kills++; k.stats.score += XCFG.scoring.kill + (hs ? XCFG.scoring.headshotBonus : 0);
+      if (hs) k.stats.hsKills++;
       k.streak++; k.stats.bestStreak = Math.max(k.stats.bestStreak, k.streak);
     }
-    bus.emit('kill', { killerId: num('k'), victimId: num('v'), weaponId: m.w as KillWeapon, headshot: !!m.hs });
+    bus.emit('kill', { killerId: kId, victimId: vId, weaponId: cleanKillWeapon(m.w), headshot: hs });
   }
 
   /** Diagnostik: jumlah entitas yang punya data interpolasi. */

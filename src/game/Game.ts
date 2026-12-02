@@ -34,7 +34,7 @@ import { isSkin } from '../entities/variants';
 import { vennyTemplate } from '../entities/venny/rig';
 import { BlockyCharacter, type Team } from '../entities/BlockyCharacter';
 import { ScopeSystem } from '../combat/ScopeSystem';
-import { fireOne, spreadDeg } from '../combat/Ballistics';
+import { fireOne } from '../combat/Ballistics';
 import { GrenadeManager, fuseOf, type GrenadeInput } from '../combat/GrenadeK400';
 import { ArcTrace, throwLaunch, traceThrow } from '../combat/throwArc';
 import { ThrowArcView } from '../vfx/ThrowArcView';
@@ -77,9 +77,10 @@ import { bombZoneName } from './BombRules';
 import { SpawnSystem } from './SpawnSystem';
 import { BotDirector } from './BotDirector';
 import { Killcam } from './Killcam';
+import { crosshairSpread, cryptoRandom, lockFallback, menuKeyHint, padBombUse, pauseOnPortrait, presetPlan, presetReloadDue, restartCheck } from './gameFlow';
 import { driveWeapons, emptyFrame } from './PlayerActions';
 import { ctx } from './ctx';
-import { NetClient, NetHost, type JoinFail } from '../net/Session';
+import { NetClient, NetHost, type ClientEnd, type JoinFail } from '../net/Session';
 import { DEFAULT_LOADOUT, cleanLoadout, loadoutOf, type Loadout } from '../combat/Loadout';
 
 /** Senjata bot per kelas (AR GDD + tambahan, SMG, LMG). */
@@ -127,6 +128,13 @@ export class Game {
   autoTest = false;
   /** Muat ulang yang disengaja game (ganti preset / grafis tidak pulih): lewati pengaman "Yakin keluar?". */
   private allowUnload = false;
+  /** Kunci mouse gagal beruntun (gameFlow.lockFallback): ≥ LOCK_FAILS_MAX → menu pause + pesan, bukan layar klik-untuk-lanjut lagi. */
+  private lockFails = 0;
+  /** Preset grafis yang dipilih selama match / room: sudah tersimpan di setelan, dipasang (muat ulang) begitu pemain kembali ke
+   *  menu utama. Di memori `settings.preset` tetap preset aktif — WebGLRenderer & material dibuat untuk preset itu.
+   *  presetNote = pemberitahuan yang ditampilkan saat lanjut main. */
+  private presetPending: Settings['preset'] | null = null;
+  private presetNote = '';
   /** Kotak hitam: waktu konteks grafis hilang, timer tombol muat ulang, nomor match di halaman ini, cuplikan performa. */
   private gfxLostAt = 0;
   private gfxTimer = 0;
@@ -247,6 +255,8 @@ export class Game {
   private readonly specFeet = new THREE.Vector3();
   private specCrouch = 0;
   private specYaw = 0;
+  /** Rekan hidup yang bisa ditonton (dipakai ulang tiap frame — tanpa alokasi array di hot loop). */
+  private readonly matesBuf: Entity[] = [];
   private readonly specFree = (off: number) => ctx.camRig.armFree(this.specFeet, this.specCrouch, this.specYaw + off, ctx.camRig.pitch);
   private heartT = 0;
   private lastCount = -1;
@@ -381,7 +391,7 @@ export class Game {
     this.menus = new Menus({
       play: (practice) => this.play(practice ? 'practice' : this.settings.mode), resume: () => this.resume(),
       quitToMenu: () => this.quitToMenu(), replay: () => this.replay(),
-      fullscreen: () => void this.input.goFullscreen(), settings: () => this.settings,
+      fullscreen: () => void this.input.goFullscreen(), settings: () => this.settingsView(),
       applySettings: (s) => this.applySettings(s), setLoadout: (lo, v) => this.setLoadout(lo, v),
       click: () => { ctx.audio.unlock(); ctx.audio.click(); }, inMatch: () => this.inMatch,
       refreshHz: () => 1000 / engine.pacing.refreshMs,
@@ -395,9 +405,10 @@ export class Game {
         keys: [keyLabel(this.settings.binds.voiceTeam), keyLabel(this.settings.binds.voiceAll)] as [string, string] }),
       voiceMic: () => this.voice.cap.start(),
       myTeam: () => this.localTeam(),
-      setPlayerName: (n) => { this.settings.playerName = account.profile?.username ?? cleanName(n); saveSettings(this.settings); },
+      setPlayerName: (n) => { this.settings.playerName = account.profile?.username ?? cleanName(n); this.persistSettings(); },
       selectMap: (c) => void this.selectMap(c), mapId: () => currentMap().id, mapChoice: () => this.urlMap ?? this.settings.map,
       quickPlay: () => this.play('tdm'),
+      loadoutNow: () => this.inMatch && this.mode === 'practice' && ctx.net.role === 'offline',
       mobile: () => this.input.touchMode,
       device: () => ({ ios: this.dev.ios, android: this.dev.android, standalone: this.dev.standalone, vibrate: this.dev.canVibrate }),
       gyroInfo: () => ({ state: this.gyro.state, available: this.gyro.available, yaw: this.gyro.rate.yaw, pitch: this.gyro.rate.pitch,
@@ -418,6 +429,7 @@ export class Game {
           this.chat.close(false); this.paused = true; this.input.clearAll(); this.menus.showClickToResume();
         } else this.pause();
       }
+      if (locked) this.lockFails = 0;
       // kunci mouse datang terlambat saat layar "Klik untuk lanjut" tampil → langsung lanjut
       if (locked && this.paused && this.menus.current === 'resume') { this.menus.hide(); this.unpause(); }
     };
@@ -427,6 +439,11 @@ export class Game {
     document.addEventListener('visibilitychange', () => { if (document.hidden && this.inMatch && !this.paused) this.pause(); });
     // pindah ke aplikasi lain (alt-tab, klik jendela lain) → selalu pause, juga saat main pakai controller
     window.addEventListener('blur', () => { if (this.inMatch && !this.paused && ctx.match.state !== 'RESULTS') this.pause(); });
+    // mode HP: HP diputar ke potret di tengah match → overlay "Putar HP" (CSS #rotate) menutup layar & tombol pause → pause seperti
+    // pindah aplikasi (dulu game jalan terus di balik overlay: bot menyerang, waktu berjalan). Kembali landscape: ketuk Lanjut.
+    if (typeof matchMedia === 'function') matchMedia('(orientation: portrait)').addEventListener('change', (e) => {
+      if (pauseOnPortrait(e.matches, this.input.touchMode, this.inMatch, this.paused, ctx.match.state)) this.pause();
+    });
     // pengaman keluar halaman: refresh (F5 / Ctrl+R) / tutup tab / tombol kembali di tengah match atau saat room online → browser
     // bertanya dulu (dialog bawaan, teksnya tidak bisa diubah). Laporan pengguna 2026-11-25: host ter-refresh di tengah Eliminasi →
     // semua teman terlempar. Ctrl+W/T tidak bisa dicegah lewat keydown, tapi dialog ini tetap muncul.
@@ -532,7 +549,7 @@ export class Game {
 
   private onAccountChange() {
     const u = account.profile?.username;
-    if (u && this.settings.playerName !== u) { this.settings.playerName = u; saveSettings(this.settings); }
+    if (u && this.settings.playerName !== u) { this.settings.playerName = u; this.persistSettings(); }
     if (this.inMatch) return;
     const cur = this.menus.current;
     // datang dari link reset password (layar apa pun di luar match) atau baru masuk tapi belum punya username (dari menu utama)
@@ -584,6 +601,7 @@ export class Game {
   private disposeEntities() {
     for (const e of ctx.entities) {
       this.engine.scene.remove(e.char.root);
+      e.char.dispose();   // material per karakter (+ klon kedalaman peta bayangan three di HIGH+) — dulu ±10 bocor per match
       e.ctrl.dispose();
       e.bot?.dispose();
       ctx.directors[e.team].release(e);
@@ -686,7 +704,7 @@ export class Game {
    *  agar tombol Mulai tidak menunggu ('Acak' tidak dimuat — diundi saat Mulai). Diabaikan saat match berjalan. */
   selectMap(choice: MapChoice, preload = true): Promise<boolean> {
     this.urlMap = null;
-    if (this.settings.map !== choice) { this.settings.map = choice; saveSettings(this.settings); }
+    if (this.settings.map !== choice) { this.settings.map = choice; this.persistSettings(); }
     return preload && choice !== 'random' ? this.prepareMap(choice) : Promise.resolve(false);
   }
 
@@ -808,6 +826,8 @@ export class Game {
     this.endNet();
     const role = net ? (this.client ? 'client' : 'host') : 'offline';
     ctx.net.role = role;
+    // match online: opsi debug yang mengubah aturan (god, noclip, label bot, tempo gerak) dimatikan paksa sebelum tick pertama
+    if (role !== 'offline') this.debugPanel.enforceOnline();
     ctx.net.seed = net ? net.seed : (Math.random() * 0x7fffffff) >>> 0;
     if (net) mode = net.opts.mode;
     this.mode = mode;
@@ -854,9 +874,12 @@ export class Game {
     this.applyVisual();
     void this.syncWakeLock();
     if (this.input.touchMode && !this.settings.touchHintSeen && !this.autoTest) this.showTouchHint();
+    this.lockFails = 0;   // match baru: penolakan pertama tetap dijawab layar "Klik untuk lanjut" (perilaku desktop tidak berubah)
     if (!this.input.padActive && !this.input.touchMode) void (lock ?? this.input.requestLock()).then((ok) => {
-      // Chrome menolak mengunci mouse → jangan biarkan game jalan dengan kursor bebas: tunggu satu klik lagi
-      if (!ok && !this.autoTest && this.inMatch && !this.paused) { this.paused = true; this.input.clearAll(); this.menus.showClickToResume(); }
+      // Chrome menolak mengunci mouse → jangan biarkan game jalan dengan kursor bebas: tunggu satu klik lagi (ditolak beruntun /
+      // tanpa Pointer Lock → menu pause + pesan, lihat lockFailed)
+      if (ok) this.lockFails = 0;
+      else if (!this.autoTest && this.inMatch && !this.paused) this.lockFailed();
     });
   }
 
@@ -877,13 +900,39 @@ export class Game {
     void this.input.requestLock().then((ok) => {
       if (!this.inMatch) return;
       if (ok) this.unpause();
-      else { this.paused = true; this.menus.showClickToResume(); } // ditolak Chrome → minta klik sekali lagi
+      else this.lockFailed();   // ditolak Chrome → minta klik sekali lagi; ditolak terus / tanpa Pointer Lock → menu pause + pesan
     });
+  }
+
+  /** Kunci mouse ditolak (awal match / lanjut dari pause). Ditolak beruntun atau browser tanpa Pointer Lock (HP dengan "Mode
+   *  tampilan: PC": Chrome Android / Safari iPhone) → menu pause + pesan (jalan keluar: Pengaturan / Keluar), BUKAN layar "Klik untuk
+   *  lanjut" lagi — dulu berulang tanpa akhir: ketuk → ditolak → ketuk …, satu-satunya jalan keluar muat ulang (QA 2026-12-02). */
+  private lockFailed() {
+    this.paused = true; this.input.clearAll();
+    if (lockFallback(++this.lockFails, this.lockApi()) === 'click') { this.menus.showClickToResume(); return; }
+    // desktop: tombol Lanjut menunggu jeda kunci ulang Chrome (±1 s setelah Esc) — klik terlalu cepat pasti ditolak lagi
+    this.pauseMenu(this.dev.touchPrimary ? 0 : this.input.lockCooldown);
+    this.menuNote(this.dev.touchPrimary
+      ? 'Mouse tidak bisa dikunci di perangkat ini — buka Pengaturan → Sentuh & Gyro → Mode tampilan: HP (kontrol sentuh).'
+      : 'Mouse belum bisa dikunci ke game — klik Lanjut untuk mencoba lagi.');
+  }
+
+  /** Menu pause saat game sudah ditahan (paused = true, mis. dari layar "Klik untuk lanjut"): jeda penuh offline seperti pause(). */
+  private pauseMenu(cooldownMs: number) {
+    if (this.settings.fullPause && ctx.net.role === 'offline') this.loop.timeScale = 0;   // online: dunia tetap berjalan
+    this.menus.showPause(cooldownMs);
+  }
+
+  /** Browser punya Pointer Lock API (Safari iPhone tidak). */
+  private lockApi(): boolean {
+    return 'pointerLockElement' in document && typeof HTMLCanvasElement.prototype.requestPointerLock === 'function';
   }
 
   private unpause() {
     this.paused = false;
+    this.lockFails = 0;
     this.loop.timeScale = ctx.debug.slowmo && ctx.net.role === 'offline' ? 0.25 : 1;
+    if (this.presetNote) { ctx.hud.toast(this.presetNote); this.presetNote = ''; }   // preset grafis tertunda: diingatkan saat lanjut main
   }
 
   /** Pause → Keluar / layar hasil → Menu / Kembali ke Room. Online: host keluar di tengah match = match berakhir untuk semua
@@ -932,7 +981,20 @@ export class Game {
    *  Map tetap map match ini (juga bila pilihannya 'Acak'). */
   private replay() {
     blackbox.log('main-lagi', this.room ? 'room' : 'solo');
-    if (this.room) { this.endMatch(); void this.startRoom(true); return; }
+    const r = this.room;
+    if (r) {
+      if (this.client) return;   // klien tidak memulai ulang (tombolnya pun tidak ada) — host yang memulai untuk semua
+      // syarat Mulai dicek DULU (salinan room tanpa teman yang terputus, room asli tidak diubah): ditolak → match / layar hasil
+      // tetap & alasan tampil sekali. Dulu match host diakhiri lalu startRoom berhenti di canStart tanpa memberi tahu klien →
+      // klien terjebak di match beku (QA 2026-12-02, ONL-06).
+      const chk = restartCheck(r, this.roomMe, this.host ? new Set(this.host.pids()) : null);
+      if (!chk.ok) {
+        blackbox.log('main-lagi', 'ditolak: ' + chk.reason);
+        this.menuNote(`Tidak bisa mengulang match: ${chk.reason}`);
+        return;
+      }
+      this.endMatch(); void this.startRoom(true); return;
+    }
     this.play(this.mode, this.roster, null, this.mapId ?? undefined);
   }
 
@@ -942,13 +1004,14 @@ export class Game {
     blackbox.log('room', 'buat room (host)'); blackbox.state({ role: 'host' });
     this.resetChat();
     const s = this.settings;
-    this.room = new Lobby(makeRoomCode(Math.random),
+    this.room = new Lobby(makeRoomCode(cryptoRandom),
       { mode: s.mode, scoreLimit: s.scoreLimit, timeLimit: s.timeLimit, roundsToWin: s.roundsToWin, difficulty: s.difficulty, fillBots: true, map: s.map, allTalk: true });
     this.mobileGesture();
     const me = this.room.join(name, { local: true })!;
     me.variant = s.charVariant; Object.assign(me, loadoutOf(s)); me.mobile = this.input.touchMode;
     this.roomMe = me.id;
-    this.nextCode = makeRoomCode(Math.random);
+    // kode room = kunci masuk kanal signaling → acak kripto (bukan Math.random); kode pengganti host selalu beda dari kode room
+    do this.nextCode = makeRoomCode(cryptoRandom); while (this.nextCode === this.room.code);
     this.dropTicket();
     this.openHost(this.room.code);
   }
@@ -965,7 +1028,7 @@ export class Game {
         this.hostRep?.onPeerLeft(pid);
         if (left || !this.host || this.host !== host || this.host.connected > 0) return;
         // semua teman putus sekaligus (bukan keluar): mungkin internet KITA yang putus → mereka lanjut di host baru (kode rencana)
-        if (this.inMatch && this.hadFriends) ctx.hud.toast('Semua teman terputus. Kalau internetmu sempat putus, buka menu (Esc) → "Gabung ke host baru"');
+        if (this.inMatch && this.hadFriends) ctx.hud.toast(`Semua teman terputus. Kalau internetmu sempat putus: ${this.menuKey()} → "Gabung ke host baru"`);
         else if (!this.inMatch && this.nextCode) {
           const code = this.nextCode;
           // ditunda: NetHost menggambar ulang room (onLobbyChanged) tepat setelah hook ini — pesan harus tampil sesudahnya
@@ -1102,7 +1165,12 @@ export class Game {
     this.mobileGesture();
     this.host?.prune();   // teman yang terputus di match sebelumnya tidak menahan Mulai
     const chk = r.canStart(this.roomMe);
-    if (!chk.ok) { if (fromResults) this.menus.showRoom(chk.reason); return; }
+    if (!chk.ok) {
+      // Main Lagi / Ulangi (match host sudah diakhiri; biasanya sudah dicek di replay): teman tidak boleh tertinggal di match beku →
+      // 'abort' (mereka kembali ke room). Alasan cukup di status room (dulu tampil dua kali: pemberitahuan + status).
+      if (fromResults) { this.host?.sendAll({ t: 'ev', e: 'abort' }); this.menus.showRoom(); }
+      return;
+    }
     const L = r.settings;
     const cur = this.mapId;
     // Bomb Mission hanya di map berzona bom (Meridian Vault, Candi Arunika, Lembah Lonceng, Apex Skyport) — "Acak" mengundi di antara map bom
@@ -1110,7 +1178,7 @@ export class Game {
     const map: MapId = L.mode === 'bomb' && !MAPS[map0].bombSites ? BOMB_MAP_IDS[0] : map0;
     Object.assign(this.settings, { mode: L.mode, scoreLimit: L.scoreLimit, timeLimit: L.timeLimit, roundsToWin: L.roundsToWin,
       difficulty: L.difficulty, map: L.map });
-    saveSettings(this.settings);
+    this.persistSettings();
     const me = r.find(this.roomMe);
     if (me) { me.variant = this.settings.charVariant; Object.assign(me, loadoutOf(this.settings)); me.mobile = this.input.touchMode; }
     const tok = ++this.roomStartTok;
@@ -1123,7 +1191,10 @@ export class Game {
       const again = this.room === r && !this.client ? r.canStart(this.roomMe) : null;   // room bisa berubah selama memuat
       if (!again?.ok || this.mapId !== map) {
         this.input.exitLock();
-        if (again) this.menus.showRoom(again.ok ? 'Map gagal dimuat — coba Mulai lagi' : again.reason);
+        if (again) {
+          if (fromResults) this.host?.sendAll({ t: 'ev', e: 'abort' });   // teman masih di match lama yang sudah diakhiri host
+          this.menus.showRoom(again.ok ? 'Map gagal dimuat — coba Mulai lagi' : '');   // alasan canStart sudah tampil di status room
+        }
         return;
       }
       if (!this.host || this.host.connected === 0) { this.startRoomLocal(r, map); return; }
@@ -1200,9 +1271,10 @@ export class Game {
   }
 
   /** Klien: koneksi ke host berakhir. */
-  private onClientClosed(reason: 'host' | 'kicked' | 'lost') {
+  private onClientClosed(reason: ClientEnd) {
     blackbox.log('koneksi-host', reason === 'lost' ? 'koneksi ke host terputus (halaman host di-refresh/ditutup, atau jaringan putus)'
-      : reason === 'host' ? (this.handoverPending ? 'host menyerahkan room' : 'host menutup room') : 'dikeluarkan oleh host');
+      : reason === 'host' ? (this.handoverPending ? 'host menyerahkan room' : 'host menutup room')
+      : reason === 'replaced' ? 'slot diambil alih tab/perangkat lain milik pemain ini' : 'dikeluarkan oleh host');
     if (this.migrating) return;   // percobaan gabung saat pindah host — ditangani migrate()
     // host hilang (atau menyerahkan room) dan ada rencana pengganti → lanjut tanpa host lama, bukan bubar
     if ((reason === 'lost' || (reason === 'host' && this.handoverPending)) && this.plan && this.roomMe && (this.inMatch || this.room)) {
@@ -1212,7 +1284,10 @@ export class Game {
     this.cancelNetHold();
     this.client = null; this.room = null; this.roster = null;
     if (this.inMatch) this.endMatch();
-    const msg = reason === 'host' ? 'Host menutup room.' : reason === 'kicked' ? 'Kamu dikeluarkan dari room oleh host.' : 'Koneksi ke host terputus.';
+    // 'replaced': tab ini digantikan tab / perangkat lain milik pemain yang sama (mis. tab diduplikasi lalu "Kembali ke match") —
+    // dulu tampil "dikeluarkan oleh host" padahal host tidak berbuat apa-apa
+    const msg = reason === 'host' ? 'Host menutup room.' : reason === 'kicked' ? 'Kamu dikeluarkan dari room oleh host.'
+      : reason === 'replaced' ? 'Kamu bergabung lagi dari tab/perangkat lain — sesi di tab ini dihentikan.' : 'Koneksi ke host terputus.';
     this.menus.showLobbyHome(() => this.menus.showMain(), '', msg);
     blackbox.state({ room: false, role: 'offline' });
   }
@@ -1320,7 +1395,7 @@ export class Game {
 
   private stopSpectate() {
     if (this.specSavedMode) { ctx.camRig.mode = this.specSavedMode; this.specSavedMode = null; }
-    this.specTarget = null;
+    this.specTarget = null; this.matesBuf.length = 0;   // tanpa referensi entitas match lama
     this.specHide(null);
     resetSpecCam(this.spec); this.specOffNow = 0;
     if (ctx.hud) ctx.hud.spectating = null;
@@ -1335,20 +1410,65 @@ export class Game {
   }
 
   private applySettings(s: Settings) {
-    const reload = s.preset !== this.settings.preset;
-    Object.assign(this.settings, validate(s));
-    saveSettings(this.settings);
+    const v = validate(s), active = this.settings.preset;
+    // preset grafis: antialias/MSAA hanya bisa ditentukan saat WebGLRenderer dibuat → muat ulang halaman. Selama match / room
+    // DITUNDA sampai kembali ke menu utama (dulu langsung dimuat ulang tanpa konfirmasi: match hilang, host online memaksa semua
+    // teman pindah host, menu menampilkan banner palsu "Sesi sebelumnya berakhir tidak normal").
+    const plan = presetPlan(active, v.preset, this.inMatch || !!this.room);
+    const was = this.presetPending;
+    this.presetPending = plan === 'defer' ? v.preset : null;      // memilih kembali preset aktif = batal
+    if (plan === 'defer') v.preset = active;                       // di memori tetap preset aktif (applyVisual, karakter, killcam)
+    Object.assign(this.settings, v);
+    this.persistSettings();
     ctx.audio.setVolumes(this.settings.volMaster / 100, this.settings.volSfx / 100, this.settings.volUi / 100);
     ctx.audio.setVoiceVolume(this.settings.voice ? this.settings.volVoice / 100 : 0);
     if (!this.settings.voice) this.voice.reset();
     this.stats.toggle(this.settings.showFps);
     this.applyVisual();
-    if (reload) {   // antialias hanya bisa ditentukan saat WebGLRenderer dibuat
-      this.allowUnload = true;
-      blackbox.closing('ganti preset grafis');
-      location.reload();
-    }
+    if (plan === 'reload') { this.reloadForPreset(); return; }
+    if (this.presetPending && this.presetPending !== was) {
+      const msg = `Preset grafis ${this.presetPending} tersimpan — berlaku setelah kembali ke menu utama.`;
+      this.presetNote = msg;
+      setTimeout(() => this.menuNote(msg), 0);   // setelah Menus menggambar ulang layar sebelumnya (Simpan → back())
+    } else if (!this.presetPending) this.presetNote = '';
   }
+
+  /** Setelan untuk menu: preset tertunda ditampilkan sebagai pilihan (layar Pengaturan menunjukkan yang akan berlaku). */
+  private settingsView(): Settings {
+    return this.presetPending ? { ...this.settings, preset: this.presetPending } : this.settings;
+  }
+
+  /** Simpan setelan (localStorage) — preset tertunda ikut tersimpan walau di memori masih preset aktif. */
+  private persistSettings() {
+    saveSettings(this.presetPending ? { ...this.settings, preset: this.presetPending } : this.settings);
+  }
+
+  /** Muat ulang dengan preset baru (setelan sudah tersimpan). Hanya di menu (di luar match & room): tanpa banner "tidak normal". */
+  private reloadForPreset() {
+    this.persistSettings();
+    this.presetPending = null;
+    this.allowUnload = true;
+    blackbox.closingAtMenu('ganti preset grafis');
+    location.reload();
+  }
+
+  /** Pesan singkat di kartu menu yang sedang tampil (menu pause / layar hasil) — Menus tidak punya slot pemberitahuan di sana.
+   *  Satu pesan per layar (pesan baru menggantikan); hilang saat layar digambar ulang. */
+  private menuNote(text: string) {
+    const card = document.querySelector('#ui .menu .card');
+    if (!card) return;
+    let n = card.querySelector<HTMLElement>('[data-gnote]');
+    if (!n) {
+      n = document.createElement('div');
+      n.className = 'note'; n.dataset.gnote = ''; n.style.color = '#ffcf5a';
+      const at = card.querySelector('.btns, .row');
+      if (at) at.before(n); else card.append(n);
+    }
+    n.textContent = text;
+  }
+
+  /** Tombol pembuka menu pause untuk input yang dipakai (teks pesan): HP = tombol II, gamepad = Menu (Start), keyboard = Esc. */
+  private menuKey(): string { return menuKeyHint(this.input.touchMode, this.input.padActive); }
 
   /** Refresh / tutup tab perlu dikonfirmasi: match berjalan, atau room online (host dengan teman / klien). Uji otomatis: tidak. */
   private unloadGuarded(): boolean {
@@ -1369,7 +1489,7 @@ export class Game {
     if (this.promotedFrom && !this.lonelyToast && this.inMatch && !this.hadFriends && this.host?.connected === 0
       && performance.now() - this.promotedAt > XCFG.net.lonelyAfter * 1000) {
       this.lonelyToast = true;
-      ctx.hud.toast('Belum ada teman yang menyambung ke kamu. Kalau host lama masih jalan: Esc → "Gabung ke host lama"');
+      ctx.hud.toast(`Belum ada teman yang menyambung ke kamu. Kalau host lama masih jalan: ${this.menuKey()} → "Gabung ke host lama"`);
     }
   }
 
@@ -1377,7 +1497,7 @@ export class Game {
   private sendPlan() {
     const h = this.host, L = this.room;
     if (!h || !L || this.client || h.connected === 0) return;
-    if (!this.nextCode) this.nextCode = makeRoomCode(Math.random);
+    if (!this.nextCode) this.nextCode = makeRoomCode(cryptoRandom);
     h.sendPlan(makePlan(this.nextCode, h.pids(), h.pings(), L.players.map(pl => pl.id)));
   }
 
@@ -1505,7 +1625,7 @@ export class Game {
     // biasa. Di tengah match semua tetap tercatat agar bisa bergabung ulang ke slotnya (dibersihkan prune() saat Mulai / kembali ke room).
     if (!wasInMatch) for (const pl of [...L.players]) if (pl.id !== me && !pl.sim && !plan.order.includes(pl.id)) L.leave(pl.id);
     this.leaveRoom();
-    this.room = L; this.roomMe = me; this.nextCode = makeRoomCode(Math.random); this.lastSave = null;
+    this.room = L; this.roomMe = me; this.nextCode = makeRoomCode(cryptoRandom); this.lastSave = null;
     this.settings.difficulty = L.settings.difficulty;   // bot match lanjutan memakai kesulitan room, bukan setelan lokal kita
     this.openHost(plan.code, { pid: me, rank });
     blackbox.state({ role: 'host', room: true });
@@ -1547,7 +1667,7 @@ export class Game {
   private handover(pid: string) {
     const h = this.host, L = this.room, me = this.roomMe;
     if (!h || !L || this.client || !h.pids().includes(pid)) return;
-    const plan = makePlan(this.nextCode || makeRoomCode(Math.random), h.pids(), h.pings(), L.players.map(pl => pl.id));
+    const plan = makePlan(this.nextCode || makeRoomCode(cryptoRandom), h.pids(), h.pings(), L.players.map(pl => pl.id));
     plan.order = [pid, ...plan.order.filter(x => x !== pid)];
     const name = L.find(pid)?.name ?? 'teman', st = this.inMatch ? this.netStart : null;
     blackbox.log('serah-host', `ke ${pid} · kode baru ${plan.code}`);
@@ -1976,8 +2096,11 @@ export class Game {
     for (const e of ctx.entities) hide(e.char.root);
     hide(ctx.deathFx.root);
     try {
-      try { this.envRT?.dispose(); } catch { /* sumber daya GPU lama sudah hilang bersama konteks */ }
+      // render target lama milik konteks yang HILANG: objek GL-nya sudah lenyap bersama konteks itu. dispose() memanggil listener
+      // three lama → deleteTexture objek konteks lama → peringatan WebGL "INVALID_OPERATION: delete: object does not belong to this
+      // context" (1282) tiap pemulihan → referensi cukup dibuang. Tangkapan baru tanpa lingkungan lama (sama dengan loadMap).
       this.envRT = null; this.envTex = null;
+      this.engine.scene.environment = null; this.engine.vmScene.environment = null;
       this.captureEnvironment(currentMap());
     } finally { for (const o of hidden) o.visible = true; }
   }
@@ -2061,7 +2184,7 @@ export class Game {
     const els: [TouchHudId, HTMLElement | undefined][] = [['slots', ctx.hud.slotsEl], ['minimap', this.minimap?.el]];
     for (const [id, el] of els) {
       if (!el) continue;
-      const st = layout ? hudStyle(layout[id]) : null;
+      const st = layout ? hudStyle(layout[id], id) : null;   // id: pusat dijepit → seluruh radar / bar slot di dalam layar
       el.style.left = st?.left ?? ''; el.style.top = st?.top ?? ''; el.style.right = st?.right ?? '';
       el.style.bottom = st?.bottom ?? ''; el.style.transform = st?.transform ?? '';
     }
@@ -2080,7 +2203,7 @@ export class Game {
     if (!this.touch) { done(); return; }
     const s = this.settings;
     this.touch.editLayout(s.touchTemplates, active, (r) => {
-      if (r) { s.touchTemplates = r.templates; s.touchTemplate = r.active; s.touchOpacity = r.opacity; saveSettings(s); }
+      if (r) { s.touchTemplates = r.templates; s.touchTemplate = r.active; s.touchOpacity = r.opacity; this.persistSettings(); }
       this.touch!.setOptions(this.touchOpts());
       this.applyHudLayout(this.input.touchMode ? this.activeTemplate().layout : null);
       done();
@@ -2161,7 +2284,7 @@ export class Game {
   private showTouchHint() {
     this.paused = true;
     this.menus.showTouchHint(() => {
-      this.settings.touchHintSeen = true; saveSettings(this.settings);
+      this.settings.touchHintSeen = true; this.persistSettings();
       this.menus.hide(); this.unpause();
     });
   }
@@ -2211,16 +2334,30 @@ export class Game {
   }
 
   private setLoadout(lo: Loadout, v: Variant) {
-    Object.assign(this.settings, loadoutOf(lo)); this.settings.charVariant = v; saveSettings(this.settings);
+    Object.assign(this.settings, loadoutOf(lo)); this.settings.charVariant = v; this.persistSettings();
     // room: host mencatat & menyiarkan; klien mengirim ke host (di tengah match: berlaku pada spawn berikutnya)
     const me = this.room?.find(this.roomMe);
     if (this.client) this.client.act({ a: 'loadout', ...loadoutOf(lo), variant: v });
     else if (me) { Object.assign(me, loadoutOf(lo)); me.variant = v; this.host?.broadcastLobby(); }
-    if (ctx.player) {
-      ctx.player.pendingLoadout = loadoutOf(lo); // senjata berlaku pada spawn berikutnya
-      ctx.player.char.setVariant(v);                       // tampilan karakter langsung (kosmetik)
-      ctx.viewmodel.setOutfit(ctx.player.team, v);
+    const p = ctx.player;
+    if (p) {
+      // Latihan: pemain tidak pernah mati → senjata langsung dipakai (dulu baru berlaku saat spawn berikutnya = tidak pernah);
+      // mode lain: tetap berlaku pada spawn berikutnya
+      if (this.inMatch && this.mode === 'practice' && ctx.net.role === 'offline' && p.alive) { p.pendingLoadout = null; this.equipNow(p, loadoutOf(lo)); }
+      else p.pendingLoadout = loadoutOf(lo);
+      p.char.setVariant(v);                       // tampilan karakter langsung (kosmetik)
+      ctx.viewmodel.setOutfit(p.team, v);
     }
+  }
+
+  /** Latihan: loadout dipakai seketika lewat bagian senjata SpawnSystem.applySpawn (applyLoadout + isi penuh + recoil; pisau &
+   *  granat yang sedang berjalan dibatalkan). HP, posisi & perlindungan tidak disentuh. Viewmodel & optik dipasang sekarang
+   *  (playerWeapon mengikutinya tiap frame). */
+  private equipNow(p: Entity, lo: Loadout) {
+    p.applyLoadout(lo);
+    p.weapon.refill(); p.recoil.reset();
+    p.grenadeState = 'NONE'; p.cookT = 0; p.throwAnimT = -1; p.meleeT = -1; p.meleeCd = 0; p.meleeKind = 'butt'; p.adsWanted = false;
+    ctx.viewmodel.setWeapon(lo.weapon, lo.scope); ctx.viewmodel.setMelee(lo.melee);
   }
 
   private onKey(code: string) {
@@ -2229,12 +2366,22 @@ export class Game {
     if (!this.inMatch) return;
     if (code === 'Escape') {
       if (this.input.locked && this.input.keyboardLocked) this.input.exitLock();
+      // layar "Klik untuk lanjut" (kunci mouse ditolak): Esc = menu pause (jalan keluar: Pengaturan / Keluar) — dulu diabaikan
+      else if (this.paused && this.menus.current === 'resume') this.pauseMenu(this.input.lockCooldown);
       else if (!this.input.locked && !this.paused && !this.menus.open && ctx.match.state !== 'RESULTS') this.pause();
     }
   }
 
   private onPadButton(i: number) {
     if (i === PAD.START && this.inMatch && ctx.match.state !== 'RESULTS') { if (this.paused) this.resume(); else this.pause(); }
+  }
+
+  /** Gamepad di Bomb Mission: X DITAHAN = "pakai" (tanam / jinakkan C4) selama p bisa / sedang menanam atau menjinakkan — sama
+   *  dengan tahan E di keyboard. Dulu pad tidak punya tombol pakai sama sekali (QA 2026-12-02, UX-04). Di luar zona X tetap reload. */
+  private padBomb(p: Entity): boolean {
+    const inp = this.input, b = ctx.bomb;
+    if (ctx.match.mode !== 'bomb' || !inp.padActive || !inp.pad.down[PAD.X]) return false;   // jalur cepat (tiap frame & tick)
+    return padBombUse(true, true, true, b.canPlant(p) !== null, b.canDefuse(p), b.planter === p.id, b.defuser === p.id);
   }
 
   private openLoadoutInMatch() {
@@ -2268,7 +2415,7 @@ export class Game {
         const fireHeld = cr ? !!(cr.held & H.FIRE) : inp.mouseDown[0] && !p.c4Held;
         it.wantFire = p.weapon.holdingGun && (fireHeld || p.firePend > 0) && p.meleeT < 0;
         // Bomb Mission: tahan E (atau klik saat memegang C4) = tanam / jinakkan → gerak terkunci (sama persis di host: niat nol)
-        p.bombUse = ctx.match.mode === 'bomb' && (cr ? !!(cr.held & H.USE) : (inp.actDown('pickup') || (p.c4Held && inp.mouseDown[0])));
+        p.bombUse = ctx.match.mode === 'bomb' && (cr ? !!(cr.held & H.USE) : (inp.actDown('pickup') || (p.c4Held && inp.mouseDown[0]) || this.padBomb(p)));
         if (ctx.bomb.lockFor(p, p.bombUse)) { it.ix = 0; it.iz = 0; it.jump = false; it.sprint = false; it.wantFire = false; }
       } else { it.ix = 0; it.iz = 0; it.jump = false; it.sprint = false; it.wantFire = false; p.bombUse = false; }
       it.speedMult = p.moveMult; // pisau / SMG lebih cepat, sniper / LMG lebih lambat
@@ -2328,6 +2475,9 @@ export class Game {
 
   // ───────────────────────────────── per frame (§2.6)
   private update(dt: number, alpha: number, rawDt: number) {
+    // preset grafis yang dipilih selama match / room: dipasang (muat ulang) begitu pemain sampai di menu utama tanpa room — semua
+    // jalan ke sana (Keluar ke Menu, Keluar Room, kembali dari Main Bareng / Akun)
+    if (this.presetPending && presetReloadDue(true, this.inMatch, !!this.room, this.menus.current)) { this.reloadForPreset(); return; }
     ctx.time += dt;
     if (this.inMatch) { this.bbPerf(); if (ctx.net.role !== 'offline') this.updateAfk(); }
     this.updateStall();
@@ -2468,7 +2618,8 @@ export class Game {
     ctx.deathFx.update(alpha);
     ctx.audio.updateListener(cam);
     if (this.inMatch) {
-      const sp = p ? spreadDeg(p.weapon.adsActive, p.airborne, p.ctrl.speedH > CFG.combat.spread.movingSpeed, p.crouched) : 0;
+      // crosshair dinamis = spread senjata di tangan persis seperti peluru (def + progres optik); dulu selalu AR GDD 2.2°
+      const sp = p ? crosshairSpread(p.weapon, p.airborne, p.ctrl.speedH > CFG.combat.spread.movingSpeed, p.crouched) : 0;
       ctx.hud.spectating = this.specTarget;
       ctx.hud.update(rawDt, p, sp, inp.actDown('scoreboard') && looking);
       const rep = this.killcam.replaying;
@@ -2519,7 +2670,9 @@ export class Game {
    *  Rekan membelakangi dinding/pilar/peti → kamera mengitari rekan ke sudut bebas (specCam); pojok sempit → tampilan mata. */
   private spectate(dt: number, cam: THREE.PerspectiveCamera): boolean {
     const p = ctx.player!, rig = ctx.camRig, inp = this.input;
-    const mates = ctx.entities.filter(e => e.alive && e.team === p.team && e !== p);
+    const mates = this.matesBuf;   // dipakai ulang tiap frame (dulu ctx.entities.filter = array baru per frame selama menonton)
+    mates.length = 0;
+    for (const e of ctx.entities) if (e.alive && e.team === p.team && e !== p) mates.push(e);
     if (!mates.length) { this.specTarget = null; this.specHide(null); return false; }
     if (this.specTarget && !mates.includes(this.specTarget)) this.specTarget = null;
     const cycle = !this.paused && inp.captured && (inp.mousePressed[0] || inp.actPressed('jump'));
@@ -2566,7 +2719,9 @@ export class Game {
     else if (looking && p.alive && inp.actPressed('bomb')) { p.c4Held = !p.c4Held; p.adsWanted = false; }
     if (p.c4Held && (inp.actPressed('primary') || inp.actPressed('pistol') || inp.actPressed('knife') || inp.actPressed('grenade')
       || inp.actPressed('flash') || inp.actPressed('lastWeapon') || inp.wheel !== 0)) p.c4Held = false;
-    const bombBusy = bombMode && ctx.bomb.lockFor(p, looking && p.alive && (inp.actDown('pickup') || (p.c4Held && inp.mouseDown[0])));
+    // gamepad: X ditahan = pakai (tanam / jinak) selama bisa / sedang — saat itu X bukan reload (gameFlow.padBombUse)
+    const padUse = looking && p.alive && this.padBomb(p);
+    const bombBusy = bombMode && ctx.bomb.lockFor(p, looking && p.alive && (inp.actDown('pickup') || (p.c4Held && inp.mouseDown[0]) || padUse));
     ctx.viewmodel.setBomb(bombMode && p.alive && (p.c4Held || bombBusy && carrier), ctx.bomb.planter === p.id ? ctx.bomb.plantT / BOMB_CFG.c4.plantTime : 0);
     const active = looking && p.alive && !ctx.match.locked && !ctx.debug.noclip && !p.c4Held && !bombBusy;
     const online = ctx.net.role !== 'offline';
@@ -2577,7 +2732,7 @@ export class Game {
     if (active && f.lP) this.firePress = true;   // = impuls I.FIRE_P klien (dikumpulkan sampai tick berikutnya)
     f.rP = inp.mousePressed[2]; f.rH = inp.mouseDown[2]; f.rR = inp.mouseReleased[2];
     f.aimHold = active && f.rH;
-    f.reload = inp.actPressed('reload') && !padPick; f.fireMode = inp.actPressed('fireMode'); f.melee = inp.actPressed('melee');
+    f.reload = inp.actPressed('reload') && !padPick && !padUse; f.fireMode = inp.actPressed('fireMode'); f.melee = inp.actPressed('melee');
     // slot: 1 senjata utama · 2 pistol · 3 pisau · 4 granat · 5 flashbang · Q / gamepad Y senjata sebelumnya · scroll siklus · D-pad ↓ pisau
     f.slot = inp.actPressed('primary') ? 'ar' : inp.actPressed('pistol') ? 'pistol' : inp.actPressed('knife') ? 'knife'
       : inp.actPressed('grenade') ? 'grenade' : inp.actPressed('flash') ? 'flash' : null;
@@ -2594,7 +2749,7 @@ export class Game {
     const cr = this.clientRep;
     if (cr) {
       cr.held = (active && f.lH ? H.FIRE : 0) | (active && f.rH ? H.ALT : 0) | (p.adsWanted ? H.AIM : 0)
-        | (bombMode && looking && p.alive && (inp.actDown('pickup') || (p.c4Held && f.lH)) ? H.USE : 0);
+        | (bombMode && looking && p.alive && (inp.actDown('pickup') || (p.c4Held && f.lH) || padUse) ? H.USE : 0);
       let imp = (f.lR ? I.FIRE_R : 0) | (f.rR ? I.ALT_R : 0);
       if (active) {
         imp |= (f.lP ? I.FIRE_P : 0) | (f.rP ? I.ALT_P : 0) | (f.reload ? I.RELOAD : 0) | (f.fireMode ? I.FIREMODE : 0) | (f.melee ? I.MELEE : 0)
@@ -2661,6 +2816,8 @@ export class Game {
   // ───────────────────────────────── debug: noclip, dummy, stress test
   private setNoclip(on: boolean) {
     const p = ctx.player;
+    // match online: kamera noclip = melihat menembus dinding → hanya offline (QA 2026-12-02, SEC-06; panel juga menolaknya)
+    if (on && ctx.net.role !== 'offline') { ctx.debug.noclip = false; return; }
     if (on) { this.noclipPos.copy(ctx.camRig.position); if (p) p.ctrl.setEnabled(false); }
     else if (p && p.alive) p.ctrl.setEnabled(true);
   }
@@ -2676,6 +2833,8 @@ export class Game {
   /** Dummy R6 di jembatan pada jarak 10/40/70 u dari mulut jembatan Barat-Selatan; pemain dipindah ke titik uji. */
   /** Debug: posisi uji (jembatan / lantai tengah) ditulis untuk Brick Hall — map lain cukup Latihan / TDM. */
   private debugMapOk(): boolean {
+    // entitas tambahan (dummy / Stress Test) hanya offline: di host online bot & korban tambahan ikut tersiar ke teman
+    if (ctx.net.role !== 'offline') { this.debugPanel.setStatus('Dummy & Stress Test hanya offline (Latihan / TDM solo).'); return false; }
     if (currentMap().id === 'brickhall') return true;
     this.debugPanel.setStatus(`Khusus Brick Hall (map aktif: ${currentMap().name}) — pakai mode Latihan / TDM.`);
     return false;
@@ -2750,7 +2909,7 @@ export class Game {
       for (const e of [...s.shooters, s.target]) {
         const i = ctx.entities.indexOf(e);
         if (i >= 0) ctx.entities.splice(i, 1);
-        ctx.byId.delete(e.id); this.engine.scene.remove(e.char.root); e.ctrl.dispose();
+        ctx.byId.delete(e.id); this.engine.scene.remove(e.char.root); e.char.dispose(); e.ctrl.dispose();
       }
       this.stress = null;
     }

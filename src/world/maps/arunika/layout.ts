@@ -580,10 +580,19 @@ export function arColShape(b: Box): ColShape | null {
   return null;
 }
 
-/** Pembatas tak terlihat di atas tanggul sungai (grup BARRIER: menahan karakter/granat/benda lepas; peluru & garis pandang tembus
- *  → tidak ada bekas peluru melayang di udara, sungai & perahu tetap terlihat). */
+/** Puncak pembatas tak terlihat di atas tebing batas (Y). */
+export const AR_CLIFF_BARRIER_TOP = 40;
+/** Pembatas tak terlihat di atas tanggul sungai & tebing batas (grup BARRIER: menahan karakter/granat/benda lepas; peluru & garis
+ *  pandang tembus → tidak ada bekas peluru melayang di udara, sungai & perahu tetap terlihat). */
 export const AR_BARRIERS: { min: [number, number, number]; max: [number, number, number] }[] = [
   { min: [-60, 1.2, 80], max: [60, 30, 84] },
+  // QA 2026-12-02 (pertahanan berlapis): pembatas dari puncak tebing batas Barat/Timur/Selatan & blok tebing sudut wihara sampai Y 40.
+  // Dulu puncaknya terbuka → pemain yang memanjat (bug status menapak, atap gua → tebing Timur) berdiri di tebing, melompat keluar map
+  // & mengintip ruang spawn Biru dari blok sudut. Kini puncak tebing tak bisa diinjak; lemparan granat tertinggi (±31) di bawah Y 40.
+  ...['OUT_W', 'OUT_E', 'OUT_S', 'BLK_SW', 'BLK_SE'].map((id) => {
+    const b = AR_BOXES.find(q => q.id === id)!;
+    return { min: [b.min[0], b.max[1], b.min[2]] as [number, number, number], max: [b.max[0], AR_CLIFF_BARRIER_TOP, b.max[2]] as [number, number, number] };
+  }),
 ];
 
 /** Batas area bermain (dalam tebing / tanggul). */

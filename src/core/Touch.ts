@@ -14,7 +14,7 @@ import { XCFG } from '../config/extraConfig';
 import type { Action } from './Bindings';
 import { stickAxes, stickGrab, stickLock, stickSprint } from './touchMath';
 import {
-  HUD_BASE, TEMPLATE_COUNT, TOUCH_IDS, TOUCH_LABEL, emptyTemplate, itemName, itemSizeRange, touchPos,
+  HUD_BASE, TEMPLATE_COUNT, TOUCH_IDS, TOUCH_LABEL, clampCenter, clampPos, emptyTemplate, hudCenter, itemName, itemSizeRange, touchPos,
   type TouchBtnId, type TouchHudId, type TouchItemId, type TouchLayout, type TouchTemplate,
 } from './touchLayout';
 
@@ -150,13 +150,23 @@ export class TouchControls {
     this.applyStick();
   }
 
+  /** Diameter tombol / pegangan joystick di layar (px) = ukuran tata letak × skala "Ukuran tombol". */
+  private sizePx(id: TouchBtnId | 'stick', s: number) { return Math.round(s * (BIG.has(id) ? this.opts.scale : Math.min(1.2, this.opts.scale))); }
+
   private place(id: TouchItemId) {
     if (id === 'slots' || id === 'minimap') { this.placeHud(id); return; }
     const p = touchPos(this.layout, id), el = id === 'stick' ? this.handles.get('stick')! : this.btns.get(id)!;
-    const s = Math.round(p.s * (BIG.has(id) ? this.opts.scale : Math.min(1.2, this.opts.scale)));
-    el.style.left = (p.x * 100).toFixed(2) + '%'; el.style.top = (p.y * 100).toFixed(2) + '%';
+    const s = this.sizePx(id, p.s);
+    // pusat dijepit (CSS clamp) → seluruh tombol selalu di dalam area aman, juga template dari HP lain / setelah layar berubah
+    el.style.left = clampPos(p.x, s); el.style.top = clampPos(p.y, s);
     el.style.width = s + 'px'; el.style.height = s + 'px'; el.style.fontSize = Math.max(8, Math.round(s * 0.2)) + 'px';
     if (id === 'stick') el.style.fontSize = '11px';
+  }
+
+  /** Pusat joystick TETAP (px area) — dijepit sama seperti alasnya (clampPos di applyStick). */
+  private stickCenter(w: number, h: number) {
+    const p = touchPos(this.layout, 'stick'), d = 2 * this.stickR;
+    return { x: clampCenter(p.x, d, w), y: clampCenter(p.y, d, h) };
   }
 
   /** Pegangan editor bar slot / radar: ukuran = elemen HUD sungguhan (sesudah pratinjau) atau ukuran dasar × skala bila belum tampil. */
@@ -165,7 +175,7 @@ export class TouchControls {
     const r = this.hooks.hudRect?.(id) ?? null, seen = !!r && r.width > 1 && r.height > 1;
     const k = (p?.s ?? 100) / 100, w = seen ? r!.width : HUD_BASE[id].w * k, hh = seen ? r!.height : HUD_BASE[id].h * k;
     let cx: number, cy: number;
-    if (p) { cx = p.x * a.width; cy = p.y * a.height; }
+    if (p) { const c = hudCenter(id, p.x, p.y, k, a.width, a.height, w); cx = c.x; cy = c.y; }   // = jepit hudStyle(p, id) saat dipakai
     else if (seen) { cx = r!.left + r!.width / 2 - a.left; cy = r!.top + r!.height / 2 - a.top; }
     else if (id === 'slots') { cx = a.width / 2; cy = a.height - 34 - hh / 2; }        // posisi CSS bawaan mode HP
     else { cx = 8 + w / 2; cy = 50 + hh / 2; }
@@ -183,7 +193,7 @@ export class TouchControls {
     const fixed = this.fixedStick && !this.editing;
     this.stickBase.classList.toggle('fixed', fixed);
     if (fixed && this.stickPtr < 0) {
-      b.left = (p.x * 100).toFixed(2) + '%'; b.top = (p.y * 100).toFixed(2) + '%';
+      b.left = clampPos(p.x, 2 * R); b.top = clampPos(p.y, 2 * R);
       kn.transform = 'translate(-50%, -50%)';
     }
     this.handles.get('stick')!.classList.toggle('float', !this.fixedStick);
@@ -249,8 +259,8 @@ export class TouchControls {
   /** Sentuhan memegang joystick? Tetap: dekat alasnya; mengambang: di zona kiri. */
   private stickHit(x: number, y: number, w: number, h: number): boolean {
     if (this.fixedStick) {
-      const p = touchPos(this.layout, 'stick');
-      return stickGrab(x - p.x * w, y - p.y * h, this.stickR, T.stick.fixedGrab);
+      const c = this.stickCenter(w, h);
+      return stickGrab(x - c.x, y - c.y, this.stickR, T.stick.fixedGrab);
     }
     return x < w * T.stick.zone && y > h * T.stick.top;
   }
@@ -278,7 +288,7 @@ export class TouchControls {
       p.kind = 'stick';
       this.stickPtr = e.pointerId;
       if (this.sprintLocked) { this.sprintLocked = false; this.lockPill.classList.remove('on'); }
-      if (this.fixedStick) { const sp = touchPos(this.layout, 'stick'); p.x0 = sp.x * w; p.y0 = sp.y * h; }
+      if (this.fixedStick) { const c = this.stickCenter(w, h); p.x0 = c.x; p.y0 = c.y; }
       else { this.stickBase.style.left = x + 'px'; this.stickBase.style.top = y + 'px'; }
       this.stickKnob.style.transform = 'translate(-50%, -50%)';
       this.stickBase.classList.add('on');
@@ -451,10 +461,21 @@ export class TouchControls {
     return { x: parseFloat(h.style.left) / Math.max(1, a.width), y: parseFloat(h.style.top) / Math.max(1, a.height), s: 100 };
   }
 
+  /** Digeser di editor: pusat mengikuti jari tetapi dijepit agar SELURUH item (ukurannya di layar ini) tetap di dalam area aman
+   *  (dulu hanya pusat 0.01–0.99 → setengah tombol bisa keluar layar). */
   private editDrag(id: TouchItemId, fx: number, fy: number) {
     const ed = this.editing; if (!ed) return;
-    const cur = this.posOf(id);
-    ed.drafts[ed.tpl].layout[id] = { x: Math.min(0.99, Math.max(0.01, fx)), y: Math.min(0.99, Math.max(0.01, fy)), s: cur.s };
+    const cur = this.posOf(id), a = this.area.getBoundingClientRect(), W = Math.max(1, a.width), H = Math.max(1, a.height);
+    let x: number, y: number;
+    if (id === 'slots' || id === 'minimap') {
+      // radar & bar slot: lebar terukur pegangannya (bar slot melebar mengikuti nama senjata), tinggi + nama area radar dari HUD_BASE
+      const c = hudCenter(id, fx, fy, cur.s / 100, W, H, parseFloat(this.handles.get(id)!.style.width) || undefined);
+      x = c.x / W; y = c.y / H;
+    } else {
+      const s = id === 'stick' ? 2 * Math.max(20, Math.round(this.sizePx('stick', cur.s) / 2)) : this.sizePx(id, cur.s);
+      x = clampCenter(fx, s, W) / W; y = clampCenter(fy, s, H) / H;
+    }
+    ed.drafts[ed.tpl].layout[id] = { x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)), s: cur.s };
     this.touched(id);
   }
 

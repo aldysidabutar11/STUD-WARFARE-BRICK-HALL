@@ -232,7 +232,7 @@ export class Killcam {
   private ghost(e: Entity): Ghost {
     let g = this.ghosts.get(e.id);
     if (!g || g.team !== e.team) {
-      if (g) this.root.remove(g.char.root);
+      if (g) { this.root.remove(g.char.root); g.char.dispose(); }   // material ghost lama (+ klon bayangan HIGH+) dilepas
       const char = new BlockyCharacter(-1000 - e.id, e.team, ctx.settings.preset === 'HIGH' || ctx.settings.preset === 'ULTRA', e.char.variant);
       const gun = new THREE.Mesh(new THREE.BufferGeometry(), WEAPON_MATERIAL);
       gun.rotation.x = -Math.PI / 2;

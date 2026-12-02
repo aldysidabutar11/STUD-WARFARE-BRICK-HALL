@@ -172,7 +172,9 @@ const P_QUAD: SYProp[] = [
   { id: 'BARIER_SY', kind: 'barrier', x: -31.4, z: -30.6, rotY: 0 },
   // Bangkai Mobil (halaman dalam): sedan membujur U–S, moncong ke selatan
   { id: 'MOBIL', kind: 'car', x: -19.0, z: -26.0, rotY: ALONG_Z + 0.22 },
-  { id: 'PALET_HM', kind: 'pallet', x: -16.6, z: -34.2, rotY: 0.6 }, { id: 'PALET_HM2', kind: 'pallet', x: -24.8, z: -21.6, rotY: 0.3 },
+  // PALET_HM digeser 1 u ke timur (QA 2026-12-02: sudut baratnya membentuk celah sempit dengan hull buritan MOBIL di jalur Lorong →
+  // Bangkai Mobil — kapsul terjepit di sudut palet 0.4 ±1.5 s lalu melompat; kini garis lurus & jalur lewat {H}_AISLES_{X} bebas)
+  { id: 'PALET_HM', kind: 'pallet', x: -15.6, z: -34.2, rotY: 0.6 }, { id: 'PALET_HM2', kind: 'pallet', x: -24.8, z: -21.6, rotY: 0.3 },
   // Tumpukan Palet (pelataran di utara Lorong Kontainer)
   { id: 'PALET_PG', kind: 'palletStack', x: -40.0, z: -7.4, rotY: 0.15 },
   { id: 'PETI_PG', kind: 'crate', x: -34.6, z: -5.6, rotY: 0.25 },

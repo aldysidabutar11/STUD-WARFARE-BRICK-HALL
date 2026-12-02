@@ -606,6 +606,102 @@
     di luar JS — kemungkinan proses GPU/driver); peringatan kompiler D3D X4122 / X3595 dari shader three.js (FXAA/tone mapping) — tidak
     berdampak; bot INVESTIGATE berbalik arah saat ada suara baru (perilaku, bukan macet).
 
+- QA menyeluruh #2 (permintaan pengguna 2026-12-02: "QA/testing menyeluruh — mode, senjata, map, gameplay, UX, security; bug/error tak
+  terlihat/map bolong/glitch/nyangkut, langsung perbaiki"; workflow: 9 agen penemu → triase → 8 grup perbaikan berkepemilikan file
+  terpisah; verifikasi, review & sisa lintas-grup dikerjakan langsung sesudah token workflow habis). 96 temuan → 83 diperbaiki,
+  20 dibuang/duplikat, 10 keputusan pengguna (di bawah). Skrip lokal (scratchpad, bisa hilang): pw/qa_<area>/ (mode, senjata,
+  mapvisual, mapgerak, ux, online, stabil, security, statik) + pw/qa_g1…g6, qa_g4fix (verifikasi tiap grup), qa_verify/ (smoke).
+  - Kritis: (1) teman BEKU sesudah "Main Lagi"/"Ulangi" online — perintah ClientRep match lama (seq ±1700) mengunci antrean host baru →
+    EPOCH match (16 bit bawah seed) di header paket: CMD [MSG.CMD][n][epoch u16] + n × 17 B, SNAP [MSG.SNAP][epoch u16]…; host/klien
+    membuang paket epoch lain; jaring pengaman `CommandQueue` (seq awal ≤ SEQ_RESTART_GAP jauh di bawah lastSeq pada antrean kosong =
+    sesi baru). (2) "hit hantu" — host menembak dengan bidikan SESUDAH recoil klien → klien menandai perintah dengan bidikan SAAT
+    tembakan pertama sejak perintah lalu (`Ballistics.shotAim`/`noteShotAim`) + TAG nomor tembakan di bit 6–7 `held`
+    (`shotTagBits`/`shotTagOf`); host `sync.ShotAim` (cincin 3 slot, kedaluwarsa 6 perintah) → `ctx.net.shotAim` di fireOne.
+    (3) game BEKU total saat ambil/tukar senjata tertua dari 6 yang tergeletak (WeaponDrops.pickup melepas `d` dulu) + loop tahan
+    exception: `GameLoop` menjadwalkan rAF berikutnya PALING AWAL & tiap fase (beginFrame/fixedUpdate/update/render/endFrame)
+    try/catch, `EventBus.emit` mengisolasi tiap handler, `reportCaught` (konsol + kotak hitam, maks 1×/s per sumber; `caught.count`,
+    `loop.errors`) — ATURAN: exception tidak lagi membekukan game, jadi uji otomatis WAJIB memeriksa error konsol "[loop …]"/"[event …]".
+    (4) memanjat dinding/tebing curam dengan lompat berulang sampai keluar map (Rapier menganggap kontak bernormal sedikit ke atas =
+    menapak) → `PlayerController.footing()` (sapuan bola turun; landai ≥ maxSlopeClimb, atau tepi yang muka atasnya landai) satu-satunya
+    pengisi coyote/lompat; menempel tanpa pijakan = melayang dibatasi `XCFG.player.steepHoverMax` 0.3 s / `ledgeHoverMax` 2.5 s
+    (mendorong tepi peti/meja — naik meja Boston tetap), lalu gravitasi; coyote < 0 = lama melayang (tetap di CtrlState → prediksi
+    online identik); proyeksi lereng hanya untuk lereng ≤ maxSlopeClimb; kecepatan jatuh = gerak nyata saat KCC menahan turun.
+    + BARRIER di atas tebing batas Lonceng & Arunika sampai Y 40. Dijaga tests/climb.test.ts. (5) Keamanan P2P: lihat di bawah.
+  - Online & keamanan: host memvalidasi data host di klien (`cleanKillWeapon`, `parseStatsRow`, `parseHitEvent`, `parseMState`,
+    `protocol.netNumOk` / NET_NUM_MAX — satu NaN dulu membuat kamera klien NaN permanen), batas efek per snapshot (MAX_FX 32,
+    maxShotFx); anti speed-hack `sync.CmdBudget` (perintah kejar hanya dengan jatah waktu nyata, slack 0.2%); 'look' = ganti karakter
+    di tengah match tersiar (maks 1 setVariant/s); pesan AFK dibatasi (`afkNoticeDue`). Session: bergabung ulang WAJIB bukti tab
+    (`tabSecret` 128 bit di sessionStorage `studwarfare.rejoinsec.v1`; dikirim SHA-256 terikat id signaling host, hanya lewat WebRTC;
+    `rejoinVerdict`); host: koneksi tertunda ≤ PENDING_MAX + jatah koneksi baru, offer hanya dari id yang diberi welcome, 'bye' signaling
+    DIABAIKAN, `Peer.limitRel` 16 KB / 30 pesan/s (burst 60) sebelum JSON.parse, aksi room 8 beruntun lalu 6/s (aksi keadaan terakhir
+    disimpan & diterapkan belakangan), banjir ±10 s → dikeluarkan, ping dengan nonce kripto (dulu stempel waktu bisa dipalsukan);
+    klien: hanya welcome/deny yang DITUJUKAN ke dirinya, deny ditahan helloEvery (welcome host asli menang); tab yang digantikan
+    → `ClientEnd` 'replaced' ("Kamu bergabung lagi dari tab/perangkat lain"). Id signaling, kode room & nextCode = acak kripto
+    (`randomHex`, `gameFlow.cryptoRandom`). Lobby: `cleanName` NFC + buang karakter tak terlihat/pengisi Hangul, wajib huruf/angka;
+    `fromState` maks 2 × teamSize pemain & satu host; `parseRoomCode` aman untuk %-escape rusak; Acak Tim tidak mereset siap teman
+    simulasi. SQL: `submit_match` pg_advisory_xact_lock per user (batas laju tidak bisa dilewati RPC paralel); keepalive.sql hak
+    dicabut; api/keepalive.js tidak menggemakan respons/exception, CRON_SECRET dibanding digest SHA-256.
+  - Alur game (`src/game/gameFlow.ts`, murni + tests/gameFlow.test.ts): kunci mouse ditolak beruntun / tanpa Pointer Lock → menu pause
+    + pesan (bukan layar klik tanpa akhir); HP diputar potret di tengah match → pause; gamepad X ditahan di zona = tanam/jinak C4;
+    ganti preset di tengah match/room DITUNDA (`presetPending`, tersimpan, dipasang saat kembali ke menu utama, `blackbox.closingAtMenu`
+    tanpa banner "tidak normal"); Main Lagi/Ulangi room mengecek syarat Mulai dulu (`restartCheck`), gagal → teman dapat 'abort';
+    crosshair dinamis = spread senjata yang dipegang (`crosshairSpread`); panel debug: god/noclip/label bot/tempo/dummy/Stress Test
+    nonaktif saat online + god hanya offline (TeamManager); material karakter di-dispose tiap match (`BlockyCharacter.dispose`);
+    Loadout Latihan langsung dipakai (`equipNow`); pesan tombol menu per perangkat (`menuKeyHint`).
+  - Senjata & match: hasil match beku sesudah diputuskan (`TeamManager.matchDecided` ENDED/RESULTS: granat yang meledak sesudahnya
+    tidak membunuh/menambah skor); penyangga klik pisau & F (`Melee.queueMelee/runMeleeQueue`, = pressBuffer senjata api); granat
+    4/5 saat reload / 1–3 saat angkat/lempar granat diproses (`Entity.nadeNext`); tukar senjata mereset jadwal tembak/kokang
+    (`Gun.resetSchedule`); granat menahan BARRIER sejak awal (EARLY_GROUPS); flash tidak membutakan pemain yang sudah mati;
+    medali streak = Entity.streak (reset per ronde); cincin masak granat memakai sumbu jenisnya (flash 1.6 s).
+  - C4 jatuh (Bomb): grup `GROUPS.C4` (tidak bertumpu di mayat/senjata dibuang), relokasi ke node nav terdekat 3D yang tidak lebih tinggi
+    (`BombRules.nearestNode3D`; dulu teleport ±47 u ke panggung B), cek "terjangkau" (titik pijak + kapsul berdiri muat + node selevel),
+    keluar map = di bawah node terendah − outBelow (hangar Apex & es Lonceng sah), maks 3 relokasi per jatuh, tanpa lemparan ulang;
+    angka di BOMB_CFG.c4 (outBelow, relocMaxDist, maxRelocs, reachLevelTol, reachNodeR).
+  - Bot: jalur lurus (`physics.walkLine`, XCFG.bots.walk) = sapuan SILINDER selebar kapsul terhadap STATIC + BARRIER + sampel tanah tiap
+    ≤ 2 u (dulu sinar LOS buta terhadap pagar BARRIER/pegangan tangga/tepi bordes); reload saat INVESTIGATE (`reloadIfLow`); Apex:
+    baji ambang pintu samping kabin VTOL (R_VD) = sebab pasti bot macet di pintu; Steel Yard: node antara AISLES + PALET_HM digeser 1 u.
+  - UI/UX: toast bertumpuk maks 3 di kolom `.cue` (tidak menimpa prompt); prompt menyebut tombol perangkat (`actionPrompt`: HP/gamepad/
+    keyboard); chat HP "Ketik pesan" bisa dipakai (`onTap` touchend + preventDefault, jaga blur 300 ms); "Reset ke bawaan" hanya
+    pengaturan (`KEEP_ON_RESET` / `RESET_KEYS`, test mewajibkan tiap kunci masuk tepat satu daftar); escape nama/label di killfeed,
+    kartu "Dibunuh oleh", MENONTON, banner = textContent; Tab/Spasi bekerja di menu (dicegah hanya saat bermain); tata letak sentuh
+    selalu di dalam area aman; teks basi Bomb (tukar sisi) diperbarui; pemanasan efek bintang kill; HUD chat/killfeed di jendela kecil.
+  - Render & stabilitas: `Engine.warmDraw` (satu render pemanasan sungguhan di awal frame berikutnya: varian kedalaman bayangan per
+    material & program ber-kulit Venny + normal GTAO ULTRA → tanpa frame 33–56 ms saat match mulai / Venny pertama mati; cache bayangan
+    mati selama render itu → peta disalin ulang penuh, gambar identik); mayat Venny disiapkan saat spawn; devicePixelRatio berubah
+    tanpa resize (pindah monitor) diterapkan; konteks WebGL pulih: `ShadowCache.reinstall` & envRT lama tidak di-dispose (tanpa
+    peringatan 1282), resolusi otomatis `hold(3 s)`; AudioParam tidak pernah menerima NaN.
+  - Map: Lonceng — rok daun pinus/pohon raksasa = hull, z-fighting (piramida pasar, CT_1, aling-aling spawn Biru, …), air mancur
+    `latheHulls`, tongkat permen B_COL tertutup, 6 tiang lampu ramp Utara, retak geladak, sasis lokomotif & menara gerbang spawn = visual,
+    soffit atap limas, pahatan tebing meruncing di sudut (`LcRockFace.taper`). Arunika — pahatan tebing meruncing (sudut terbuka
+    tertutup), z-fighting pintu palsu/pot/peti. Apex — z-fighting barikade bunker & sayap VTOL. Brick Hall — berkas skylight mundur
+    0.05 dari lemari arsip, pegangan tangga samping `beamCollider`. Boston — nosing tangga, konter/kios `bosColShape`. Meridian —
+    papan barikade. Steel Yard — tutup dalam ban mobil, peti atas tumpukan rata. Alat baru tests/geoCheck.ts (`zFights`).
+  - Catatan pengukuran: smoke 2026-12-02 pertama "macet" 10 + 43 menit = laptop masuk Modern Standby (Event Log Kernel-Power 506/507,
+    lid / baterai) → rAF berhenti; uji panjang perlu laptop tetap menyala (skrip lokal keepawake.ps1 = SetThreadExecutionState).
+  - KEPUTUSAN TERBUKA (dilaporkan ke pengguna, belum diubah): MODE-03 Bomb solo pemain selalu Biru = selalu bertahan (bot penyerang
+    menang ±30/33 ronde) → usul pilihan Peran di Atur Match; MODE-08 spawn kill TDM SY 15% / BH 9% ≤ 1.5 s setelah perlindungan;
+    SEN-12 bot menembak dada di balik cover saat hanya kepala terlihat (sesuai GDD §11.3/§11.4); MAP-14 collider tebing Arunika
+    0.6–1.1 u di depan batu (pola Lonceng?); MAPGERAK-03 atap & sayap VTOL Apex bisa dipijak lewat tumpukan kontainer; MAPGERAK-06
+    berdiri di atas pagar 1.2 (wajar); ONL-03 pembawa C4 terputus → C4 langsung dipungut lagi bot penggantinya; SEC-02-arch
+    autentikasi kanal signaling (welcome palsu masih bisa menang balapan ±3/8); SEC-06-prod panel debug & __game/?netlag di produksi;
+    SEC-12-infra CRON_SECRET wajib / TURN berumur pendek / cache leaderboard; SEN-01 jumlah peluru AUTO di akhir semprotan online beda
+    1 (±8% semprotan; jadwal tembak host memakai waktu host).
+  - Sisa lintas-grup & verifikasi (dikerjakan langsung sesudah workflow berhenti): tab yang digantikan → pesan 'replaced'; judul
+    Loadout di Latihan "— langsung dipakai" (`MenuApi.loadoutNow`); catatan preset di Pengaturan → Grafik; REGRESI walkLine yang
+    ditemukan smoke: bot di TENGAH tangga Brick Hall gagal cek ketat untuk semua kandidat (garis lurus keluar dari tepi tangga) →
+    `startNode` memilih node arsip di balik pegangan → nyangkut. Kini `botTactics.pickStartNode` bertingkat: walkLine → cek lama
+    (`TacticalBot.losDirect`: sinar dada + dua sinar lutut) → node terdekat, dan node yang sedang dihindari (jalur ulang sesudah
+    macet) tidak dipilih lagi (dulu `nav.nearest` mengabaikan `avoid`). Kantong lama Steel Yard (dinding kontainer Pos Jaga × sudut
+    peti PETI_PG_SW berotasi, celah 0.38 u) = sudut buntu, bukan jebakan (cek lama pun gagal di sana).
+  - Terverifikasi (2026-12-02): tsc, 1085 test / 57 file, build; smoke MEDIUM 7 map × TDM/Bomb/Eliminasi/Latihan (13 run): 0 NaN,
+    0 keluar map, 0 frame hitam, 0 error WebGL/konsol baru, frame p50 11.1 / p95 11.3 ms; ULTRA (Lonceng TDM, Apex Bomb) & LOW
+    (Arunika Bomb, Boston TDM) bersih; bot 150 s BH (60 kill) / SY (82) / Lonceng 120 s (38): 0 macet; pemain di semua slot spawn
+    BH/Boston/SY jalan & lari 2.5 s: 0 tertahan, kecepatan tetap (8.1/11.48, SY 9.0/12.75); online host + 2 klien (qa_online/tdm.js)
+    27/30 — gagal M2 (beban/bot; terisolasi 24 tembakan: 12 kena prediksi = 12 dikonfirmasi host), M9 (koreksi awal match 4 =
+    baseline), M10 (skrip menunggu PLAYING 2 s, hitung mundur 3 s); Main Lagi & Ulangi: klien bergerak (lastSeq host = seq klien,
+    koreksi 1–2); klien nakal (robust.js) K1–K5 & K7 lulus, K6 = slot spawn menghadap dinding (artefak); mode HP Android 21/21 +
+    18/18 (chat ketik), iPhone 667×375 20/21 (positif palsu: baris chat terpotong overflow masih dihitung); sapuan menu 0 error baru.
+
 - Main Bareng / room (permintaan pengguna: kumpul teman dalam 1 lobby, 5v5, slot kosong diisi bot) + ONLINE (disetujui pengguna: stack
   100% gratis — WebRTC host–client P2P, signaling Supabase Realtime, frontend Vercel, TURN opsional; GDD §1 menyebut WebSocket —
   menyimpang karena syarat gratis tanpa server game). Akun Supabase/Vercel milik pengguna: JANGAN membuat/menyambung akun sendiri.
@@ -716,7 +812,7 @@
       pindah host menyiarkan klaim `'host'` {pid, rank, peers} di signaling tiap claimEvery (3 s) + saat dibuka; kalah (`claimBeats`: teman
       tersambung lebih banyak → rank lebih kecil → pid) → `yieldHost`: serah-terima teman-temannya ke pemenang, lalu ikut migrate
       (handover). Terukur: dua host di 3.20 s → satu host 3.74 s.
-    - Bergabung ulang: hello/join membawa `rejoin: pid` → host menerima bila `canRejoin` (pid ada di lobby, bukan lokal/simulasi) — juga di
+    - Bergabung ulang: hello/join membawa `rejoin: pid` → host menerima bila `canRejoin` (pid ada di lobby, bukan lokal/simulasi) + bukti tab sah (`rejoinVerdict`, sejak QA #2 2026-12-02) — juga di
       tengah match / room penuh, dan walau koneksi lama pid itu masih tampak hidup (dibuang tanpa "teman keluar"). Di tengah match pemain
       yang terputus TETAP di lobby (kecuali 'leave' sengaja); `prune()` saat kembali ke room / Mulai. Host → 'start' + `resume:
       captureSave()` ke dia (`onPeerRejoined`; `CommandQueue.restart()` karena seq mulai dari 1). `parseStart` memvalidasi `resume`.
@@ -1177,7 +1273,8 @@
     C4 di tangan + klik; aksi `bomb` Digit6, setelan lama diisi otomatis) di zona = tanam 4 s; bertahan ≤ 3 u & menghadap ≤ 60° = jinak
     5 s (satu orang); gerak & tembak terkunci selama menanam/menjinakkan (`BombSystem.lockFor`, aturan sama di host & klien → 0 koreksi
     prediksi). C4 jatuh = body Rapier DEBRIS, dipungut penyerang ≤ 2.2 u; diam di tempat tak terjangkau → dipindah ke node terdekat;
-    pembawa keluar (online) → jatuh (AFK = slotnya dimainkan bot, tetap membawa). Ledakan: round(250 × (1 − (r/32)²) × okklusi 3 titik),
+    pembawa keluar (online) → jatuh lalu langsung dipungut lagi slotnya yang kini dimainkan bot (QA #2 ONL-03, keputusan terbuka); AFK =
+    slotnya dimainkan bot, tetap membawa. Ledakan: round(250 × (1 − (r/32)²) × okklusi 3 titik),
     melukai SEMUA orang, tanpa kredit kill (TeamManager: senjata 'c4' tidak dikreditkan); tanam/jinak +200 & statistik plants/defuses.
     Matriks menang (+ keputusan pengguna): meledak/bertahan habis → penyerang; dijinakkan/penyerang habis sebelum tanam/waktu habis →
     bertahan; habis bersamaan → sebelum tanam bertahan, sesudah tanam penyerang. Suara (Recipes c4Keypad/c4Beep/c4DefuseClick/
@@ -1444,7 +1541,7 @@
 
 ## Status
 - Fase selesai: 0–8 (MVP lengkap) + fitur pasca-MVP di atas.
-- Verifikasi otomatis: 870 test Vitest / 49 file (test vector §16.1, validator map/nav v2 + spawn 2 lantai + atap ruang bawah, rebind/settings/
+- Verifikasi otomatis: 1085 test Vitest / 57 file (test vector §16.1, validator map/nav v2 + spawn 2 lantai + atap ruang bawah, rebind/settings/
   Eliminasi/medali, garis bidik ADS, tempo gerak/pegas/arah langkah, slot senjata/migrasi tombol/pisau/buang-ambil, keyframe pisau, kunci mouse/alt-tab/controller, crosshair kustom, bake cahaya,
   kehalusan frame/interpolasi fisika/material viewmodel, resolusi dinamis sadar refresh/batas FPS, room/lobby, codec jaringan/antrean
   perintah/interpolasi/validasi pesan host, multi-map (tests/maps.test.ts: tiap MapDef), Steel Yard (tests/steelyard.test.ts, Rapier:
@@ -1490,7 +1587,10 @@
   (tests/bombMission.test.ts), Steel Yard collider game = visual untuk mobil/spool/drum/ban & daun pintu + garis pandang spawn dengan collider
   game (tests/steelyardShapes.test.ts), pagar semua map tembus di celah + furnitur Boston + pegangan tangga miring Boston/Apex = balok
   visual (tests/rails.test.ts), properti Lonceng = visual +
-  sungai tanpa garis pandang di semua pita 0.1 u (tests/loncengShapes.test.ts)) hijau;
+  sungai tanpa garis pandang di semua pita 0.1 u (tests/loncengShapes.test.ts), QA #2: pijakan/anti panjat (tests/climb.test.ts), alur game
+  murni (tests/gameFlow.test.ts), loop tahan exception (tests/gameLoop.test.ts), epoch/tag tembakan/jatah perintah/validasi data host
+  (tests/netcode.test.ts), sesi room aman (tests/session.test.ts), hasil match beku & god offline (tests/teamRules.test.ts), UI/reset
+  setelan/prompt (tests/uiQa.test.ts), buang/ambil senjata (tests/weaponDrops.test.ts), node awal jalur bot (tests/botTactics.test.ts)) hijau;
   typecheck & build hijau;
   di browser (slot senjata): 1/2/3/Q/scroll, tebas 45 & tusuk belakang membunuh dummy, lari pisau 8.91/12.62 u/s (×1.10), buang → jatuh &
   diam di lantai, ambil/tukar menjaga isi magazine, musuh tidak bisa mengambil, respawn kembali ke loadout pilihan, bot granat tetap normal;

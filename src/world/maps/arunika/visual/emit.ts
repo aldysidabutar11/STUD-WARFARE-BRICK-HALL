@@ -67,9 +67,10 @@ function falseDoor(g: Geo, cx: number, cz: number, dir: 'n' | 's' | 'e' | 'w', y
     if (flip) g.quad(k, P(s1, ya, d), P(s0, ya, d), P(s0, yb, d), P(s1, yb, d));
     else g.quad(k, P(s0, ya, d), P(s1, ya, d), P(s1, yb, d), P(s0, yb, d));
   };
-  g.color(COL.andLight); q('stone', -w / 2 - 0.35, w / 2 + 0.35, y0, y0 + h + 0.35, 0.002);    // bingkai
-  g.color(COL.dark); q('paint', -w / 2, w / 2, y0, y0 + h, 0.004);                                  // ceruk gelap
-  g.color(COL.andDark); q('relief', -w / 2 - 0.5, w / 2 + 0.5, y0 + h + 0.35, y0 + h + 1.25, 0.006);   // kepala kala
+  // lapis ≥ 0.014 u (dulu bingkai 0.016 & ceruk 0.018 dari muka: jarak 0.002 → z-fighting dari 30–65 u, QA 2026-12-02)
+  g.color(COL.andLight); q('stone', -w / 2 - 0.35, w / 2 + 0.35, y0, y0 + h + 0.35, 0.002);    // bingkai (0.016 dari muka)
+  g.color(COL.dark); q('paint', -w / 2, w / 2, y0, y0 + h, 0.016);                                  // ceruk gelap (0.030)
+  g.color(COL.andDark); q('relief', -w / 2 - 0.5, w / 2 + 0.5, y0 + h + 0.35, y0 + h + 1.25, 0.006);   // kepala kala (0.020)
 }
 
 // ───────────────────────── emiter per gaya
@@ -348,11 +349,13 @@ EMIT.a_crate = (g, b) => {
   const ny = Math.max(1, Math.round((y1 - y0) / 2)), sx = (x1 - x0) / nx, sy = (y1 - y0) / ny, sz = (z1 - z0) / nz;
   for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) for (let k = 0; k < nz; k++) {
     const a = x0 + i * sx, c = y0 + j * sy, e = z0 + k * sz, t = ((i * 7 + j * 3 + k * 5) % 4) / 10;
-    g.color(COL.teak, 0.85 + t); g.box('wood', a + 0.04, c, e + 0.04, a + sx - 0.04, c + sy - 0.02, e + sz - 0.04, { grain: 0 });
+    // badan tanpa muka atas & bawah: bingkai atas/bawah berupa pelat penuh yang menutupinya (dulu sebidang → z-fighting di tutup peti)
+    g.color(COL.teak, 0.85 + t); g.box('wood', a + 0.04, c, e + 0.04, a + sx - 0.04, c + sy - 0.02, e + sz - 0.04, { grain: 0, skip: { py: true, ny: true } });
     g.color(COL.teakDark, 0.9 + t);
     const f = 0.12;
     g.box('wood', a, c, e, a + sx, c + f, e + sz); g.box('wood', a, c + sy - f - 0.02, e, a + sx, c + sy - 0.02, e + sz);
-    for (const [px, pz] of [[a, e], [a + sx - f, e], [a, e + sz - f], [a + sx - f, e + sz - f]] as const) g.box('wood', px, c, pz, px + f, c + sy - 0.02, pz + f, { grain: 1 });
+    // tiang sudut DI ANTARA bingkai bawah & atas (dulu sepanjang peti → muka luarnya menumpuk sebidang dengan bingkai, serat beda: z-fighting)
+    for (const [px, pz] of [[a, e], [a + sx - f, e], [a, e + sz - f], [a + sx - f, e + sz - f]] as const) g.box('wood', px, c + f, pz, px + f, c + sy - f - 0.02, pz + f, { grain: 1, skip: { py: true, ny: true } });
   }
 };
 
@@ -488,10 +491,14 @@ function rotX90(x: number, y: number, z: number) { return new THREE.Matrix4().ma
 
 /** Bak tanaman batu + perdu kamboja kecil di atasnya (daun di atas collider). */
 EMIT.a_planter = (g, b) => {
-  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max;
+  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, r = 0.25;
   g.color(COL.andDark); g.box('stone', x0, y0, z0, x1, y1 - 0.3, z1);
-  g.color(COL.andLight); g.box('stone', x0, y1 - 0.3, z0, x1, y1, z1);
-  g.color(0x4a3a2a); g.box('paint', x0 + 0.25, y1 - 0.01, z0 + 0.25, x1 - 0.25, y1, z1 - 0.25);
+  // bibir batu = cincin 4 balok & tanah 0.03 di bawah bibir (dulu bibir balok penuh + tanah dengan muka atas sebidang → z-fighting
+  // batu ↔ tanah di puncak pot zona B, QA 2026-12-02)
+  g.color(COL.andLight);
+  g.box('stone', x0, y1 - 0.3, z0, x1, y1, z0 + r); g.box('stone', x0, y1 - 0.3, z1 - r, x1, y1, z1);
+  g.box('stone', x0, y1 - 0.3, z0 + r, x0 + r, y1, z1 - r); g.box('stone', x1 - r, y1 - 0.3, z0 + r, x1, y1, z1 - r);
+  g.color(0x4a3a2a); g.box('paint', x0 + r, y1 - 0.3, z0 + r, x1 - r, y1 - 0.03, z1 - r, { skip: { ny: true } });
 };
 
 /** Aling-aling: batu berelief (wihara) / sekat anyaman bambu berbingkai jati (dermaga). */

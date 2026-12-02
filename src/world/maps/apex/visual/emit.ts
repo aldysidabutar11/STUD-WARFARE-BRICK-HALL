@@ -88,9 +88,11 @@ function beacon(g: Geo, x: number, z: number, y: number, col: number = C.amber, 
 }
 /** Lampu strip langit-langit (menyala) + sumber bake. */
 function ceilingLight(g: Geo, x: number, z: number, y: number, len: number, alongX: boolean, bake = 0.6) {
+  // pelat dudukan menempel di BAWAH plafon (y − 0.04 … y) & tabung menyala di bawahnya. Dulu pelat di y … y + 0.06 → muka bawahnya
+  // sebidang dengan plafon (z-fighting pelat ↔ plafon di semua lampu bunker, menara, skybridge & bawah menara; QA 2026-12-02)
   g.color(0xfff3dc, 2.0);
-  if (alongX) g.boxC('glow', x, y - 0.05, z, len, 0.1, 0.35); else g.boxC('glow', x, y - 0.05, z, 0.35, 0.1, len);
-  g.color(C.steelDark); if (alongX) g.boxC('metal', x, y + 0.03, z, len + 0.2, 0.06, 0.5); else g.boxC('metal', x, y + 0.03, z, 0.5, 0.06, len + 0.2);
+  if (alongX) g.boxC('glow', x, y - 0.07, z, len, 0.06, 0.35); else g.boxC('glow', x, y - 0.07, z, 0.35, 0.06, len);
+  g.color(C.steelDark); if (alongX) g.boxC('metal', x, y - 0.02, z, len + 0.2, 0.04, 0.5, { skip: { py: true } }); else g.boxC('metal', x, y - 0.02, z, 0.5, 0.04, len + 0.2, { skip: { py: true } });
   if (bake > 0) lamp(x, y - 1.2, z, 2.6, bake);
 }
 
@@ -209,10 +211,11 @@ EMIT.x_wallB = bunkerWall(C.blue, SIGN_UV.blue);
 EMIT.x_barr = (g, b, rng) => {
   const tiers = 3, th = (b.y[1] - b.y[0]) / tiers, alongZ = b.z[1] - b.z[0] > b.x[1] - b.x[0];
   const L = alongZ ? b.z[1] - b.z[0] : b.x[1] - b.x[0], n = Math.max(1, Math.round(L / 2.5)), seg = L / n;
-  // inti gelap di dalam tumpukan: celah 0.04 antar-peti dulu tembus pandang (garis cahaya menembus barikade spawn)
+  // inti gelap di dalam tumpukan: celah 0.04 antar-peti dulu tembus pandang (garis cahaya menembus barikade spawn). Ujungnya 0.07 di
+  // dalam ujung barikade = 0.05 di belakang muka ujung peti pertama/terakhir (dulu sebidang di +0.02: z-fighting gelap ↔ peti, QA MAP-03)
   g.color(0x16191c);
-  if (alongZ) g.box('metal', b.x[0] + 0.1, b.y[0], b.z[0] + 0.02, b.x[1] - 0.1, b.y[1] - 0.05, b.z[1] - 0.02, { skip: { ny: true, py: true } });
-  else g.box('metal', b.x[0] + 0.02, b.y[0], b.z[0] + 0.1, b.x[1] - 0.02, b.y[1] - 0.05, b.z[1] - 0.1, { skip: { ny: true, py: true } });
+  if (alongZ) g.box('metal', b.x[0] + 0.1, b.y[0], b.z[0] + 0.07, b.x[1] - 0.1, b.y[1] - 0.05, b.z[1] - 0.07, { skip: { ny: true, py: true } });
+  else g.box('metal', b.x[0] + 0.07, b.y[0], b.z[0] + 0.1, b.x[1] - 0.07, b.y[1] - 0.05, b.z[1] - 0.1, { skip: { ny: true, py: true } });
   for (let t = 0; t < tiers; t++) for (let i = 0; i < n; i++) {
     const a0 = (alongZ ? b.z[0] : b.x[0]) + i * seg, a1 = a0 + seg, y0 = b.y[0] + t * th, y1 = y0 + th;
     g.color(C.olive, 0.85 + rng() * 0.3);
@@ -255,8 +258,9 @@ EMIT.x_truck = (g, b, rng) => {
   const nw = 3;
   for (let i = 0; i < nw; i++) {
     const t = (i + 0.5) / nw;
-    if (alongZ) for (const x of [x0, x1 - 0.5]) g.box('paint', x, y0, z0 + t * (z1 - z0) - 0.7, x + 0.5, y0 + 1.2, z0 + t * (z1 - z0) + 0.7);
-    else for (const z of [z0, z1 - 0.5]) g.box('paint', x0 + t * (x1 - x0) - 0.7, y0, z, x0 + t * (x1 - x0) + 0.7, y0 + 1.2, z + 0.5);
+    // roda menonjol 0.02 dari sisi sasis/tangki (dulu muka luarnya sebidang → z-fighting roda ↔ sasis/tangki)
+    if (alongZ) for (const x of [x0 - 0.02, x1 - 0.48]) g.box('paint', x, y0, z0 + t * (z1 - z0) - 0.7, x + 0.5, y0 + 1.2, z0 + t * (z1 - z0) + 0.7);
+    else for (const z of [z0 - 0.02, z1 - 0.48]) g.box('paint', x0 + t * (x1 - x0) - 0.7, y0, z, x0 + t * (x1 - x0) + 0.7, y0 + 1.2, z + 0.5);
   }
   // tangki: badan + bevel atas (chamfer 0.6 di dalam tapak)
   const col = rng() < 0.5 ? 0xd8d4c8 : 0xc6cbd2, ch = AP_SHAPE.truckChamfer;          // = collider hull (layout.truckProfile)
@@ -482,7 +486,8 @@ EMIT.x_mullion = (g, b) => { g.color(0x2a2f35); solid(g, 'metal', b); };
 /** Dinding kaca tahan peluru skybridge: kaca + kusen tegak tiap ±4 u + list atas/bawah. */
 EMIT.x_glassS = (g, b) => {
   const alongX = b.x[1] - b.x[0] >= b.z[1] - b.z[0];
-  g.color(C.glassTint); g.box('glass', b.x[0] + (alongX ? 0 : 0.1), b.y[0], b.z[0] + (alongX ? 0.1 : 0), b.x[1] - (alongX ? 0 : 0.1), b.y[1], b.z[1] - (alongX ? 0.1 : 0));
+  // ujung kaca 0.01 di dalam kusen ujung (dulu muka ujung sebidang dengan kusen → kaca berkedip di atas kusen)
+  g.color(C.glassTint); g.box('glass', b.x[0] + (alongX ? 0.01 : 0.1), b.y[0], b.z[0] + (alongX ? 0.1 : 0.01), b.x[1] - (alongX ? 0.01 : 0.1), b.y[1], b.z[1] - (alongX ? 0.1 : 0.01));
   g.color(0x2a2f35);
   const a0 = alongX ? b.x[0] : b.z[0], a1 = alongX ? b.x[1] : b.z[1], n = Math.max(1, Math.round((a1 - a0) / 4));
   for (let i = 0; i <= n; i++) {
@@ -492,10 +497,12 @@ EMIT.x_glassS = (g, b) => {
   if (alongX) { g.box('metal', b.x[0], b.y[0], b.z[0], b.x[1], b.y[0] + 0.25, b.z[1]); g.box('metal', b.x[0], b.y[1] - 0.15, b.z[0], b.x[1], b.y[1], b.z[1]); }
   else { g.box('metal', b.x[0], b.y[0], b.z[0], b.x[1], b.y[0] + 0.25, b.z[1]); g.box('metal', b.x[0], b.y[1] - 0.15, b.z[0], b.x[1], b.y[1], b.z[1]); }
 };
-/** Tembok parit terowongan: beton + tutup kuning-hitam. */
+/** Tembok parit terowongan: beton + tutup kuning-hitam. Tutup menjorok 0.01 ke luar di keempat sisi & muka atas beton dilewati: dulu
+ *  sisi tutup (0.01 u terbawah) sebidang dengan sisi beton → z-fighting pita tipis di bibir tembok (QA MAP-03). */
 EMIT.x_parapet = (g, b) => {
-  g.color(0xb2ada3); solid(g, 'conc', b, { sub: 3 });
-  g.color(0xffffff); g.box('hazard', b.x[0], b.y[1] - 0.01, b.z[0], b.x[1], b.y[1] + 0.01, b.z[1], { skip: { ny: true }, uvScale: 1 });
+  g.color(0xb2ada3); solid(g, 'conc', b, { sub: 3, skip: { py: true } });
+  g.color(0xffffff);
+  g.box('hazard', b.x[0] - 0.01, b.y[1] - 0.01, b.z[0] - 0.01, b.x[1] + 0.01, b.y[1] + 0.01, b.z[1] + 0.01, { uvScale: 1 });
 };
 /** Matras pendaratan drop: garis hazard. */
 EMIT.x_mat = (g, b) => { g.color(0xffffff); g.box('hazard', b.x[0], b.y[0], b.z[0], b.x[1], b.y[1], b.z[1], { skip: { ny: true } }); };
@@ -586,14 +593,18 @@ function emitVtol(g: Geo) {
   g.box('vtol', -7, 5.5, -3.6, 16, 6, 7.6, { sub: 3 });
   // garis panel & jendela bulat kecil (di atas pinggang), pintu samping berbingkai hazard
   g.color(dark);
-  for (const z of [-3.6, 7.6]) for (const x of [-4, 2, 8, 13]) faceQuad(g, 'metal', z < 0 ? 's' : 'n', z, x - 0.04, x + 0.04, 0.3, 5.5, 0.02);
+  // garis panel; x 2 di sisi Utara = di tengah pintu samping (dulu garis gelap tegak melayang di lubang pintu) → dilewati
+  // lapis hiasan sisi (jarak antarlapis ≥ 0.01, dulu garis panel & sponson sama-sama 0.02 → z-fighting): sponson 0.02, garis panel 0.03,
+  // pita kuning 0.04, stensil & bingkai pintu 0.05
+  for (const z of [-3.6, 7.6]) for (const x of [-4, 2, 8, 13]) if (z < 0 || x < -2 || x > 4) faceQuad(g, 'metal', z < 0 ? 's' : 'n', z, x - 0.04, x + 0.04, 0.3, 5.5, 0.03);
   g.color(0x1c2630);
   for (const x of [-5, 0.5, 7, 11.5]) {
     faceQuad(g, 'glass', 's', -3.6, x - 0.5, x + 0.5, 3.4, 4.3, 0.025);
     if (x < -2 || x > 4) faceQuad(g, 'glass', 'n', 7.6, x - 0.5, x + 0.5, 3.4, 4.3, 0.025);
   }
   g.color(0xffffff);
-  for (const x of [-2, 4]) { faceQuad(g, 'hazard', 'n', 7.6, x - 0.2, x + 0.2, 0.3, 5.5, 0.03, 1); }
+  // bingkai pintu hazard di muka dinding samping kusen (dulu ±0.2 menjorok ke lubang pintu: strip melayang tanpa dinding di belakangnya)
+  for (const [a0, a1] of [[-2.4, -2], [4, 4.4]] as const) faceQuad(g, 'hazard', 'n', 7.6, a0, a1, 0.3, 5.5, 0.05, 1);
   // interior: kursi lipat merah di kedua dinding, jaring kargo, lampu merah redup
   for (const z of [-2.8, 6.8]) for (let x = -5.5; x < 15; x += 1.6) {
     if (z > 0 && x > -3 && x < 9) continue;
@@ -625,7 +636,8 @@ function emitVtol(g: Geo) {
   g.color(0x5d6670); quadO(g, 'metal', [-6.97, 0.3, 0.8], [-6.97, 4.6, 0.8], [-6.97, 4.6, 3.2], [-6.97, 0.3, 3.2], [1, 0, 0]);
   g.color(0x141c24); quadO(g, 'metal', [-6.95, 3.1, 1.45], [-6.95, 4.0, 1.45], [-6.95, 4.0, 2.55], [-6.95, 3.1, 2.55], [1, 0, 0]);
   g.color(0xffffff);
-  for (const z of [0.6, 3.2]) quadO(g, 'hazard', [-6.96, 0.3, z], [-6.96, 4.8, z], [-6.96, 4.8, z + 0.2], [-6.96, 0.3, z + 0.2], [1, 0, 0]);
+  // tiang bingkai berhenti di bawah palang atas (dulu tumpang di sudut: UV pita beda → kedip tekstur)
+  for (const z of [0.6, 3.2]) quadO(g, 'hazard', [-6.96, 0.3, z], [-6.96, 4.6, z], [-6.96, 4.6, z + 0.2], [-6.96, 0.3, z + 0.2], [1, 0, 0]);
   quadO(g, 'hazard', [-6.96, 4.6, 0.6], [-6.96, 4.8, 0.6], [-6.96, 4.8, 3.4], [-6.96, 4.6, 3.4], [1, 0, 0]);
   // kaca kokpit: sedikit di luar muka atas & sisi penampang 1→2 bagian atas
   const lerp = (p: V3, q: V3, t: number): V3 => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t];
@@ -655,14 +667,18 @@ function emitVtol(g: Geo) {
   // pita kuning & sponson roda gelap di sisi bawah, badan bawah gelap
   for (const z of [-3.6, 7.6]) {
     const side: Side = z < 0 ? 's' : 'n';
-    g.color(0x4a5059); faceQuad(g, 'vtol', side, z, -7, 16, 0.3, 1.7, 0.02, 1);
+    // sisi Utara dipotong di pintu samping (D2 x −2…4): dulu panel gelap 0.3…1.7 menutupi lubang pintu dari luar (tanpa collider)
+    g.color(0x4a5059);
+    if (side === 's') faceQuad(g, 'vtol', side, z, -7, 16, 0.3, 1.7, 0.02, 1);
+    else { faceQuad(g, 'vtol', side, z, -7, -2, 0.3, 1.7, 0.02, 1); faceQuad(g, 'vtol', side, z, 4, 16, 0.3, 1.7, 0.02, 1); }
     g.color(C.yellow, 0.9);
-    if (side === 's') faceQuad(g, 'paint', side, z, -7, 16, 1.7, 1.95, 0.025);
-    else { faceQuad(g, 'paint', side, z, -7, -2, 1.7, 1.95, 0.025); faceQuad(g, 'paint', side, z, 4, 16, 1.7, 1.95, 0.025); }
+    if (side === 's') faceQuad(g, 'paint', side, z, -7, 16, 1.7, 1.95, 0.04);
+    else { faceQuad(g, 'paint', side, z, -7, -2, 1.7, 1.95, 0.04); faceQuad(g, 'paint', side, z, 4, 16, 1.7, 1.95, 0.04); }
   }
   // sayap tinggi (balok VT_WING) dengan tepi meruncing di dalam tapak
   g.color(0xa2abb7); g.box('vtol', -2, 6, -15, 7, 6.8, 19, { sub: 3 });
-  g.color(0x6a717c); g.box('metal', -2.05, 6.0, -15, -1.6, 6.8, 19);                  // tepi depan sayap
+  // tepi depan sayap: 0.01 di luar muka bawah/atas/ujung sayap (dulu sebidang → z-fighting metal ↔ vtol di bawah sayap, zona A; QA MAP-03)
+  g.color(0x6a717c); g.box('metal', -2.05, 5.99, -15.01, -1.6, 6.81, 19.01);
   g.color(0x5a616c); g.box('vtol', 5.4, 6.05, -14, 7.05, 6.5, -4); g.box('vtol', 5.4, 6.05, 8, 7.05, 6.5, 18);   // flap
   g.color(dark); for (const z of [-10, -4, 10, 14]) g.box('metal', -2, 6.79, z - 0.05, 7, 6.82, z + 0.05);
   // nacelle (hull oktagon) + kubah rotor + lampu ujung
@@ -679,9 +695,10 @@ function emitVtol(g: Geo) {
   g.color(0xff2a2a, 2.2); g.boxC('glow', 16.9, 9.8, 2, 0.12, 0.2, 0.2);
   // roda pendarat (di dalam tapak lambung, sisi luar bawah)
   g.color(0x141516);
-  for (const x of [-4, 10]) for (const z of [-3.6, 7.1]) g.box('paint', x - 0.6, 0, z, x + 0.6, 0.3, z + 0.5);
+  // menonjol 0.03 dari sisi lambung (dulu muka luar sebidang dengan sisi lantai kabin → z-fighting)
+  for (const x of [-4, 10]) for (const z of [-3.63, 7.13]) g.box('paint', x - 0.6, 0, z, x + 0.6, 0.3, z + 0.5);
   // stensil "A-01" di badan
-  signQuad(g, 's', -3.6, 7.5, 12.5, 4.4, 5.2, SIGN_UV.stencilA, 0.04, 0.85);
+  signQuad(g, 's', -3.6, 7.5, 12.5, 4.4, 5.2, SIGN_UV.stencilA, 0.05, 0.85);
 }
 
 // ───────────────────────── menara, skybridge: lampu langit-langit, radar, antena, papan
@@ -721,16 +738,17 @@ function emitTowerExtras(g: Geo) {
 // ───────────────────────── tangga & pagar miring
 function emitStairs(g: Geo) {
   for (const s of AP_D2_STAIRS) {
-    const tunnel = s.id.startsWith('R_T'), vtol = s.id === 'R_VT';
+    const tunnel = s.id.startsWith('R_T'), vtol = s.id === 'R_VT' || s.id === 'R_VD';
     const along = s.top - s.foot, rise = s.y1 - s.y0, [c0, c1] = s.cross;
-    if (vtol) {           // ramp kargo: pelat baja + garis hazard
+    if (vtol) {           // ramp kargo & baji ambang pintu samping: pelat baja + garis hazard (sumbu naik X atau Z D2)
       g.color(0x5a626c);
-      const P = (a: number, y: number, c: number): V3 => [a, y, c];
+      const P = (a: number, y: number, c: number): V3 => (s.axis === 'x' ? [a, y, c] : [c, y, a]);
       quadO(g, 'vtol', P(s.foot, s.y0 + 0.01, c0), P(s.foot, s.y0 + 0.01, c1), P(s.top, s.y1 + 0.01, c1), P(s.top, s.y1 + 0.01, c0), [0, 1, 0]);
       // sisi baji ramp (dulu tidak ada: dari samping tampak celah 0…0.3 u di bawah tepi ramp, padahal collider prisma padat)
       g.color(0x3e454e);
-      for (const [c, sgn] of [[c0, -1], [c1, 1]] as const) triO(g, 'vtol', P(s.foot, s.y0, c), P(s.top, s.y0, c), P(s.top, s.y1 + 0.01, c), [0, 0, sgn]);
-      g.color(0x5a626c);
+      for (const [c, sgn] of [[c0, -1], [c1, 1]] as const) {
+        triO(g, 'vtol', P(s.foot, s.y0, c), P(s.top, s.y0, c), P(s.top, s.y1 + 0.01, c), s.axis === 'x' ? [0, 0, sgn] : [sgn, 0, 0]);
+      }
       g.color(0xffffff);
       for (const c of [c0 + 0.3, c1 - 0.7]) quadO(g, 'hazard', P(s.foot, 0.03, c), P(s.foot, 0.03, c + 0.4), P(s.top, s.y1 + 0.03, c + 0.4), P(s.top, s.y1 + 0.03, c), [0, 1, 0]);
       continue;
@@ -751,8 +769,9 @@ function emitStairs(g: Geo) {
       if (s.axis === 'z') g.box('deck', c0, s.y0, Math.min(a, c), c1, yTop, Math.max(a, c), { skip: { ny: true } });
       else g.box('deck', Math.min(a, c), s.y0, c0, Math.max(a, c), yTop, c1, { skip: { ny: true } });
       g.color(C.yellow, 0.95);
-      if (s.axis === 'z') g.box('paint', c0, yTop - 0.02, Math.min(a, c) + (along > 0 ? run - 0.12 : 0), c1, yTop + 0.005, Math.min(a, c) + (along > 0 ? run : 0.12), { skip: { ny: true } });
-      else g.box('paint', Math.min(a, c) + (along > 0 ? run - 0.12 : 0), yTop - 0.02, c0, Math.min(a, c) + (along > 0 ? run : 0.12), yTop + 0.005, c1, { skip: { ny: true } });
+      // pita kuning: 0.012 di atas anak tangga & 0.01 di dalam sisinya (dulu +0.005 & sisi sebidang → z-fighting pita ↔ anak tangga)
+      if (s.axis === 'z') g.box('paint', c0 + 0.01, yTop - 0.02, Math.min(a, c) + (along > 0 ? run - 0.12 : 0), c1 - 0.01, yTop + 0.012, Math.min(a, c) + (along > 0 ? run : 0.12), { skip: { ny: true } });
+      else g.box('paint', Math.min(a, c) + (along > 0 ? run - 0.12 : 0), yTop - 0.02, c0 + 0.01, Math.min(a, c) + (along > 0 ? run : 0.12), yTop + 0.012, c1 - 0.01, { skip: { ny: true } });
     }
   }
   // pagar miring (collider tipis = rel ini) + tiang ke ramp

@@ -205,12 +205,14 @@ export function mvColShape(b: Box): { boxes: { tag: string; k?: number; min: [nu
     const P = (tag: string, l0: number, ya: number, t0: number, l1: number, yb: number, t1: number, k?: number) => (alongX
       ? { tag, k, min: [l0, ya, t0] as [number, number, number], max: [l1, yb, t1] as [number, number, number] }
       : { tag, k, min: [t0, ya, l0] as [number, number, number], max: [t1, yb, l1] as [number, number, number] });
-    const boxes = [P('core', L0, y0, T0 + 0.15, L1, y1, T1 - 0.15)];
-    for (let l = L0; l < L1 - 0.1; l += 2.2) boxes.push(P('post', l, y0, T0, Math.min(L1, l + 0.3), y1, T1));
+    // lapis tanpa muka sebidang (QA 2026-12-02: papan & tiang/inti sebidang → z-fighting kayu ↔ kayu): papan paling luar (muka T0 / T1),
+    // tiang 0.01 di belakangnya, inti 0.02 di dalam ujung & 0.04 di bawah puncak; papan teratas berhenti 0.02 di bawah puncak tiang
+    const boxes = [P('core', L0 + 0.02, y0, T0 + 0.15, L1 - 0.02, y1 - 0.04, T1 - 0.15)];
+    for (let l = L0; l < L1 - 0.1; l += 2.2) boxes.push(P('post', l, y0, T0 + 0.01, Math.min(L1, l + 0.3), y1, T1 - 0.01));
     let k = 0;
     for (let y = y0 + 0.2; y < y1 - 0.1; y += 0.55, k++) {
       const side = k % 2 === 0 ? T0 : tm + 0.05;
-      boxes.push(P('plank', L0 - 0.05, y, side, L1 + 0.05, Math.min(y1, y + 0.42), side + (tm - T0) - 0.05, k));
+      boxes.push(P('plank', L0 - 0.05, y, side, L1 + 0.05, Math.min(y1 - 0.02, y + 0.42), side + (tm - T0) - 0.05, k));
     }
     return { boxes, hulls: [] };
   }
@@ -393,9 +395,11 @@ export function mvSkylightParts(s: { x: number; z: number; size: number }): { ta
   const h = s.size / 2, x0 = s.x - h, x1 = s.x + h, z0 = s.z - h, z1 = s.z + h, { y0, glass, y1 } = MV_CEIL;
   const P = (tag: 'frame' | 'bar' | 'well' | 'glass', ax: number, ay: number, az: number, bx: number, by: number, bz: number) =>
     ({ tag, min: [ax, ay, az] as V3m, max: [bx, by, bz] as V3m });
+  // bingkai menjorok 0.01 ke dalam lubang: muka dalamnya dulu tepat di tepi lubang = sebidang dengan dinding yang berbatasan (skylight
+  // West Long z 26…34 ↔ massa RS_TOP z = 34) → z-fighting emas ↔ plester di bawah plafon (QA 2026-12-02)
   const out = [
-    P('frame', x0, y0 - 0.25, z0 - 0.3, x1, y0, z0), P('frame', x0, y0 - 0.25, z1, x1, y0, z1 + 0.3),
-    P('frame', x0 - 0.3, y0 - 0.25, z0 - 0.3, x0, y0, z1 + 0.3), P('frame', x1, y0 - 0.25, z0 - 0.3, x1 + 0.3, y0, z1 + 0.3),
+    P('frame', x0, y0 - 0.25, z0 - 0.3, x1, y0, z0 + 0.01), P('frame', x0, y0 - 0.25, z1 - 0.01, x1, y0, z1 + 0.3),
+    P('frame', x0 - 0.3, y0 - 0.25, z0 - 0.3, x0 + 0.01, y0, z1 + 0.3), P('frame', x1 - 0.01, y0 - 0.25, z0 - 0.3, x1 + 0.3, y0, z1 + 0.3),
   ];
   for (const t of [1 / 3, 2 / 3]) {
     out.push(P('bar', x0 + s.size * t - 0.06, y0 + 0.3, z0, x0 + s.size * t + 0.06, glass, z1));

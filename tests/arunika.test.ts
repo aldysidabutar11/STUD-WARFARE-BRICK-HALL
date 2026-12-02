@@ -10,7 +10,7 @@ import {
   arColShape, arZoneName, treeTrunk,
 } from '../src/world/maps/arunika/layout';
 import { emitArchitecture } from '../src/world/maps/arunika/visual/emit';
-import { emitGround } from '../src/world/maps/arunika/visual/nature';
+import { emitCliffs, emitGround } from '../src/world/maps/arunika/visual/nature';
 import * as THREE from 'three';
 import { Geo } from '../src/world/maps/steelyard/visual/geo';
 import { emitTrees } from '../src/world/maps/arunika/visual/nature';
@@ -19,6 +19,8 @@ import { AR_LANES, AR_NAV } from '../src/world/maps/arunika/nav';
 import { arunikaColliders } from '../src/world/maps/arunika/colliders';
 import { removeColliders } from '../src/world/maps/shared';
 import { XCFG } from '../src/config/extraConfig';
+import { PlayerController, type MoveIntent } from '../src/entities/PlayerController';
+import { zFights, zfText } from './geoCheck';
 
 const LEVELS = [0, 1.5, 3];
 /** Penghalang badan karakter di lantai `lvl` (pita 0.6–4.9 di atas lantai), tanpa lantai/pelat di bawahnya. */
@@ -128,9 +130,45 @@ describe('Candi Arunika — tangga, kolam & pijakan', () => {
     }
   });
   it('pembatas sungai: grup BARRIER (garis pandang & peluru tembus, karakter tertahan)', () => {
-    expect(AR_BARRIERS.length).toBe(1);
+    expect(AR_BARRIERS.length).toBe(6);                            // sungai + 5 tebing batas
     expect(physics.losBlocked(0, 4, 74, 0, 4, 90)).toBe(false);   // tembus ke sungai di atas tanggul
     expect(AR_BOXES.find(b => b.id === 'OUT_N_LOW')!.max[1]).toBe(1.2);
+  });
+  // QA 2026-12-02 (MAPGERAK-01, pertahanan berlapis): puncak tebing batas terbuka → pemain yang memanjat (atap gua → tebing Timur) berdiri
+  // di tebing (Y 14), melompat keluar map (x 67.7) & jatuh mati; blok tebing sudut wihara (Y 12) bisa dipakai mengintip ruang spawn Biru.
+  it('tebing batas: kapsul pemain ASLI di samping puncak tebing tidak bisa naik ke puncaknya / keluar map; pembatas tak menahan peluru', () => {
+    const cliffs = ['OUT_W', 'OUT_E', 'OUT_S', 'BLK_SW', 'BLK_SE'].map(id => AR_BOXES.find(b => b.id === id)!);
+    // [titik awal di udara sejajar puncak (di dalam area main), arah dorong (x, z)]
+    const CASES: { id: string; at: [number, number, number]; dir: [number, number] }[] = [
+      { id: 'OUT_E', at: [58.9, 14.3, 40], dir: [1, 0] }, { id: 'OUT_E', at: [58.9, 14.3, 26.5], dir: [1, 0] },
+      { id: 'OUT_W', at: [-58.9, 14.3, 40], dir: [-1, 0] }, { id: 'OUT_W', at: [-58.9, 14.3, -20], dir: [-1, 0] },
+      { id: 'OUT_S', at: [20, 14.3, -78.9], dir: [0, -1] }, { id: 'OUT_S', at: [-20, 14.3, -78.9], dir: [0, -1] },
+      { id: 'BLK_SW', at: [-38.9, 12.3, -72], dir: [-1, 0] }, { id: 'BLK_SW', at: [-50, 12.3, -62.9], dir: [0, -1] },
+      { id: 'BLK_SE', at: [38.9, 12.3, -72], dir: [1, 0] }, { id: 'BLK_SE', at: [50, 12.3, -62.9], dir: [0, -1] },
+    ];
+    const bad: string[] = [];
+    const c = new PlayerController(991, 0, 20, 0);
+    c.quiet = true;
+    for (const k of CASES) {
+      c.teleport(...k.at);
+      const it: MoveIntent = { ix: 0, iz: 1, yaw: Math.atan2(-k.dir[0], -k.dir[1]), jump: false, sprint: true, crouch: false, ads: false,
+        cooking: false, wantFire: false, speedMult: 1 };
+      for (let i = 0; i < 150; i++) {
+        it.jump = i % 30 === 0;
+        c.fixedUpdate(1 / 60, it, false); c.syncCollider();
+        const on = cliffs.find(b => c.pos.x > b.min[0] && c.pos.x < b.max[0] && c.pos.z > b.min[2] && c.pos.z < b.max[2] && c.pos.y > b.max[1] - 0.3);
+        const out = c.pos.x < AR_BOUNDS.x[0] - 0.01 || c.pos.x > AR_BOUNDS.x[1] + 0.01 || c.pos.z < AR_BOUNDS.z[0] - 0.01;
+        if (on || out) { bad.push(`${k.id} dari ${k.at}: ${on ? `di puncak ${on.id}` : 'keluar batas'} (${r2(c.pos.x)}, ${r2(c.pos.y)}, ${r2(c.pos.z)})`); break; }
+      }
+    }
+    c.dispose();
+    expect(bad).toEqual([]);
+    // pembatas = grup BARRIER: garis pandang & peluru (QUERY.LOS) tembus di atas puncak tebing
+    for (const b of cliffs) {
+      const cx = (b.min[0] + b.max[0]) / 2, cz = (b.min[2] + b.max[2]) / 2, y = b.max[1] + 3;
+      expect(physics.raycast({ x: cx, y: y + 10, z: cz }, { x: 0, y: -1, z: 0 }, 10.5, QUERY.LOS), b.id).toBe(-1);
+      expect(physics.losBlocked(cx, y, cz - 6, cx, y, cz + 6), b.id).toBe(false);
+    }
   });
 });
 
@@ -305,6 +343,21 @@ describe('Candi Arunika — area, permukaan, latihan', () => {
   });
 });
 
+// QA 2026-12-02 (MAP-05, render GPU dari posisi pemain): z-fighting di puncak pot tanaman (tanah sebidang dengan bibir batu), pintu semu
+// candi (ceruk gelap 0.002 u di depan bingkai → berkedip dari 30–65 u) & tumpukan peti pasar (tiang sudut sebidang dengan bingkai).
+describe('Candi Arunika — tanpa z-fighting di pot, candi/cetiya & tumpukan peti', () => {
+  it('muka sebidang (jarak < 0.008 u, searah) beda bucket/warna/UV yang terlihat: 0 di semua balok pot, candi, cetiya & peti', () => {
+    const g = new Geo();
+    emitArchitecture(g, AR_BOXES);
+    const pr = physics.newPointProj();
+    const free = (x: number, y: number, z: number) => !(physics.projectPointInto({ x, y, z }, QUERY.LOS, undefined, pr) && pr.isInside);
+    const boxes = AR_BOXES.filter(b => ['a_planter', 'a_temple', 'a_shrine', 'a_crate'].includes(b.style));
+    expect(boxes.length).toBeGreaterThan(20);
+    const zf = zFights(g, { boxes, free, pad: 0.3 });
+    expect(zfText(zf)).toEqual([]);
+  }, 60000);
+});
+
 describe('Candi Arunika — pohon: collider = batang visual', () => {
   // laporan pengguna 2026-12-01 (Pasar Desa): menembak di samping batang beringin tertahan "lapisan bening" — dulu collider = kotak penuh
   // tapak (beringin 3–6 u, kamboja 1.2 × 8) padahal batang visual jauh lebih ramping
@@ -456,6 +509,40 @@ describe('Candi Arunika — properti: collider = visual (sinar muka depan vs Rap
     expect(n).toBeGreaterThan(5000);
     expect(bad.slice(0, 10)).toEqual([]);
   }, 120000);
+  // QA 2026-12-02 (MAP-13): muka tebing OUT_S berakhir & muka blok BLK_SW/SE mulai di sudut; keduanya dipahat MASUK 0.9–1.1 u tanpa
+  // menyempit di ujung → baji sudut tanpa visual (dari spawn Biru langit terlihat lewat sudut). Pahatan kini → 0 di ujung muka.
+  it('sudut tebing (OUT_S × BLK_SW/SE & sudut luar blok): tidak bolong — permukaan terlihat ≤ dalamnya pahatan (1.1 u) di belakang collider', () => {
+    const g = new Geo(), out: number[] = [];
+    emitCliffs(g, AR_BOXES);
+    for (const k of g.keys()) {
+      if (k !== 'rock' && k !== 'ground') continue;
+      const geo = g.geometry(k)!, pos = geo.attributes.position, idx = geo.index!;
+      for (let t = 0; t < idx.count; t++) { const i = idx.getX(t); out.push(pos.getX(i), pos.getY(i), pos.getZ(i)); }
+    }
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(out, 3));
+    LOCAL = new THREE.Mesh(geo, mat); LOCAL.updateMatrixWorld(true);
+    // [sudut (x, z), arah muka A sepanjang dari sudut, arah muka B] — sinar dari area main menuju titik di muka A / B dekat sudut
+    const CORNERS: { at: [number, number]; ua: [number, number]; ub: [number, number] }[] = [
+      { at: [-40, -80], ua: [1, 0], ub: [0, 1] }, { at: [40, -80], ua: [-1, 0], ub: [0, 1] },     // cekung OUT_S × BLK_SW / BLK_SE
+      { at: [-40, -64], ua: [0, -1], ub: [-1, 0] }, { at: [40, -64], ua: [0, -1], ub: [1, 0] },   // cembung blok SW / SE
+    ];
+    const bad: string[] = [];
+    let n = 0;
+    for (const c of CORNERS) for (const y of [1.5, 3, 5, 7, 9, 10.5]) for (const [u, w] of [[c.ua, c.ub], [c.ub, c.ua]]) for (const s of [0.1, 0.3, 0.6, 0.9]) {
+      // titik T di bidang muka A (s u dari sudut sepanjang u); normal muka A: cekung = arah muka lain (w), cembung = −w. Sinar 45° dari
+      // area main menyerempet sudut lalu kena T: cekung d = −n − u (menuju sudut), cembung d = −n + u (lewat di luar rusuk sudut)
+      const convex = c.at[1] === -64, nA = convex ? [-w[0], -w[1]] : [w[0], w[1]], k = convex ? 1 : -1;
+      const tx = c.at[0] + u[0] * s, tz = c.at[1] + u[1] * s;
+      const d = new THREE.Vector3(-nA[0] + k * u[0], 0, -nA[1] + k * u[1]).normalize();
+      const o = new THREE.Vector3(tx - d.x * 4, y, tz - d.z * 4);
+      const r = pair(o, d, 12);
+      if (Math.abs(r.col - 4) > 0.05) continue;                        // benda lain di depan (tembok spawn di sudut luar blok)
+      n++;
+      if (!Number.isFinite(r.vis) || (r.vis - r.col) * r.cos > 1.25) bad.push(`sudut ${c.at} y${y} s${s}: collider ${r.col.toFixed(2)} visual ${r.vis.toFixed(2)}`);
+    }
+    expect(n).toBeGreaterThan(100);
+    expect(bad.slice(0, 10)).toEqual([]);
+  }, 60000);
   it('tanah tergambar di sudut tapak pohon & batu (dulu petak di bawah balok besar dilewati → lubang ke bawah tanah)', () => {
     for (const b of AR_BOXES.filter(q => (q.style === 'a_trunk' || q.style === 'a_rock') && q.min[1] < 0.01)) {
       LOCAL = localMesh(b, 3);

@@ -325,6 +325,10 @@ export const AP_D2_STAIRS: D2Stair[] = [
   { id: 'R_SKE', axis: 'z', cross: [8, 16], foot: 22, top: 40, y0: 0, y1: 6 },
   // ramp kargo VTOL (masuk mulus ke kabin Y 0.3)
   { id: 'R_VT', axis: 'x', cross: [-2.4, 6.4], foot: 23, top: 16, y0: 0, y1: 0.3 },
+  // baji ambang pintu samping Utara kabin VTOL (0.3 u dalam 1.2 u = 14°). QA 2026-12-02: dulu ambang 0.3 tegak di bawah atap 5.5 tak
+  // bisa dilangkahi — autostep Rapier butuh ruang kepala kapsul 5.0 + langkah 0.6 > 5.5, dan tepi 0.3 = lereng ±50° (> 45°) → pemain
+  // berhenti di depan pintu, bot macet 1–5 s lalu melompat. Lantai kabin tetap 0.3 (test vector tanam dokumen (2, 0.3, 1) × 2).
+  { id: 'R_VD', axis: 'z', cross: [-2, 4], foot: 8.8, top: 7.6, y0: 0, y1: 0.3 },
 ];
 function stairToGame(s: D2Stair): Stair {
   if (s.axis === 'x') {

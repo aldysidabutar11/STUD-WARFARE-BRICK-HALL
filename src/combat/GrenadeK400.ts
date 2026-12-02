@@ -11,7 +11,7 @@ import { bus, type SurfaceMaterial } from '../core/EventBus';
 import { ctx } from '../game/ctx';
 import type { Entity } from '../entities/Entity';
 import { currentMap, type MapDef } from '../world/maps/registry';
-import { returnSlot, type Slot } from './Slots';
+import { isThrowable, returnSlot, type Slot } from './Slots';
 import type { WeaponSystem } from './WeaponSystem';
 import { equipTimeOf } from './weaponStats';
 import { MELEES } from '../config/weaponsExtra';
@@ -21,7 +21,10 @@ import { combineFlash, flashExposure, flashStrength, ownerFlash, type FlashExpos
 import { throwLaunch, type LaunchIn } from './throwArc';
 
 const GR = CFG.grenade, FL = XCFG.flash;
-const EARLY_GROUPS = ((G.GRENADE << 16) | (G.STATIC | G.PROP)) >>> 0; // 0.15 s pertama: abaikan kapsul pelempar
+/** 0.15 s pertama: abaikan kapsul pelempar (tanpa CHAR) — selain itu sama dengan GROUPS.GRENADE & garis lintasan (throwArc
+ *  ARC_GROUPS): dunia, benda lepas, DAN pembatas BARRIER. Dulu tanpa BARRIER → lemparan dari ≤ 1.3 u di depan dinding pembatas
+ *  keliling / balok pagar menembusnya (keluar map) padahal garis lintasan menunjukkan memantul (QA 2026-12-02, SEN-06). */
+export const EARLY_GROUPS = ((G.GRENADE << 16) | (G.STATIC | G.PROP | G.BARRIER)) >>> 0;
 
 interface Live { body: RAPIER.RigidBody; collider: RAPIER.Collider; mesh: THREE.Group; fuse: number; owner: number; prev: THREE.Vector3; early: number;
   lerp: BodyLerp; id: number; kind: NadeKind }
@@ -147,16 +150,20 @@ export class GrenadeManager {
     for (const [id, n] of this.net) if (!alive.has(id)) { n.mesh.visible = false; this.net.delete(id); }
   }
 
-  /** State machine per entitas (pemain: input mouse; bot: input virtual yang sama). Jenis dipilih saat mengangkat (3 / 4). */
+  /** State machine per entitas (pemain: input mouse; bot: input virtual yang sama). Jenis dipilih saat mengangkat (4 / 5).
+   *  Tombol slot di sekitar granat (QA 2026-12-02, SEN-08): 4/5 saat reload = ganti senjata (GDD §5.1: reload batal sebelum komit,
+   *  sesudah komit amunisi sudah masuk — switchTo); 1/2/3 saat granat masih diangkat membatalkan angkat; tombol saat tangan kosong
+   *  sesudah lempar (THROWN) diingat & dipakai saat kembali; 4 ↔ 5 tidak menimpa slot asal. Tetap terkunci saat COOKING (GDD §8). */
   handle(e: Entity, inp: GrenadeInput, dt: number) {
     const w = e.weapon;
     const want = inp.equip ? kindOfSlot(inp.equip) : null;
     switch (e.grenadeState) {
       case 'NONE':
-        if (want && stockOf(e, want) >= 1 && !w.reloading) this.equip(e, want);
+        if (want && stockOf(e, want) >= 1) this.equip(e, want);
         break;
       case 'EQUIP':
-        if (want && want !== e.nadeKind && stockOf(e, want) >= 1) { this.equip(e, want); break; }   // 3 ↔ 4 saat mengangkat
+        if (inp.toSlot) { e.grenadeState = 'NONE'; w.switchTo(inp.toSlot, equipTimeFor(inp.toSlot, w)); break; }   // batal angkat
+        if (want && want !== e.nadeKind && stockOf(e, want) >= 1) { this.equip(e, want); break; }   // 4 ↔ 5 saat mengangkat
         e.grenadeT -= dt;
         if (e.grenadeT <= 0) e.grenadeState = 'READY';
         break;
@@ -177,21 +184,37 @@ export class GrenadeManager {
         } else if ((e.throwOver && inp.lRelease) || (!e.throwOver && inp.rRelease) || (e.throwOver ? !inp.lHeld : !inp.rHeld)) {
           this.throw(e, e.throwOver, fuseOf(e.nadeKind) - e.cookT);
           this.spend(e);
-          e.grenadeState = 'THROWN'; e.grenadeT = CFG.combat.equipAfterThrow; e.throwAnimT = 0;
+          e.grenadeState = 'THROWN'; e.grenadeT = CFG.combat.equipAfterThrow; e.throwAnimT = 0; e.nadeNext = null;
           e.protectT = 0;
         }
         break;
       case 'THROWN':
+        // tombol slot selama tangan kosong (0.40 s sesudah lempar) diingat → dipakai saat kembali (dulu diabaikan: selalu ke slot
+        // sebelum granat). Benda lempar lain (4 / 5) diangkat bila stoknya masih ada.
+        if (inp.toSlot) e.nadeNext = inp.toSlot;
+        else if (inp.equip) e.nadeNext = inp.equip;
         e.grenadeT -= dt;
-        if (e.grenadeT <= 0) { e.grenadeState = 'NONE'; w.switchTo(returnSlot(w.prevSlot, w.hasPrimary), 0.0001); }
+        if (e.grenadeT <= 0) {
+          e.grenadeState = 'NONE';
+          const next = e.nadeNext;
+          e.nadeNext = null;
+          if (next && isThrowable(next)) {
+            if (stockOf(e, kindOfSlot(next)) >= 1) { this.equip(e, kindOfSlot(next)); break; }
+          } else if (next && (next !== 'ar' || w.hasPrimary)) { w.switchTo(next, 0.0001); break; }
+          w.switchTo(returnSlot(w.prevSlot, w.hasPrimary), 0.0001);
+        }
         break;
     }
     if (e.throwAnimT >= 0) { e.throwAnimT += dt; if (e.throwAnimT > 0.5) e.throwAnimT = -1; }
   }
 
+  /** Angkat benda lempar k. Dari benda lempar lain (4 ↔ 5 saat mengangkat / siap / sesudah lempar) slot ASAL (senapan / pistol /
+   *  pisau) dipertahankan → kembali ke sana setelah lempar (dulu prevSlot tertimpa 'grenade' → pistol → 4 → 5 → lempar = senapan). */
   private equip(e: Entity, k: NadeKind) {
+    const w = e.weapon, fromNade = isThrowable(w.slot), origin = w.prevSlot;
     e.nadeKind = k; e.grenadeState = 'EQUIP'; e.grenadeT = GR.equipTime;
-    e.weapon.switchTo(slotOfKind(k), GR.equipTime);
+    w.switchTo(slotOfKind(k), GR.equipTime);
+    if (fromNade) w.prevSlot = origin;
   }
 
   private spend(e: Entity) { if (e.nadeKind === 'flash') e.flashes--; else e.grenades--; }
@@ -334,11 +357,12 @@ export class GrenadeManager {
   }
 
   /** Host & klien: kilatan, suara (event), dan efek silau untuk pemain di layar ini (dari posisi & arah KAMERA; pelempar × ownerMult
-   *  kecuali meledak di tangan). */
+   *  kecuali meledak di tangan). Pemain yang SUDAH MATI tidak silau: kameranya kamera kematian / killcam / menonton rekan, bukan
+   *  matanya (dulu layar putih 3 s + pulih 2 s saat menonton; QA 2026-12-02, SEN-10). Kilatan & suara tetap. */
   flashFx(c: THREE.Vector3, ownerId: number, inHand = false) {
     ctx.vfx.flashBurst(c);
     const p = ctx.player, cam = ctx.engine?.camera;
-    if (p && cam) {
+    if (p && p.alive && cam) {
       cam.getWorldDirection(_f);
       const e = cam.position;
       let s = flashStrength(e, _f, c, physics.losBlocked(e.x, e.y, e.z, c.x, c.y, c.z));

@@ -81,6 +81,26 @@ export function startKnife(e: Entity, stab: boolean): boolean {
 /** Batalkan serangan yang sedang berjalan (ganti senjata setelah titik kena). */
 export function cancelMelee(e: Entity) { e.meleeT = -1; e.meleeCd = 0; }
 
+/** Permintaan serangan jarak dekat dari tombol: 'f' = F (popor saat memegang senjata api / tebas saat memegang pisau), 'slash' = klik
+ *  kiri pisau, 'stab' = klik kanan pisau. */
+export type MeleeReq = 'f' | 'slash' | 'stab';
+
+/** Catat tepi tekan (klik / F). Dulu pisau hanya membaca status DITAHAN → klik cepat (tekan-lepas di antara dua frame, tap touchpad)
+ *  dan klik selama ayunan sebelumnya hilang (QA 2026-12-02, SEN-05; kelas yang sama dengan penyangga klik senjata api). */
+export function queueMelee(e: Entity, r: MeleeReq) { e.meleeQ = r; e.meleeQAt = ctx.time; e.meleeQSlot = e.weapon.slot; }
+
+/** Jalankan permintaan tersangga bila sudah boleh (≤ XCFG.weapons.pressBuffer s sejak ditekan, slot sama) — tepat SATU serangan per
+ *  permintaan. Kedaluwarsa / slot berganti → dibuang. Mengembalikan permintaan yang baru dimulai (null = tidak ada). Aturan sama
+ *  untuk pemain lokal & pemain remote di host (driveWeapons). */
+export function runMeleeQueue(e: Entity): MeleeReq | null {
+  const q = e.meleeQ;
+  if (!q) return null;
+  if (ctx.time - e.meleeQAt > XCFG.weapons.pressBuffer || e.weapon.slot !== e.meleeQSlot) { e.meleeQ = null; return null; }
+  if (!(q === 'f' ? startMelee(e) || startKnife(e, false) : startKnife(e, q === 'stab'))) return null;
+  e.meleeQ = null;
+  return q;
+}
+
 /** Per frame untuk entitas hidup: kena pada hitDelay, selesai pada duration, lalu jeda cooldown. */
 export function updateMelee(e: Entity, dt: number) {
   if (e.meleeCd > 0) e.meleeCd = Math.max(0, e.meleeCd - dt);

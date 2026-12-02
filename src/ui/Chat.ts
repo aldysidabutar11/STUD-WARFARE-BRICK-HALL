@@ -14,6 +14,21 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''):
   return e;
 };
 const scopeTag = (s: ChatScope) => (s === 'team' ? '[TIM]' : '[SEMUA]');
+/** Blur kotak ketik sesaat setelah dibuka diabaikan (ms): sisa event mouse/fokus dari ketukan yang membukanya (mode HP), bukan
+ *  pemain menutup chat. */
+const BLUR_GUARD_MS = 300;
+
+/**
+ * Baris menu pesan cepat diketuk (mode HP). Sentuhan: aksi di 'touchend' + preventDefault → browser TIDAK membuat event mouse/klik
+ * tiruan sesudahnya (laporan QA 2026-12-02: mousedown tiruan jatuh ke lapisan sentuh di bawah menu yang baru ditutup → kotak ketik
+ * blur → langsung tertutup lagi; "⌨ Ketik pesan tim…" tidak pernah bisa dipakai) dan fokus kotak ketik terjadi DI DALAM gestur
+ * sentuh (keyboard iPhone tampil). touchend yang tidak bisa dibatalkan = jari menggeser (browser sedang menggulir) → bukan ketukan,
+ * seperti pointercancel dulu. Mouse / pena: 'pointerup' seperti dulu.
+ */
+export function onTap(r: HTMLElement, fn: () => void) {
+  r.addEventListener('touchend', (e) => { if (!e.cancelable) return; e.preventDefault(); fn(); }, { passive: false });
+  r.addEventListener('pointerup', (e) => { if (e.pointerType === 'touch') return; e.preventDefault(); fn(); });
+}
 
 export class ChatUI {
   /** Kotak ketik HUD terbuka (Game: gerak & tembak berhenti, mouse-look tetap). */
@@ -35,6 +50,8 @@ export class ChatUI {
   private readonly quick = el('div', 'chat-quick');
   private scope: ChatScope = 'team';
   private quickT = 0;
+  /** performance.now() saat kotak ketik dibuka (pengaman blur, BLUR_GUARD_MS). */
+  private openedAt = -1e9;
   /** Panel chat menu (room / hasil / pause). */
   readonly panel = el('div', 'chat-panel');
   private readonly pLog = el('div', 'cp-log');
@@ -49,11 +66,11 @@ export class ChatUI {
     this.quick.style.display = 'none';
     const typeRow = el('div', 'cq-i cq-type m-only');
     typeRow.append(el('b', '', '⌨'), ' Ketik pesan tim…');
-    typeRow.addEventListener('pointerup', (e) => { e.preventDefault(); this.closeQuick(); this.onTypeRequest?.(); });
+    onTap(typeRow, () => { this.closeQuick(); this.onTypeRequest?.(); });
     this.quick.append(el('div', 'cq-h', 'PESAN CEPAT → TIM'),
       ...QUICK.map((q, i) => {
         const r = el('div', 'cq-i'); r.append(el('b', '', String(i + 1)), ' ', q.label);
-        r.addEventListener('pointerup', (e) => { e.preventDefault(); this.onQuick?.(i); });   // mode HP: diketuk
+        onTap(r, () => this.onQuick?.(i));   // mode HP: diketuk
         return r;
       }),
       typeRow, el('small', 'pc-only', 'Tekan 1–6 · H tutup'), el('small', 'm-only', 'Ketuk pesan · CHAT tutup'));
@@ -63,7 +80,12 @@ export class ChatUI {
       else if (e.key === 'Escape') { e.preventDefault(); this.close(true); }
       else if (e.key === 'Tab') { e.preventDefault(); this.setScope(this.scope === 'team' ? 'all' : 'team'); }
     });
-    this.input.addEventListener('blur', () => { if (this.typing) this.close(false); });   // pindah jendela / klik di luar
+    // pindah jendela / klik di luar = tutup; blur sesaat setelah dibuka (sisa ketukan pembukanya) = fokus dikembalikan
+    this.input.addEventListener('blur', () => {
+      if (!this.typing) return;
+      if (performance.now() - this.openedAt < BLUR_GUARD_MS) { setTimeout(() => { if (this.typing) this.input.focus({ preventScroll: true }); }, 0); return; }
+      this.close(false);
+    });
     // panel menu
     this.pIn.placeholder = 'Ketik pesan… (Enter kirim)';
     this.pIn.dataset.a = 'chatin';
@@ -121,6 +143,7 @@ export class ChatUI {
     this.input.value = '';
     this.bar.style.display = '';
     this.feed.classList.add('open');
+    this.openedAt = performance.now();
     this.input.focus({ preventScroll: true });
   }
 

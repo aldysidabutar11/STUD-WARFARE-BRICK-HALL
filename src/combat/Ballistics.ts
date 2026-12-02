@@ -150,8 +150,23 @@ export function shotRandom(e: Entity): () => number {
   return makeRng((ctx.net.seed ^ Math.imul(e.id + 1, 0x9e3779b1) ^ Math.imul(e.weapon.shotsFired + 1, 0x85ebca77)) >>> 0);
 }
 
+/**
+ * Klien online: bidikan tembakan PERTAMA pemain lokal sejak perintah terakhir, SEBELUM recoil tembakan itu → yaw/pitch perintah
+ * berikutnya + tag nomor tembakan `n` (NetMatch.ClientRep.command, protocol.shotTagBits). Dulu perintah membawa bidikan SESUDAH
+ * recoil (tembakan keluar di update frame N, perintah baru dibuat di fixedUpdate frame berikutnya) → host menembak satu hentakan
+ * lebih tinggi: hitmarker di klien, host meleset (M416 25 u headshot 18 prediksi → 1 terkonfirmasi).
+ */
+export const shotAim = { set: false, yaw: 0, pitch: 0, n: 0 };
+
+/** Catat bidikan tembakan pemain lokal klien (dipanggil di awal fireOne, sebelum recoil; shotsFired sudah dinaikkan). */
+export function noteShotAim(e: Entity) {
+  if (shotAim.set || !e.isPlayer || ctx.net.role !== 'client') return;
+  shotAim.set = true; shotAim.yaw = e.yaw; shotAim.pitch = e.pitch; shotAim.n = e.weapon.shotsFired;
+}
+
 /** Satu tembakan: spread → raycast → damage → recoil → event 'shot' + VFX. Shotgun: semua pellet dalam satu panggilan. */
 export function fireOne(e: Entity) {
+  noteShotAim(e);
   const w = e.weapon, rig = ctx.camRig, def = w.def;
   const moving = e.ctrl.speedH > S.movingSpeed;
   const cone = spreadDeg(w.adsActive, e.airborne, moving, e.crouched, def, w.adsP);
@@ -173,7 +188,8 @@ export function fireOne(e: Entity) {
     vShot.copy(pTarget).sub(pFire);
     if (vShot.length() < 1.0) vShot.copy(vCam); else vShot.normalize();
   } else {
-    if (e.isPlayer) rig.forward(tmp); else e.aimDir(tmp);
+    if (e.isPlayer) rig.forward(tmp);
+    else if (!(e.remote && ctx.net.shotAim?.(e, tmp))) e.aimDir(tmp);   // host: penembak remote = bidikan klien SAAT menembak
     applySpread(tmp, spread, vShot, rnd);
   }
   e.stats.shots++;

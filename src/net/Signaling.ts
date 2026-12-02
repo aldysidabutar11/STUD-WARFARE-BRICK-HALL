@@ -19,8 +19,25 @@ export interface Signaling {
   leave(): void;
 }
 
-const newId = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+/** n byte acak KRIPTOGRAFIS → heksadesimal (id signaling, rahasia bergabung ulang, nonce ping). Math.random hanya cadangan bila Web
+ *  Crypto tidak ada (lingkungan sangat lama) — dulu id signaling memakai Math.random + jam (bisa ditebak). */
+export function randomHex(bytes: number): string {
+  const b = new Uint8Array(bytes), c = globalThis.crypto;
+  if (c && typeof c.getRandomValues === 'function') c.getRandomValues(b);
+  else for (let i = 0; i < bytes; i++) b[i] = Math.floor(Math.random() * 256);
+  let s = '';
+  for (const x of b) s += x.toString(16).padStart(2, '0');
+  return s;
+}
+const newId = () => randomHex(8);
 const channelName = (room: string) => 'sw-room-' + room;
+/** Pesan dari kanal (siapa pun yang tahu kode room bisa mengirim apa saja): bentuknya dicek dulu — from/to/kind string, from
+ *  berpanjang wajar (dipakai sebagai kunci Map & alamat balasan). */
+const isSignal = (m: unknown): m is SignalMsg => {
+  const r = m as Record<string, unknown> | null;
+  return !!r && typeof r === 'object' && typeof r.from === 'string' && r.from.length > 0 && r.from.length <= 64
+    && typeof r.to === 'string' && typeof r.kind === 'string';
+};
 
 /** Uji lokal: tab-tab pada origin yang sama (dev server) saling menemukan lewat BroadcastChannel. */
 export class LocalSignaling implements Signaling {
@@ -31,9 +48,9 @@ export class LocalSignaling implements Signaling {
   async join(room: string, on: (m: SignalMsg) => void) {
     this.leave();
     this.ch = new BroadcastChannel(channelName(room));
-    this.ch.onmessage = (ev: MessageEvent<SignalMsg>) => {
+    this.ch.onmessage = (ev: MessageEvent<unknown>) => {
       const m = ev.data;
-      if (!m || m.from === this.id || (m.to !== '*' && m.to !== this.id)) return;
+      if (!isSignal(m) || m.from === this.id || (m.to !== '*' && m.to !== this.id)) return;
       on(m);
     };
   }
@@ -58,8 +75,8 @@ export class SupabaseSignaling implements Signaling {
     const ch = this.client.channel(channelName(room), { config: { broadcast: { self: false } } });
     this.ch = ch;
     ch.on('broadcast', { event: 'sig' }, (msg) => {
-      const m = msg.payload as SignalMsg | undefined;
-      if (!m || m.from === this.id || (m.to !== '*' && m.to !== this.id)) return;
+      const m: unknown = msg.payload;
+      if (!isSignal(m) || m.from === this.id || (m.to !== '*' && m.to !== this.id)) return;
       on(m);
     });
     return new Promise((resolve, reject) => {

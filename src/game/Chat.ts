@@ -22,18 +22,46 @@ export interface ChatMsg {
 /** Karakter kontrol, lebar-nol & pembalik arah teks (bisa dipakai mengacak tampilan) diganti spasi. */
 const BAD: readonly [number, number][] = [[0x0, 0x1f], [0x7f, 0x9f], [0x200b, 0x200f], [0x2028, 0x202e], [0x2060, 0x2069], [0xfeff, 0xfeff]];
 const isBad = (cp: number) => BAD.some(([a, b]) => cp >= a && cp <= b);
+/** Tak terlihat lainnya — dibuang: format (\p{Cf}: tanda arah Arab, tanda hubung lunak, tag, pemisah Mongolia, anotasi…) &
+ *  Default_Ignorable (pengisi Hangul, pemilih variasi, CGJ, vokal Khmer…). Pola Braille kosong U+2800 tampil sebagai spasi lebar. */
+const INVISIBLE = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/u;
+const BRAILLE_BLANK = 0x2800;
+/** Tanda kombinasi yang bertumpuk (nonspacing/enclosing) — Zalgo; tanda spasi (\p{Mc}, mis. vokal Devanagari) tidak dihitung. */
+const STACK_MARK = /[\p{Mn}\p{Me}]/u;
+/** Maks tanda bertumpuk per huruf dasar (setelah NFC: Vietnam/Thai/Devanagari ≤ 2). */
+const MAX_MARKS = 2;
+/** Emoji: penyambung ZWJ (keluarga, profesi) & pemilih variasi emoji VS16 (❤️, ☺️, 1️⃣) tetap utuh HANYA di dalam urutan emoji. */
+const PICTO = /[\p{Extended_Pictographic}\p{Emoji_Modifier}]/u;
+const KEYCAP_BASE = /[0-9#*]/;
+const ZWJ = 0x200d, VS16 = 0xfe0f;
 
-/** Teks chat: karakter berbahaya dibuang, spasi dirapikan, maks XCFG.chat.maxLen karakter (emoji tidak terpotong). '' = kosong. */
+/** Teks chat: karakter berbahaya / tak terlihat dibuang, tanda kombinasi dibatasi, spasi dirapikan, maks XCFG.chat.maxLen karakter
+ *  (emoji tidak terpotong). Data luar apa pun aman: bukan string → '' (dulu String(objek) melempar di host); teks raksasa dipotong
+ *  mentah ke maxLen × 4 unit SEBELUM diurai per karakter. '' = kosong. */
 export function cleanChatText(raw: unknown): string {
-  const s = Array.from(String(raw ?? ''), ch => (isBad(ch.codePointAt(0)!) ? ' ' : ch)).join('').replace(/\s+/g, ' ').trim();
-  return Array.from(s).slice(0, XCFG.chat.maxLen).join('').trim();
+  if (typeof raw !== 'string') return '';
+  const cps = Array.from(raw.slice(0, XCFG.chat.maxLen * 4).normalize('NFC'));
+  let out = '', marks = 0, emoji = false, vs = false;
+  for (let i = 0; i < cps.length; i++) {
+    const ch = cps[i], cp = ch.codePointAt(0)!;
+    if (cp === ZWJ && emoji && i + 1 < cps.length && PICTO.test(cps[i + 1])) { out += ch; vs = false; continue; }
+    if (isBad(cp)) { out += ' '; marks = 0; emoji = false; vs = false; continue; }
+    if (cp === VS16) { if (vs) { out += ch; vs = false; } continue; }
+    if ((cp >= 0xd800 && cp <= 0xdfff) || cp === BRAILLE_BLANK || INVISIBLE.test(ch)) continue;   // surrogate tunggal = potongan rusak
+    if (STACK_MARK.test(ch)) { if (marks < MAX_MARKS) { out += ch; marks++; } continue; }
+    out += ch; marks = 0;
+    emoji = PICTO.test(ch); vs = emoji || KEYCAP_BASE.test(ch);
+  }
+  const s = Array.from(out.replace(/\s+/g, ' ').trim()).slice(0, XCFG.chat.maxLen);
+  if (s.length && s[s.length - 1].codePointAt(0) === ZWJ) s.pop();   // terpotong di tengah urutan emoji
+  return s.join('').trim();
 }
 
-/** Anti-spam token bucket: `burst` pesan beruntun lalu 1 pesan tiap `refill` detik. */
+/** Anti-spam token bucket: `burst` pesan beruntun lalu 1 pesan tiap `refill` detik (juga batas aksi / koneksi di net/Session). */
 export class RateLimit {
   private tokens: number;
   private t = Number.NEGATIVE_INFINITY;
-  constructor(private readonly burst = XCFG.chat.burst, private readonly refill = XCFG.chat.refill) { this.tokens = burst; }
+  constructor(private readonly burst: number = XCFG.chat.burst, private readonly refill: number = XCFG.chat.refill) { this.tokens = burst; }
   /** now dalam detik. true = boleh kirim (satu token dipakai). */
   take(now: number): boolean {
     if (Number.isFinite(this.t)) this.tokens = Math.min(this.burst, this.tokens + Math.max(0, now - this.t) / this.refill);
@@ -58,7 +86,7 @@ const PID = /^p\d{1,6}$/;
 /** Pesan chat dari host → divalidasi (nama & teks dibersihkan, cakupan/tim dikenal). null bila rusak/kosong. */
 export function parseChat(m: Record<string, unknown>): ChatMsg | null {
   const scope: ChatScope | null = m.scope === 'all' ? 'all' : m.scope === 'team' ? 'team' : null;
-  const text = cleanChatText(m.text), name = cleanName(String(m.name ?? ''));
+  const text = cleanChatText(m.text), name = cleanName(m.name);
   if (!scope || !text || !name) return null;
   return { scope, name, team: m.team === 'red' ? 'red' : 'blue', text, pid: typeof m.pid === 'string' && PID.test(m.pid) ? m.pid : null,
     bot: m.bot === true, dead: m.dead === true, quick: m.quick === true };

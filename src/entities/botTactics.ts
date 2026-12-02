@@ -16,6 +16,21 @@ export interface P3 { x: number; y: number; z: number }
 export interface Eyes { stand: number; crouch: number }
 
 /** Biaya jalur (jumlah panjang antar-node). */
+/**
+ * Node awal jalur bot (TacticalBot.startNode). cands = kandidat terdekat [jarak, indeks node] urut jarak (tanpa node yang dihindari).
+ * Urutan: kandidat pertama yang lolos cek KETAT (physics.walkLine: silinder selebar kapsul + tanah sepanjang garis) → kandidat pertama
+ * yang lolos cek LONGGAR (sinar LOS dada + dua sinar lutut, perilaku sebelum QA 2026-12-02) → node terdekat graf, kecuali node itu
+ * sedang dihindari (bot baru saja macet menuju ke sana) → kandidat terdekat. Dulu tanpa tingkat longgar: bot di TENGAH tangga (garis
+ * lurus ke node mana pun keluar dari tepi tangga) gagal cek ketat untuk semua kandidat → node terdekat di balik pegangan tangga →
+ * menabrak pegangan (smoke 2026-12-02, Brick Hall tangga timur); dan node yang dihindari bisa terpilih lagi.
+ */
+export function pickStartNode(cands: readonly (readonly [number, number])[], strict: (i: number) => boolean, relaxed: (i: number) => boolean,
+  nearest: number, avoid: number): number {
+  for (const [, i] of cands) if (strict(i)) return i;
+  for (const [, i] of cands) if (relaxed(i)) return i;
+  return nearest === avoid && cands.length ? cands[0][1] : nearest;
+}
+
 export function pathCost(nav: NavGraph, path: readonly number[]): number {
   let c = 0;
   for (let i = 1; i < path.length; i++) {

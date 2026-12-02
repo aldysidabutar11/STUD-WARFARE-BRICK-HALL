@@ -1,7 +1,7 @@
 // src/world/maps/steelyard/nav.ts — graf navigasi & jalur bot Steel Yard (C1). Template gaya GDD §11.6 (sama dengan Brick Hall):
 // {H} = S (Biru, Z negatif) / N (Merah), {X} = W (X negatif) / E, awalan C_ = garis tengah Z = 0. Koordinat ditulis untuk kuadran
 // SW (H = S, X = W); NavGraph mencerminkan otomatis (N: z → −z, E: x → −x). Satu lantai: level 0.
-// 104 node / 134 edge setelah ekspansi. Semua edge lolos NavGraph.validate (raycast Rapier) & sapuan kapsul 2D (tests/steelyard).
+// 108 node / 138 edge setelah ekspansi. Semua edge lolos NavGraph.validate (raycast Rapier) & sapuan kapsul 2D (tests/steelyard).
 // Nama ekspor = ANTARMUKA (dipakai index.ts): SY_NAV, SY_LANES. Bobot jalur di XCFG.bots.lanesSteelYard.
 import { XCFG } from '../../../config/extraConfig';
 import type { EdgeKind } from '../../NavGraph';
@@ -13,6 +13,9 @@ const NODES: [string, number, number, number][] = [
   ['{H}_SPAWNE_{X}', -16.6, -45.4, 0], ['{H}_EEXIT_{X}', -15.6, -41.2, 0],
   // Sayap + Lorong Kontainer + Tumpukan Palet + Pos Jaga
   ['{H}_SAYAP_{X}', -38.6, -33.0, 0], ['{H}_AISLE_{X}', -25.4, -33.0, 0],
+  // antara Lorong → Bangkai Mobil di barat palet PALET_HM, di luar celah palet ↔ buritan MOBIL (QA 2026-12-02: edge lurus AISLE → YARDS
+  // melintas celah sempit antara sudut palet & hull buritan mobil → bot terjepit ±1.5 s lalu melompat; dua ruas baru lolos kapsul asli)
+  ['{H}_AISLES_{X}', -19.0, -34.5, 0],
   ['{H}_TUNS_{X}', -38.6, -27.4, 0], ['{H}_TUNN_{X}', -38.6, -11.6, 0], ['{H}_COURT_{X}', -31.0, -8.4, 0],
   ['C_WING_{X}', -27.6, 0, 0], ['C_POS_{X}', -36.4, 0, 0],
   // Bangkai Mobil (halaman dalam: barat & timur sedan) + celah utara
@@ -35,7 +38,8 @@ const EDGES: [string, string, EdgeKind][] = [
   ['{H}_SAYAP_{X}', '{H}_TUNS_{X}', 'door'], ['{H}_TUNS_{X}', '{H}_TUNN_{X}', 'walk'], ['{H}_TUNN_{X}', '{H}_COURT_{X}', 'door'],
   ['{H}_COURT_{X}', 'C_WING_{X}', 'walk'], ['C_WING_{X}', 'C_POS_{X}', 'door'], ['{H}_COURT_{X}', '{H}_HUBW_{X}', 'walk'],
   // Sayap → Bangkai Mobil → Tengah
-  ['{H}_SAYAP_{X}', '{H}_AISLE_{X}', 'walk'], ['{H}_AISLE_{X}', '{H}_YARDW_{X}', 'walk'], ['{H}_AISLE_{X}', '{H}_YARDS_{X}', 'walk'],
+  ['{H}_SAYAP_{X}', '{H}_AISLE_{X}', 'walk'], ['{H}_AISLE_{X}', '{H}_YARDW_{X}', 'walk'], ['{H}_AISLE_{X}', '{H}_AISLES_{X}', 'walk'],
+  ['{H}_AISLES_{X}', '{H}_YARDS_{X}', 'walk'],
   ['{H}_YARDW_{X}', '{H}_YARDN_{X}', 'walk'], ['{H}_YARDN_{X}', '{H}_HUB_{X}', 'walk'],
   ['{H}_HUB_{X}', '{H}_HUBW_{X}', 'walk'], ['{H}_HUBW_{X}', 'C_WING_{X}', 'walk'],
   ['{H}_HUB_{X}', '{H}_HUBE_{X}', 'walk'], ['{H}_HUBE_{X}', 'C_TOWER_{X}', 'walk'], ['{H}_HUBE_{X}', '{H}_TWS_{X}', 'walk'],

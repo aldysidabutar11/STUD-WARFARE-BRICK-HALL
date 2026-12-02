@@ -107,17 +107,42 @@ export function makeRoomCode(rng: () => number): string {
 }
 /** Tampilan kode: "K7R-B2X". */
 export const formatRoomCode = (c: string) => c.slice(0, 3) + '-' + c.slice(3);
-/** Normalisasi masukan pengguna ("k7r b2x", "K7R-B2X", link …?room=K7RB2X) → kode, atau null bila tidak valid. */
-export function parseRoomCode(input: string): string | null {
+/** Normalisasi masukan pengguna ("k7r b2x", "K7R-B2X", link …?room=K7RB2X) → kode, atau null bila tidak valid. Data luar apa pun
+ *  aman: bukan string → null; link dengan %-escape rusak (decodeURIComponent melempar URIError) → null — dulu tak tertangkap:
+ *  boot berhenti di link ?room= rusak & tombol Gabung diam tanpa pesan. */
+export function parseRoomCode(input: unknown): string | null {
+  if (typeof input !== 'string') return null;
   const m = /[?&]room=([^&#]+)/i.exec(input);
-  const raw = (m ? decodeURIComponent(m[1]) : input).toUpperCase().replace(/[\s-]/g, '');
+  let s = input;
+  if (m) { try { s = decodeURIComponent(m[1]); } catch { return null; } }
+  const raw = s.toUpperCase().replace(/[\s-]/g, '');
   if (raw.length !== LB.codeLen) return null;
   for (const ch of raw) if (!LB.codeAlphabet.includes(ch)) return null;
   return raw;
 }
-/** Nama pemain aman (dipakai di innerHTML HUD/lobby): huruf, angka, spasi, _ . - ; maks nameMax; spasi dirapikan. */
-export function cleanName(input: string): string {
-  return input.replace(/[^\p{L}\p{N} _.\-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, LB.nameMax).trim();
+
+/** Pengisi Hangul (U+115F, U+1160, U+3164, U+FFA0): kategori huruf (\p{Lo}) tetapi TANPA glyph → nama tampak kosong. Ditulis sebagai
+ *  angka kode (bukan escape) — lihat catatan alat penulis file di CLAUDE.md. Semuanya juga Default_Ignorable (dicek terpisah). */
+const HANGUL_FILLERS: readonly number[] = [0x115f, 0x1160, 0x3164, 0xffa0];
+const NAME_CHAR = /[\p{L}\p{N} _.\-]/u;
+const IGNORABLE = /\p{Default_Ignorable_Code_Point}/u;
+const VISIBLE_NAME = /[\p{L}\p{N}]/u;
+/** Masukan nama yang dipindai (unit UTF-16) — nama mentah raksasa dari jaringan tidak memakan waktu. */
+const NAME_SCAN = 256;
+
+/** Nama pemain aman (dipakai di innerHTML HUD/lobby): huruf, angka, spasi, _ . - ; maks nameMax HURUF (code point — emoji/huruf
+ *  matematika tidak terpotong jadi surrogate tunggal); spasi dirapikan; dinormalisasi NFC (huruf beraksen yang diketik terurai tetap
+ *  utuh). Karakter tak terlihat (Default_Ignorable, pengisi Hangul) dibuang & wajib ada ≥ 1 huruf/angka — selain itu '' sehingga
+ *  pemanggil memakai nama bawaan (dulu "ㅤㅤㅤ" lolos sebagai nama yang tampak kosong). Bukan string → ''. */
+export function cleanName(input: unknown): string {
+  if (typeof input !== 'string') return '';
+  let kept = '';
+  for (const ch of input.slice(0, NAME_SCAN).normalize('NFC')) {
+    if (HANGUL_FILLERS.includes(ch.codePointAt(0)!) || IGNORABLE.test(ch) || !NAME_CHAR.test(ch)) continue;
+    kept += ch;
+  }
+  const out = Array.from(kept.replace(/\s+/g, ' ').trim()).slice(0, LB.nameMax).join('').trim();
+  return VISIBLE_NAME.test(out) ? out : '';
 }
 
 export class Lobby {
@@ -156,16 +181,23 @@ export class Lobby {
     return true;
   }
 
-  /** Pindah tim bila tim tujuan masih ada slot manusia. Status siap direset (kecuali host). */
+  /** Pindah tim bila tim tujuan masih ada slot manusia. Status siap direset (kecuali host & teman simulasi — yang terakhir hanya
+   *  dijadwalkan siap otomatis saat masuk / setelah match lokal, jadi reset di sini membuatnya tidak pernah siap lagi). */
   switchTeam(id: string, team: Team): boolean {
     const p = this.find(id);
     if (!p || p.team === team || this.humans(team).length >= LB.teamSize) return false;
     p.team = team;
-    if (!p.host) p.ready = false;
+    if (!p.host && !p.sim) p.ready = false;
     return true;
   }
 
-  setReady(id: string, ready: boolean) { const p = this.find(id); if (p && !p.host) p.ready = ready; }
+  /** Ubah status siap (host selalu siap). true = berubah (host tidak menyiarkan ulang room untuk aksi yang tidak mengubah apa pun). */
+  setReady(id: string, ready: boolean): boolean {
+    const p = this.find(id);
+    if (!p || p.host || p.ready === ready) return false;
+    p.ready = ready;
+    return true;
+  }
 
   /** Setelah match: semua selain host perlu menekan Siap lagi. */
   resetReady() { for (const p of this.players) p.ready = p.host; }
@@ -177,12 +209,13 @@ export class Lobby {
     return true;
   }
 
-  /** Host mengacak & menyeimbangkan tim manusia (selisih maks 1). rng → urutan acak. */
+  /** Host mengacak & menyeimbangkan tim manusia (selisih maks 1). rng → urutan acak. Yang pindah tim harus siap lagi — kecuali host
+   *  & teman simulasi (dulu ikut direset → tidak pernah siap lagi → Mulai terkunci "Menunggu N pemain siap"). */
   shuffle(byId: string, rng: () => number): boolean {
     if (!this.find(byId)?.host) return false;
     const order = this.players.map(p => ({ p, k: rng() })).sort((a, b) => a.k - b.k).map(x => x.p);
     const first: Team = rng() < 0.5 ? 'blue' : 'red';
-    order.forEach((p, i) => { const t = i % 2 === 0 ? first : other(first); if (p.team !== t) { p.team = t; if (!p.host) p.ready = false; } });
+    order.forEach((p, i) => { const t = i % 2 === 0 ? first : other(first); if (p.team !== t) { p.team = t; if (!p.host && !p.sim) p.ready = false; } });
     return true;
   }
 
@@ -227,17 +260,24 @@ export class Lobby {
       players: this.players.map(p => ({ ...p, local: false })) };
   }
 
-  /** Cermin room di klien dari data host; local = pemain dengan id meId. Data jaringan divalidasi: kode room, setelan
-   *  (map tak dikenal → Brick Hall, lihat cleanRoomSettings), pemain (id "p<n>" unik, nama dibersihkan, tim biru/merah). */
+  /** Cermin room di klien dari data host; local = pemain dengan id meId. Data jaringan divalidasi (host bisa palsu/jahat — signaling
+   *  tanpa autentikasi): kode room, setelan (map tak dikenal → Brick Hall, lihat cleanRoomSettings), pemain (id "p<n>" unik, nama
+   *  dibersihkan, tim biru/merah), maks 2 × teamSize pemain (sisanya dibuang; dulu 5000 pun diterima) & tepat satu host (yang
+   *  pertama — klaim host berikutnya → bukan host). */
   static fromState(s: LobbyState, meId: string): Lobby {
     const str = (v: unknown) => (typeof v === 'string' ? v.slice(0, 24) : undefined);
     const st = (s && typeof s === 'object' ? s : {}) as Partial<LobbyState>;
-    const L = new Lobby(parseRoomCode(String(st.code ?? '')) ?? '', cleanRoomSettings(st.settings));
+    const L = new Lobby(parseRoomCode(st.code) ?? '', cleanRoomSettings(st.settings));
     L.nextId = isInt(st.nextId, 1, 1e6) ? st.nextId! : 1;
-    for (const p of (Array.isArray(st.players) ? st.players : []) as Partial<LobbyPlayer>[]) {
+    const max = LB.teamSize * 2, list = (Array.isArray(st.players) ? st.players : []).slice(0, 4 * max) as Partial<LobbyPlayer>[];
+    let hasHost = false;
+    for (const p of list) {
+      if (L.players.length >= max) break;
       if (!p || typeof p !== 'object' || typeof p.id !== 'string' || !/^p\d{1,6}$/.test(p.id) || L.find(p.id)) continue;
-      L.players.push({ id: p.id, name: cleanName(String(p.name ?? '')) || 'Pemain', team: p.team === 'red' ? 'red' : 'blue',
-        ready: !!p.ready, host: !!p.host, local: p.id === meId, sim: !!p.sim, variant: cleanVariant(p.variant),
+      const host = !!p.host && !hasHost;
+      if (host) hasHost = true;
+      L.players.push({ id: p.id, name: cleanName(p.name) || 'Pemain', team: p.team === 'red' ? 'red' : 'blue',
+        ready: !!p.ready, host, local: p.id === meId, sim: !!p.sim, variant: cleanVariant(p.variant),
         weapon: str(p.weapon), scope: str(p.scope), pistol: str(p.pistol), pscope: str(p.pscope), melee: str(p.melee), mobile: p.mobile === true });
     }
     return L;

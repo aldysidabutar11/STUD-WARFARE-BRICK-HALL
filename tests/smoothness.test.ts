@@ -1061,3 +1061,82 @@ describe('Review: kadens (k+1):k, refresh panel, lantai laju beban CPU', () => {
     expect(p.framesSinceMark).toBe(FL.minFrames + FL.frames);
   });
 });
+
+// QA 2026-12-02 (STB-08): konteks WebGL pulih → frame kompilasi ulang shader (0.4–1.3 s) dulu dihitung frame telat → skala ULTRA turun
+// 0.1 tiap pemulihan (0.9 → 0.6) walau waktu GPU sebelum/sesudah sama. Engine memanggil dynRes.hold(3) saat pulih.
+describe('Resolusi dinamis: jeda keputusan sesudah konteks WebGL pulih', () => {
+  const dt = 1 / 90;
+  /** Urutan pemulihan: 1.3 s frame beku (dt dijepit 0.1 oleh GameLoop) lalu ±1 s jendela berisi frame telat, lalu normal 3 s. */
+  function recover(ctrl: DynResController) {
+    let changed = 0;
+    for (let i = 0; i < 13; i++) if (ctrl.update({ dt: 0.1, targetMs: R90, lateFrac: 1, gpuMs: null, cpuMs: 3 })) changed++;
+    for (let i = 0; i < 90; i++) if (ctrl.update({ dt, targetMs: R90, lateFrac: 0.6 * (1 - i / 90), gpuMs: null, cpuMs: 3 })) changed++;
+    for (let i = 0; i < 270; i++) if (ctrl.update({ dt, targetMs: R90, lateFrac: 0, gpuMs: null, cpuMs: 3 })) changed++;
+    return changed;
+  }
+  const settled = () => {
+    const c = new DynResController((s) => s);
+    c.scale = 0.9;
+    for (let i = 0; i < 300; i++) c.update({ dt, targetMs: R90, lateFrac: 0, gpuMs: null, cpuMs: 3 });   // stabil 3.3 s
+    return c;
+  };
+  it('kontrol: tanpa jeda, frame beku pemulihan menurunkan skala (bug lama)', () => {
+    const c = settled();
+    expect(recover(c)).toBeGreaterThan(0);
+    expect(c.scale).toBeLessThan(0.9);
+  });
+  it('hold(3): skala tidak turun & tidak ada lantai laju; 6 pemulihan beruntun tetap 0.9', () => {
+    const c = settled();
+    for (let k = 0; k < 6; k++) { c.hold(3); expect(recover(c)).toBe(0); }
+    expect(c.scale).toBe(0.9);
+    expect(c.floorSuggest).toBe(0);
+  });
+  it('sesudah jeda: telat sungguhan tetap menurunkan skala seperti biasa', () => {
+    const c = settled();
+    c.hold(3);
+    recover(c);
+    let changed = false;
+    for (let i = 0; i < 300 && !changed; i++) changed = c.update({ dt, targetMs: R90, lateFrac: 0.3, gpuMs: null, cpuMs: 3 });
+    expect(changed).toBe(true);
+    expect(c.scale).toBe(0.8);
+  });
+});
+
+// QA 2026-12-02 (STB-06): devicePixelRatio berubah tanpa resize (pindah monitor berskala lain) dulu tidak diterapkan → kanvas tetap
+// DPR lama (1920×1080 di DPR 1 = ±2.1× biaya GPU). Media query `resolution` tidak memberi 'change' di emulasi CDP (terukur) →
+// DynamicResolution.update membandingkan devicePixelRatio tiap frame dengan yang terakhir diterapkan (onDpr → Engine.resize → apply).
+describe('Pantau devicePixelRatio tanpa resize', () => {
+  const gpu = { need() { /* tiruan */ }, reset() { /* tiruan */ }, available: false, stale: false, recentCount: () => 0,
+    recentPercentile: () => 0 } as unknown as GpuTimer;
+  it('DPR berubah → onDpr ≤ 1 frame, pixel ratio = DPR baru; tanpa perubahan tidak dipanggil (tidak ada kerja tiap frame)', () => {
+    vi.stubGlobal('devicePixelRatio', 1.5);
+    vi.stubGlobal('innerWidth', 1280); vi.stubGlobal('innerHeight', 720);
+    try {
+      const ratios: number[] = [];
+      const renderer = { setPixelRatio: (r: number) => { ratios.push(r); } } as unknown as THREE.WebGLRenderer;
+      const dr = new DynamicResolution(renderer, { maxPixelRatio: 2, maxInternalPixels: 8_000_000 } as Preset, new FramePacing(), gpu);
+      dr.enabled = false;
+      dr.apply();
+      const onDpr = vi.fn(() => dr.apply());               // Engine: resize() → dynRes.apply()
+      dr.onDpr = onDpr;
+      for (let i = 0; i < 30; i++) dr.update(1 / 60);
+      expect(onDpr).not.toHaveBeenCalled();
+      let n = 0;
+      for (const d of [1, 2, 1.25, 1.5, 1, 2]) {
+        vi.stubGlobal('devicePixelRatio', d);
+        dr.update(1 / 60);
+        expect(onDpr).toHaveBeenCalledTimes(++n);
+        expect(ratios[ratios.length - 1]).toBeCloseTo(Math.min(d, 2), 9);
+        for (let i = 0; i < 10; i++) dr.update(1 / 60);
+        expect(onDpr).toHaveBeenCalledTimes(n);            // sekali per perubahan
+      }
+    } finally { vi.unstubAllGlobals(); }
+  });
+  it('tanpa onDpr (uji lama / renderer tiruan) & tanpa window: tidak memanggil apa pun, tidak melempar', () => {
+    const renderer = { setPixelRatio: vi.fn() } as unknown as THREE.WebGLRenderer;
+    const dr = new DynamicResolution(renderer, { maxPixelRatio: 2, maxInternalPixels: 8_000_000 } as Preset, new FramePacing(), gpu);
+    dr.enabled = false;
+    expect(() => { for (let i = 0; i < 5; i++) dr.update(1 / 60); }).not.toThrow();
+    expect(renderer.setPixelRatio).not.toHaveBeenCalled();
+  });
+});

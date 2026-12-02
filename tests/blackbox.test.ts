@@ -46,6 +46,40 @@ describe('BlackBox — sebab sesi berakhir', () => {
     const s = newSession(); s.state.room = true; s.closed = true;
     expect(endSummary(s)).toMatch(/room online/);
   });
+
+  it('muat ulang disengaja di menu utama (preset grafis baru) → tanpa banner "tidak normal"', () => {
+    const s = newSession(); s.closed = true; s.closeReason = 'ganti preset grafis';
+    expect(endSummary(s)).toBeNull();
+  });
+});
+
+// QA 2026-12-02 (UX-06): preset grafis yang diganti selama match/room ditunda → dimuat ulang saat pemain kembali ke menu utama
+describe('BlackBox — muat ulang preset di menu (closingAtMenu)', () => {
+  beforeEach(() => mem.clear());
+
+  it('sesudah match & room (keadaan terakhir masih tercatat live) → halaman berikutnya tanpa pemberitahuan', () => {
+    const a = new BlackBox();
+    a.state({ inMatch: true, role: 'host', mode: 'elim', map: 'steelyard', match: 2, room: true });
+    a.log('match-selesai', '#2');
+    a.closingAtMenu('ganti preset grafis');
+    expect(a.cur.state.inMatch).toBe(false);
+    expect(a.cur.state.room).toBe(false);
+    expect(a.cur.closeReason).toBe('ganti preset grafis');
+    expect(endSummary(a.cur)).toBeNull();
+    const b = new BlackBox();                                          // halaman baru setelah muat ulang
+    expect(b.prevIssue()).toBeNull();
+    expect(b.report()).not.toMatch(/sebab berakhir/);
+  });
+
+  it('pemberitahuan lama yang belum ditutup tetap dipertahankan (tidak ditimpa sesi normal)', () => {
+    const a = new BlackBox();
+    a.state({ inMatch: true, role: 'offline', mode: 'tdm', map: 'brickhall', match: 1, room: false });
+    // crash di tengah match → halaman berikutnya membawa pemberitahuan
+    const b = new BlackBox();
+    expect(b.prevIssue()?.text).toMatch(/crash|memori/);
+    b.closingAtMenu('ganti preset grafis');
+    expect(new BlackBox().prevIssue()?.text).toMatch(/crash|memori/);
+  });
 });
 
 describe('BlackBox — bertahan saat halaman di-refresh (sessionStorage)', () => {

@@ -1,6 +1,13 @@
 // tests/flash.test.ts — flashbang (permintaan pengguna 2026-11-25): kekuatan silau dari arah/jarak/dinding, durasi (putih total
 // 1.5–3 s, total sampai jernih 3–5 s), kurva pulih, slot ke-4 & tombol 4, perintah jaringan, cadangan pindah host.
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import * as THREE from 'three';
+import '../src/world/maps/registry';
+import { physics } from '../src/physics/Physics';
+import { ctx, type Ctx } from '../src/game/ctx';
+import { GrenadeManager } from '../src/combat/GrenadeK400';
+import { bus } from '../src/core/EventBus';
+import type { Entity } from '../src/entities/Entity';
 import { combineFlash, flashExposure, flashStrength, flashTotal, flashWhite } from '../src/combat/Flash';
 import { cycleTarget, heldOf, isThrowable, quickSwitchTarget, slotAvail } from '../src/combat/Slots';
 import { DEFAULT_BINDS } from '../src/core/Bindings';
@@ -99,5 +106,43 @@ describe('Cadangan pindah host', () => {
     expect(parseSave(save({ ...ent, flashes: 0 }))!.ents[0].flashes).toBe(0);
     expect(parseSave(save(ent))!.ents[0].flashes).toBe(1);
     expect(parseSave(save({ ...ent, flashes: 99 }))!.ents[0].flashes).toBe(9);
+  });
+});
+
+// Flashbang membutakan pemain yang SUDAH MATI (QA 2026-12-02, SEN-10; skrip lokal qa_senjata/s12_flashdead.js): kamera kematian /
+// killcam / menonton rekan bukan mata pemain → tanpa layar putih. Kilatan & suara tetap. Saat hidup tetap silau sesuai rumus.
+describe('flashbang: pemain mati tidak silau', () => {
+  let gm: GrenadeManager;
+  const burst = vi.fn();
+  beforeAll(async () => {
+    if (!physics.world) await physics.init();
+    gm = new GrenadeManager(new THREE.Scene());
+    ctx.vfx = { flashBurst: burst } as unknown as Ctx['vfx'];
+    const cam = new THREE.PerspectiveCamera(75, 1, 0.1, 1000);
+    cam.position.set(0, 2004.4, 0); cam.updateMatrixWorld();          // menghadap −Z, jauh dari apa pun
+    ctx.engine = { camera: cam } as unknown as Ctx['engine'];
+    ctx.time = 100;
+  });
+  const player = (alive: boolean) => ({ id: 5, alive, bot: null, blindX: null, blindAt: -1e9, flashedBy: 0, flashS: 0 }) as unknown as Entity;
+  it('mati (kamera kematian 6 u dari flash): tanpa silau & tanpa layar putih; kilatan + event suara tetap', () => {
+    const p = player(false), seen = vi.fn(), ev = vi.fn();
+    ctx.player = p; gm.onLocalFlash = seen;
+    const off = bus.on('flash:explode', ev);
+    burst.mockClear();
+    gm.flashFx(new THREE.Vector3(0, 2004.4, -6), 9);
+    off();
+    expect(p.blindX).toBe(null);
+    expect(seen).not.toHaveBeenCalled();
+    expect(burst).toHaveBeenCalledTimes(1);
+    expect(ev).toHaveBeenCalledTimes(1);
+  });
+  it('hidup: menatap flash 6 u di depan = buta total (rumus tetap)', () => {
+    const p = player(true), seen = vi.fn();
+    ctx.player = p; gm.onLocalFlash = seen;
+    gm.flashFx(new THREE.Vector3(0, 2004.4, -6), 9);
+    expect(p.blindX?.peak).toBe(1);
+    expect(seen).toHaveBeenCalledTimes(1);
+    expect(seen.mock.calls[0][1]).toBe(1);
+    ctx.player = null; gm.onLocalFlash = null;
   });
 });

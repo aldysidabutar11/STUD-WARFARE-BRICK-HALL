@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_BINDS, keyLabel, rebind, validateBinds } from '../src/core/Bindings';
 import { DEFAULTS, validate } from '../src/ui/Settings';
 import { elimRoundResult } from '../src/game/MatchManager';
-import { nextMedal, type KillTrack } from '../src/ui/Announcer';
+import { nextMedal, syncStreak, type KillTrack } from '../src/ui/Announcer';
 import { CFG } from '../src/config/gameConfig';
 
 describe('Bindings', () => {
@@ -90,5 +90,16 @@ describe('Medali', () => {
     expect(nextMedal(fresh(), 0, { ...o, firstBlood: true }).medal).toBe('FIRST BLOOD');
     expect(nextMedal(fresh(), 0, { ...o, headshot: true }).medal).toBe('HEADSHOT');
     expect(nextMedal(fresh(), 0, { ...o, weapon: 'melee' as never }).medal).toBe('PUKULAN TELAK');
+  });
+  it('sinkron dengan Entity.streak (QA 2026-12-02): ronde baru Eliminasi/Bomb menolkan streak → 3 + 2 kill tanpa KILLING SPREE', () => {
+    const st = fresh();
+    let ent = 0;
+    const kill = (t: number) => { ent++; syncStreak(st, ent); return nextMedal(st, t, o).medal; };
+    for (let i = 0; i < 3; i++) kill(i * 10);
+    ent = 0;                                                     // SpawnSystem.applySpawn tiap ronde
+    expect([kill(100), kill(110)]).not.toContain('KILLING SPREE');
+    expect(st.streak).toBe(2);
+    ent = 0; for (let i = 0; i < 4; i++) kill(200 + i * 10);
+    expect(kill(250)).toBe('KILLING SPREE');                     // 5 beruntun dalam satu nyawa tetap dapat
   });
 });

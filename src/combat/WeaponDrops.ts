@@ -60,14 +60,19 @@ export class WeaponDrops {
 
   /** Ambil (slot 1 kosong) atau tukar (senjata sekarang ikut dibuang) — hanya senjata tim sendiri. */
   pickup(e: Entity, d: DroppedWeapon): boolean {
-    if (!canPickUp(e.team, d.team) || !this.list.includes(d)) return false;
+    const i = this.list.indexOf(d);
+    if (!canPickUp(e.team, d.team) || i < 0) return false;
     const w = e.weapon;
+    // `d` dikeluarkan dari daftar DULU, baru senjata di tangan dibuang: drop() menambah item dan — bila daftar melebihi DR.max —
+    // membuang yang TERTUA, yang bisa saja `d` sendiri (6 senjata tergeletak, ambil yang tertua). Dulu urutannya terbalik →
+    // remove(indexOf(d) = −1) → TypeError → loop game berhenti (QA 2026-12-02, SEN-02). Data `d` tetap terbaca sesudah dilepas.
+    this.remove(i);
     if (w.hasPrimary) this.drop(e);
-    this.remove(this.list.indexOf(d));
     if (!e.pendingLoadout) e.pendingLoadout = { ...e.loadout };
     e.applyLoadout({ ...e.loadout, weapon: d.weapon, scope: d.scope });
     const g = w.primary;
     g.ammo = d.ammo; g.reserve = d.reserve; g.modeIdx = Math.min(d.modeIdx, g.def.modes.length - 1);
+    g.resetSchedule();   // juga bila jenisnya sama (AWM ↔ AWM): jeda kokang senjata yang dibuang tidak ikut
     w.hasPrimary = true;
     cancelMelee(e);
     if (w.slot === 'ar') { w.equipT = w.equipTotal = equipTimeFor('ar', w); } else w.switchTo('ar', equipTimeFor('ar', w));
@@ -91,6 +96,7 @@ export class WeaponDrops {
   clear() { for (let i = this.list.length - 1; i >= 0; i--) this.remove(i); }
 
   private remove(i: number) {
+    if (i < 0 || i >= this.list.length) return;   // indeks basi: tidak ada yang dilepas (bukan exception di loop game)
     const d = this.list[i];
     physics.world.removeRigidBody(d.body);
     this.scene.remove(d.mesh);

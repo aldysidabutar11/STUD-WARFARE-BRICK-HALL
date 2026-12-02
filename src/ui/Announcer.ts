@@ -31,6 +31,17 @@ export function nextMedal(st: KillTrack, now: number, o: { headshot: boolean; fi
   return { medal: null, tier: 0 };
 }
 
+/**
+ * Samakan hitungan streak medali dengan Entity.streak (sumber kebenaran yang juga dipakai bintang kill & papan "Streak Terpanjang")
+ * SEBELUM nextMedal: TeamManager.kill (host/offline) & ClientRep.applyKill (klien) sudah menaikkan streak pembunuh sebelum event
+ * 'kill', jadi hitungan sebelum kill ini = streak − 1. Laporan QA 2026-12-02: penghitung medali sendiri hanya direset saat pemain
+ * mati / match baru, sedangkan Entity.streak dinolkan tiap ronde (SpawnSystem.applySpawn) → di Eliminasi/Bomb "KILLING SPREE"
+ * muncul di kill ke-2 ronde 2 setelah 3 kill di ronde 1.
+ */
+export function syncStreak(st: KillTrack, entityStreak: number) {
+  st.streak = Number.isFinite(entityStreak) ? Math.max(0, Math.floor(entityStreak) - 1) : 0;
+}
+
 export class Announcer {
   readonly el = document.createElement('div');
   private medalEl = document.createElement('div');
@@ -59,6 +70,7 @@ export class Announcer {
         if (name) ctx.hud.notice(`${killer.name}: ${name}!`, killer.team);
         return;
       }
+      syncStreak(this.st, p.streak);
       const r = nextMedal(this.st, ctx.time, { headshot: e.headshot, firstBlood: first, weapon: e.weaponId });
       this.popup(`+${XCFG.scoring.kill}`, 'Kill');
       if (e.headshot) this.popup(`+${XCFG.scoring.headshotBonus}`, 'Headshot');

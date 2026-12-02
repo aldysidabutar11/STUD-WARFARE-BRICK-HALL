@@ -3,7 +3,8 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { RAPIER, physics, type V3 } from '../src/physics/Physics';
-import { GROUPS, charGroups } from '../src/physics/groups';
+import { G, GROUPS, charGroups } from '../src/physics/groups';
+import { EARLY_GROUPS } from '../src/combat/GrenadeK400';
 import { CFG } from '../src/config/gameConfig';
 import { XCFG } from '../src/config/extraConfig';
 import { ARC_GROUPS, ArcTrace, RAPIER_SUBSTEPS, nadeStep, throwLaunch, traceThrow, type LaunchIn } from '../src/combat/throwArc';
@@ -18,14 +19,14 @@ const ptAt = (tr: ArcTrace, i: number): V3 => v3(tr.pts[i * 3], tr.pts[i * 3 + 1
 
 beforeAll(async () => { await physics.init(); });
 
-/** Body granat persis GrenadeK400.throw. */
-function nadeBody(p: V3, v: V3) {
+/** Body granat persis GrenadeK400.throw (groups: grup tabrakan awal; GrenadeK400 memakai EARLY_GROUPS 0.15 s pertama). */
+function nadeBody(p: V3, v: V3, groups: number = GROUPS.GRENADE) {
   const w = physics.world;
   const body = w.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(p.x, p.y, p.z).setLinvel(v.x, v.y, v.z)
     .setCcdEnabled(true).setLinearDamping(GR.linDamp).setAngularDamping(GR.angDamp));
   w.createCollider(RAPIER.ColliderDesc.ball(GR.radius).setRestitution(GR.restitution).setFriction(GR.friction)
     .setRestitutionCombineRule(RAPIER.CoefficientCombineRule.Max).setFrictionCombineRule(RAPIER.CoefficientCombineRule.Max)
-    .setDensity(GR.density).setCollisionGroups(GROUPS.GRENADE), body);
+    .setDensity(GR.density).setCollisionGroups(groups), body);
   return body;
 }
 /** Balok tetap (pusat, setengah ukuran) dengan grup tabrakan. */
@@ -144,6 +145,34 @@ describe('garis lintasan (traceThrow) = granat Rapier sungguhan', () => {
       }
       expect((ARC_GROUPS >>> 16) & 0xffff).toBe((GROUPS.GRENADE >>> 16) & 0xffff);
     } finally { drop(ch, ch2, floor); }
+  });
+
+  it('0.15 s pertama (EARLY_GROUPS): pembatas BARRIER ≤ 1.3 u di depan tetap memantulkan, sesuai garis lintasan (QA SEN-06)', () => {
+    // filter awal = filter garis lintasan (dunia, benda lepas, BARRIER) tanpa kapsul karakter; keanggotaan tetap GRENADE
+    expect(EARLY_GROUPS & 0xffff).toBe(ARC_GROUPS & 0xffff);
+    expect(EARLY_GROUPS & G.CHAR).toBe(0);
+    expect(EARLY_GROUPS >>> 16).toBe(G.GRENADE);
+    const floor = box(v3(0, Y0 - 0.5, 0), v3(300, 0.5, 300)), wall = box(v3(0, Y0 + 8, -1.6), v3(40, 8, 0.3), GROUPS.BARRIER);
+    try {
+      const { pos, vel } = launch({ pitch: 0.05 });
+      const tr = traceThrow(pos, vel, GR.fuse, new ArcTrace());
+      expect(tr.end).toBe('hit');
+      expect(tr.contact.z).toBeCloseTo(-1.3, 2);
+      /** Body seperti GrenadeK400: grup awal 0.15 s lalu GROUPS.GRENADE; z terjauh ke depan selama 1 s. */
+      const fly = (early: number) => {
+        const b = nadeBody(pos, vel, early);
+        let minZ = Infinity, t = 0.15;
+        for (let i = 0; i < 60; i++) {
+          if (t > 0) { t -= dt; if (t <= 0) b.collider(0).setCollisionGroups(GROUPS.GRENADE); }
+          physics.world.step();
+          minZ = Math.min(minZ, b.translation().z);
+        }
+        physics.world.removeRigidBody(b);
+        return minZ;
+      };
+      expect(fly(EARLY_GROUPS)).toBeGreaterThan(-1.3);              // memantul di muka pembatas, seperti garis lintasan
+      expect(fly(((G.GRENADE << 16) | (G.STATIC | G.PROP)) >>> 0)).toBeLessThan(-1.9);   // kontrol negatif: filter lama menembus
+    } finally { drop(floor, wall); }
   });
 
   it('sumbu habis di udara → akhir "fuse" di langkah ⌈sisa/dt⌉ − 1 (granat meledak sebelum step tick itu)', () => {

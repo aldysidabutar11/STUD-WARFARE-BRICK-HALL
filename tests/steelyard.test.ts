@@ -236,8 +236,8 @@ describe('Steel Yard — kontainer terbuka bisa dilewati (c)', () => {
 describe('Steel Yard — navigasi (d, h)', () => {
   const g = new NavGraph(SY_NAV);
   it('jumlah node/edge, satu lantai, semua node di ruang bebas & di dalam batas', () => {
-    expect(g.nodes.length).toBe(104);
-    expect(g.walkEdgeCount).toBe(134);
+    expect(g.nodes.length).toBe(108);                     // + {H}_AISLES_{X} (QA 2026-12-02: celah palet ↔ buritan mobil)
+    expect(g.walkEdgeCount).toBe(138);
     expect(g.dropCount).toBe(0);
     const bad: string[] = [];
     for (const n of g.nodes) {

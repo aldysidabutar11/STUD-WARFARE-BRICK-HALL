@@ -46,6 +46,9 @@ export const LC_PINES: [string, number, number, number][] = [
 ];
 /** Jari-jari dasar daun pinus (y 1.5) dari tinggi. */
 export const pineRadius = (h: number) => 0.3 * h;
+/** Jumlah sisi kerucut daun pinus & pohon Natal raksasa — SATU angka untuk hull collider dan rok daun visual (emit.ts pineSkirt): dulu
+ *  pohon raksasa hull 16-gon vs visual 24-gon (selisih ±0.07 u di antara titik sudut). */
+export const PINE_SEG = 10, TREE_SEG = 24;
 /** Tiga tingkat daun pinus: [y0, y1, r0, r1] (kerucut terpancung, saling menumpuk seperti rok). */
 export function pineTiers(h: number): [number, number, number, number][] {
   const y0 = 1.5, H = h - y0, R = pineRadius(h);
@@ -347,7 +350,8 @@ export function lcBalusParts(b: Box) {
  *  tests/loncengShapes.test.ts: sinar ke mesh visual asli vs Rapier): kolom katedral & tiang tongkat permen (prisma), kios (meja, konter,
  *  4 tiang), piramida Natal tingkat 2+ (pelat, lis, tiang sudut, poros, figur), pilar jembatan (prisma bertanjung + cincin es), tumpukan
  *  kayu (silinder), patung es, pot pohon raksasa, deretan cemara, tongkang (lambung, kabin, atap), lempeng es (alas + lempeng acak = rng
- *  visual), tumpukan kado (per kotak), gerobak (bak, roda, kado). Balok utuh = BARRIER (gerak & granat seperti dulu), bagian = STATIC. */
+ *  visual), tumpukan kado (per kotak), gerobak (bak, roda, kado), menara gerbang Spawn Merah (badan, lis, puncak masuk 0.2), sasis
+ *  lokomotif (rangka 0.3…, roda, hub, batang — kolong terbuka). Balok utuh = BARRIER (gerak & granat seperti dulu), bagian = STATIC. */
 export function lcColShape(b: Box): { boxes: { min: number[]; max: number[] }[]; hulls: Float32Array[] } | null {
   const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
   const boxes: { min: number[]; max: number[] }[] = [], hulls: Float32Array[] = [];
@@ -456,8 +460,10 @@ export function lcColShape(b: Box): { boxes: { min: number[]; max: number[] }[];
       B(cx0, y0 + 2.0, z0, cx1, y1 - 0.35, z1); B(cx0 - 0.2, y1 - 0.35, z0 - 0.1, cx1 + 0.2, y1, z1 + 0.1);
       break;
     }
-    case 'l_ice':      // alas + lempeng inti setinggi penuh + 5 lempeng berputar (urutan rng = visual: cx, cz, lebar, tinggi, warna, putaran)
-      B(x0, y0, z0, x1, y0 + 1.6, z1);
+    case 'l_ice': {    // alas (mundur 0.02 di ujung sumbu panjang: ujungnya dulu sebidang lempeng inti = z-fighting) + lempeng inti setinggi
+      // penuh + 5 lempeng berputar (urutan rng = visual: cx, cz, lebar, tinggi, warna, putaran)
+      const ax = x1 - x0 >= z1 - z0, e = 0.02;
+      B(ax ? x0 + e : x0, y0, ax ? z0 : z0 + e, ax ? x1 - e : x1, y0 + 1.6, ax ? z1 : z1 - e);
       if (x1 - x0 >= z1 - z0) B(x0, y0, cz - 0.25, x1, y1, cz + 0.25); else B(cx - 0.25, y0, z0, cx + 0.25, y1, z1);
       for (let i = 0; i < 5; i++) {
         const px = x0 + 0.5 + rng() * (x1 - x0 - 1), pz = z0 + 0.5 + rng() * (z1 - z0 - 1), w = 0.8 + rng() * 1.2, h = (y1 - y0) * (0.55 + rng() * 0.45);
@@ -467,6 +473,7 @@ export function lcColShape(b: Box): { boxes: { min: number[]; max: number[] }[];
         hulls.push(new Float32Array(p));
       }
       break;
+    }
     case 'l_gift': {   // kotak kado per tingkat (masuk 0.12 / tingkat), celah 0.04 di antara kotak
       const H = y1 - y0, rows = Math.max(1, Math.round(H / 1.2)), h = H / rows;
       for (let j = 0; j < rows; j++) {
@@ -517,7 +524,7 @@ export function lcColShape(b: Box): { boxes: { min: number[]; max: number[] }[];
       const BB = (l0: number, ya: number, w0: number, l1: number, yb: number, w1: number) => alongX
         ? B(Math.min(l0, l1), ya, Math.min(w0, w1), Math.max(l0, l1), yb, Math.max(w0, w1))
         : B(Math.min(w0, w1), ya, Math.min(l0, l1), Math.max(w0, w1), yb, Math.max(l0, l1));
-      for (const w of [W0 + 0.12, W1 - 0.3]) {
+      for (const w of [W0 + 0.08, W1 - 0.26]) {   // lari 0.04 di luar badan (dulu sebidang sisi badan = z-fighting)
         BB(L0 + 0.15, y0, w, L1 - 0.9, y0 + 0.14, w + 0.18);
         for (let i = 0; i < 7; i++) {
           const a = (i / 6) * Math.PI * 0.95, cl = L1 - 0.9 + Math.sin(a) * 0.62, cy = y0 + 0.62 - Math.cos(a) * 0.62;
@@ -570,7 +577,7 @@ export function lcColShape(b: Box): { boxes: { min: number[]; max: number[] }[];
         B(x1 - 0.6, y0 + H * 0.92, cz + s * 0.15 - 0.04, x1 - 0.5, y1, cz + s * 0.15 + 0.04);
         B(x1 - 0.75, y1 - 0.25, cz + s * 0.15 - 0.04, x1 - 0.35, y1 - 0.15, cz + s * 0.15 + 0.04);
       }
-      B(x1 - 0.9, y0 + H * 0.6, z0 + 0.05, x1 - 0.8, y0 + H * 0.68, z1 - 0.05);
+      B(x1 - 0.9, y0 + H * 0.6, z0 + 0.05, x1 - 0.8, y0 + H * 0.69, z1 - 0.05);
       break;
     }
     case 'l_nut': {        // alas nutcracker: alas, 2 sepatu bot, 2 kaki celana (tingkat jaket/kepala/topi = balok penuh)
@@ -599,6 +606,21 @@ export function lcColShape(b: Box): { boxes: { min: number[]; max: number[] }[];
       }
       break;
     }
+    case 'l_gate':     // menara gerbang Spawn Merah: badan, lis menjorok 0.12, puncak masuk 0.2 (= visual; dulu balok penuh sampai y1 →
+      // udara padat 0.2 u di sekeliling puncak, tampak langit di belakangnya — QA 2026-12-02)
+      B(x0, y0, z0, x1, y1 - 0.8, z1); B(x0 - 0.12, y1 - 0.8, z0 - 0.12, x1 + 0.12, y1 - 0.5, z1 + 0.12);
+      B(x0 + 0.2, y1 - 0.5, z0 + 0.2, x1 - 0.2, y1, z1 - 0.2);
+      break;
+    case 'l_loco': {   // sasis lokomotif: rangka 0.3… + roda penggerak, hub, batang penghubung (= visual; dulu balok penuh dari tanah)
+      if (b.id !== 'TR_LO_CH') return null;
+      const W = LC_LOCO_WHEELS;
+      B(x0, y0 + 0.3, z0, x1, y1, z1);
+      for (let i = 0; i < W.n; i++) for (const z of [z0 - 0.02, z1 - 0.3]) {
+        hulls.push(wheelZ(W.x0 + i * W.dx, W.y, z, W.r, 0, W.w, 16), wheelZ(W.x0 + i * W.dx, W.y, z, W.hub, -0.02, W.w + 0.02, 8));
+      }
+      B(W.rod[0], W.rod[1], z0 - 0.12, W.rod[2], W.rod[3], z0 - 0.02);
+      break;
+    }
     case 'l_clock': case 'l_ctower': {   // ruang lonceng terbuka: 4 tiang sudut + ambang atas + inti gelap mundur (ST_CLOCK_2, CT_2)
       const w = b.id === 'CT_2' ? 0.9 : b.id === 'ST_CLOCK_2' ? 0.8 : 0, top = b.id === 'CT_2' ? 1.2 : 0.5;
       if (!w) return null;
@@ -612,6 +634,17 @@ export function lcColShape(b: Box): { boxes: { min: number[]; max: number[] }[];
   return { boxes, hulls };
 }
 
+/** Roda lokomotif (visual emit.ts l_loco): 4 per sisi di x0 + i·dx, poros y, jari-jari r (16 sisi), tebal w, hub r 0.3 (8 sisi), batang
+ *  penghubung [x0, y0, x1, y1] di sisi Selatan. */
+export const LC_LOCO_WHEELS = { x0: 37.5, dx: 2.6, n: 4, y: 0.8, r: 0.8, w: 0.32, hub: 0.3, rod: [37, 0.75, 46, 0.9] as const };
+/** Titik hull roda bersumbu Z = Geo.prismY(…, r, a, b, n) di dalam makeRotationX(π/2).setPosition(cx, cy, cz): x = cx + r·cos θ,
+ *  y = cy − r·sin θ, z = cz + (a | b). */
+export function wheelZ(cx: number, cy: number, cz: number, r: number, a: number, b: number, n: number): Float32Array {
+  const p: number[] = [];
+  for (let k = 0; k < n; k++) { const t = (k / n) * 2 * Math.PI; for (const l of [a, b]) p.push(cx + Math.cos(t) * r, cy - Math.sin(t) * r, cz + l); }
+  return new Float32Array(p);
+}
+
 /** Siluet samping kereta luncur [sepanjang, y] (= visual emit.ts l_sleigh extrude): sandaran tinggi, dudukan rendah, ujung depan melengkung. */
 export function lcSleighProfile(L0: number, L1: number, y0: number, H: number): [number, number][] {
   return [[L0 + 0.25, y0 + 0.45], [L1 - 1.25, y0 + 0.45], [L1 - 0.55, y0 + 0.85], [L1 - 0.3, y0 + H * 0.62],
@@ -622,36 +655,51 @@ export function lcSleighProfile(L0: number, L1: number, y0: number, H: number): 
 /** Muka tebing batu gunung di batas map (OUT_W/E/S + BLK_SW/SE), dipahat ke DALAM balok: o = kaki di ujung awal, u = arah sepanjang muka,
  *  n = normal ke area main, depth × 1.1 = pahatan maks. SATU sumber visual (nature.ts) & collider (trimesh colliders.ts): dulu collider =
  *  balok penuh → permukaan batu terlihat 0.3…1.2 u di belakang "dinding bening" (sapuan kedalaman 2026-12-01: ±1.2 juta titik). */
-export interface LcRockFace { id: string; o: [number, number, number]; u: [number, number, number]; n: [number, number, number]; L: number; H: number; depth: number; seed: number }
+export interface LcRockFace {
+  id: string; o: [number, number, number]; u: [number, number, number]; n: [number, number, number]; L: number; H: number; depth: number; seed: number;
+  /** Panjang (u) peruncingan pahatan → 0 di ujung s = 0 / s = 1 (sudut cekung tempat muka bertemu muka lain; bibir atas juga tidak
+   *  diturunkan di sana). QA 2026-12-02: dulu kedua muka dipahat penuh sampai ujungnya → baji sudut OUT_S × BLK_SW/SE terbuka, tanpa
+   *  visual & tanpa collider → garis pandang & peluru lolos keluar map. */
+  taper?: [number, number];
+}
 export function lcRockFaces(): LcRockFace[] {
   const H = (id: string) => LC_BOXES.find(b => b.id === id)!.max[1];
   return [
     { id: 'OUT_W', o: [-60, 0, 84], u: [0, 0, -1], n: [1, 0, 0], L: 168, H: H('OUT_W'), depth: 1.1, seed: 8411 },
     { id: 'OUT_E', o: [60, 0, -84], u: [0, 0, 1], n: [-1, 0, 0], L: 168, H: H('OUT_E'), depth: 1.1, seed: 8413 },
-    { id: 'OUT_S', o: [-40, 0, -80], u: [1, 0, 0], n: [0, 0, 1], L: 80, H: H('OUT_S'), depth: 1.1, seed: 8415 },
-    { id: 'BLK_SW', o: [-40, 0, -64], u: [0, 0, -1], n: [1, 0, 0], L: 16, H: H('BLK_SW'), depth: 0.9, seed: 8417 },
+    { id: 'OUT_S', o: [-40, 0, -80], u: [1, 0, 0], n: [0, 0, 1], L: 80, H: H('OUT_S'), depth: 1.1, seed: 8415, taper: [LC_ROCK_TAPER, LC_ROCK_TAPER] },
+    { id: 'BLK_SW', o: [-40, 0, -64], u: [0, 0, -1], n: [1, 0, 0], L: 16, H: H('BLK_SW'), depth: 0.9, seed: 8417, taper: [0, LC_ROCK_TAPER] },
     { id: 'BLK_SW', o: [-60, 0, -64], u: [1, 0, 0], n: [0, 0, 1], L: 20, H: H('BLK_SW'), depth: 0.9, seed: 8419 },
-    { id: 'BLK_SE', o: [40, 0, -80], u: [0, 0, 1], n: [-1, 0, 0], L: 16, H: H('BLK_SE'), depth: 0.9, seed: 8421 },
+    { id: 'BLK_SE', o: [40, 0, -80], u: [0, 0, 1], n: [-1, 0, 0], L: 16, H: H('BLK_SE'), depth: 0.9, seed: 8421, taper: [LC_ROCK_TAPER, 0] },
     { id: 'BLK_SE', o: [40, 0, -64], u: [1, 0, 0], n: [0, 0, 1], L: 20, H: H('BLK_SE'), depth: 0.9, seed: 8423 },
   ];
 }
 /** Pahatan maks semua muka (0.75 + 0.35) × depth — inti collider di belakangnya. */
 export const LC_ROCK_CORE = 1.35;
+/** Panjang peruncingan pahatan di sudut cekung tebing (± satu sel grid 2.4 u). */
+export const LC_ROCK_TAPER = 2.4;
 /** Grid muka tebing (= Geo.grid nu × nv, titik di (i/nu, j/nv), diagonal sel (i,j)–(i+1,j+1)). */
 export function lcRockGrid(f: LcRockFace) {
   const nA = vnoise(8, 4, f.seed), nB = vnoise(32, 12, f.seed + 1);
   const nu = Math.max(2, Math.round(f.L / 2.4)), nv = Math.max(2, Math.round(f.H / 1.6));
+  const [ta, tb] = f.taper ?? [0, 0];
   const at = (s: number, t: number): [number, number, number] => {
-    const foot = Math.min(1, t / 0.06);
-    const d = (nA(s * f.L / 40, t) * 0.75 + nB(s * f.L / 12, t * 3) * 0.35) * f.depth * foot * foot;
-    const y = t * f.H - (t > 0.98 ? nB(s * 7, 0.3) * 1.2 : 0);
+    const foot = Math.min(1, t / 0.06), end = (ta ? Math.min(1, (s * f.L) / ta) : 1) * (tb ? Math.min(1, ((1 - s) * f.L) / tb) : 1);
+    const d = (nA(s * f.L / 40, t) * 0.75 + nB(s * f.L / 12, t * 3) * 0.35) * f.depth * foot * foot * end;
+    const y = t * f.H - (t > 0.98 ? nB(s * 7, 0.3) * 1.2 * end : 0);
     return [f.o[0] + f.u[0] * s * f.L - f.n[0] * d, y, f.o[2] + f.u[2] * s * f.L - f.n[2] * d];
   };
   return { nu, nv, at };
 }
 
+/** Balok bubungan atap pelana menjorok sejauh ini di luar kedua bidang pelana (visual emit.ts gableRoofZ & collider atap katedral; dulu
+ *  ujungnya sebidang segitiga pelana = z-fighting). */
+export const LC_RIDGE_OUT = 0.03;
 /** Ruang dalam katedral (= visual emit.ts cathedralInterior): langit-langit kayu = muka bawah atap pelana dari tepi YE ke bubungan YR. */
 export const LC_CATH_IN = { X0: -58.5, X1: -39.5, Z0: -58.5, Z1: -37.5, YE: 12, YR: 20 };
+/** Lebar (sumbu Z) kaki kuda-kuda: kaki Barat 0.32, Timur 0.30 — kedua kaki bertumpuk di puncak; lebar sama = muka Z sebidang
+ *  (z-fighting serat kayu di puncak langit-langit). */
+export const lcCathLegW = (dir: number) => (dir > 0 ? 0.32 : 0.3);
 /** Posisi Z kuda-kuda kayu (tiap 3.5 u). */
 export function lcCathTrusses(): number[] {
   const out: number[] = [];
@@ -670,10 +718,10 @@ export function lcCathRoofParts() {
     prism([[xs[0], YE], [xs[1], YE], [CX, YR]], za, Z0), prism([[xs[0], YE], [xs[1], YE], [CX, YR]], Z1, zb),
   ];
   const boxes: { min: number[]; max: number[] }[] = [], beams: { a: [number, number, number]; b: [number, number, number]; w: number; h: number }[] = [];
-  boxes.push({ min: [CX - 0.2, YR - 0.12, za], max: [CX + 0.2, YR + 0.08, zb] });   // balok bubungan (visual gableRoofZ) — tampak di puncak langit-langit
+  boxes.push({ min: [CX - 0.2, YR - 0.12, za - LC_RIDGE_OUT], max: [CX + 0.2, YR + 0.08, zb + LC_RIDGE_OUT] });   // balok bubungan (visual gableRoofZ)
   for (const z of lcCathTrusses()) {
     boxes.push({ min: [X0, YE - 0.35, z - 0.18], max: [X1, YE, z + 0.18] }, { min: [CX - 0.18, YE, z - 0.18], max: [CX + 0.18, YR - 0.4, z + 0.18] });
-    for (const xa of [X0, X1]) beams.push({ a: [xa, YE - 0.2, z], b: [CX, YR - 0.2, z], w: 0.32, h: 0.36 });
+    for (const xa of [X0, X1]) beams.push({ a: [xa, YE - 0.2, z], b: [CX, YR - 0.2, z], w: lcCathLegW(xa === X0 ? 1 : -1), h: 0.36 });
   }
   return { hulls, boxes, beams };
 }
@@ -682,7 +730,7 @@ export function lcCathRoofParts() {
 export const LC_HORSE_PARTS: [string, [number, number, number], [number, number, number]][] = [
   ['body', [-0.3, 1.45, -0.85], [0.3, 2.05, 0.65]], ['head', [-0.22, 1.9, 0.55], [0.22, 2.55, 0.95]], ['saddle', [-0.32, 1.95, -0.3], [0.32, 2.08, 0.2]],
   ...[-0.7, 0.5].flatMap(sz => [-0.2, 0.2].map((sx): [string, [number, number, number], [number, number, number]] => ['leg', [sx - 0.07, 1.2, sz - 0.07], [sx + 0.07, 1.5, sz + 0.07]])),
-  ['pole', [-0.05, 0.4, -0.05], [0.05, 7.2, 0.05]], ['blanket', [-0.32, 2.05, -0.4], [0.32, 2.15, 0.1]],
+  ['pole', [-0.05, 0.4, -0.05], [0.05, 7.2, 0.05]], ['blanket', [-0.33, 2.05, -0.4], [0.33, 2.15, 0.1]],   // (±0.32 = sebidang pelana)
 ];
 /** Titik & yaw kuda ke-i (yaw visual: kepala searah putaran). */
 export function lcHorse(i: number): { x: number; z: number; yaw: number } {
@@ -783,8 +831,11 @@ export const TREE_TIERS: [number, number, number, number][] = [[2.4, 10, 6.6, 3.
 export const CAROUSEL: { x: number; z: number; r: number; horses: number } = { x: 0, z: 45, r: 5, horses: 8 };
 /** Air mancur beku di plaza katedral. */
 export const FOUNTAIN: { x: number; z: number; r: number } = { x: -48, z: -26.5, r: 2.8 };
-/** Semburan air mancur yang membeku (profil [y, r] cembung — collider hull = visual es). Puncak 7.0: di luar pita relatif tanah & kolam. */
+/** Semburan air mancur yang membeku (profil [y, r]; puncak 7.0: di luar pita relatif tanah & kolam). Profil TIDAK cembung (lereng
+ *  −0.25 → −0.10 → −0.20): collider = hull per pasang cincin (colliders.ts latheHulls, pola lonceng) dari titik lathe yang SAMA dengan
+ *  visual es (emit.ts latheGeo, FOUNTAIN_SEG sisi) — dulu satu hull menjembatani lekukan, ≤ 0.085 u di depan es (QA 2026-12-02). */
 export const FOUNTAIN_JET: readonly (readonly [number, number])[] = [[1.2, 0.95], [1.8, 0.8], [3.2, 0.55], [4.6, 0.4], [5.8, 0.28], [6.6, 0.16], [7.0, 0.08]];
+export const FOUNTAIN_SEG = 12;
 /** Gundukan salju pelindung: [id, x, z, rx, rz, tinggi] (tinggi 1.0 = dilompati / 2.4 = pelindung penuh). */
 export const LC_SNOWBANKS: [string, number, number, number, number, number][] = [
   ['SB_1', -54, 66, 1.8, 3.2, 2.4], ['SB_2', 54, 68, 1.6, 3.0, 2.4], ['SB_4', 22, -4, 2.6, 1.4, 2.4],
@@ -845,12 +896,12 @@ export const LC_HULLS: LcHull[] = [
       pts: boxHull(CAROUSEL.x + Math.cos(a) * 3.5, CAROUSEL.z + Math.sin(a) * 3.5, -a, 0.35, 0.95, 1.2, 2.6) };
   }),
   // pohon Natal raksasa (4 tingkat daun)
-  ...TREE_TIERS.map(([y0, y1, r0, r1], i): LcHull => ({ id: `SQ_TREE_T${i + 1}`, style: 'l_xtree', pts: frustum(TREE_C[0], TREE_C[1], y0, y1, r0, r1) })),
+  ...TREE_TIERS.map(([y0, y1, r0, r1], i): LcHull => ({ id: `SQ_TREE_T${i + 1}`, style: 'l_xtree', pts: frustum(TREE_C[0], TREE_C[1], y0, y1, r0, r1, TREE_SEG) })),
   // pinus
-  ...LC_PINES.flatMap(([id, x, z, h]) => pineTiers(h).map(([y0, y1, r0, r1], i): LcHull => ({ id: `${id}_T${i + 1}`, style: 'l_pine', pts: frustum(x, z, y0, y1, r0, r1, 10) }))),
+  ...LC_PINES.flatMap(([id, x, z, h]) => pineTiers(h).map(([y0, y1, r0, r1], i): LcHull => ({ id: `${id}_T${i + 1}`, style: 'l_pine', pts: frustum(x, z, y0, y1, r0, r1, PINE_SEG) }))),
   // air mancur beku: kolam (permukaan es Y 1.2) + patung malaikat (puncak 7.0: di luar pita relatif tanah & kolam)
   { id: 'FTN_BASIN', style: 'l_fountain', cover: true, pts: frustum(FOUNTAIN.x, FOUNTAIN.z, 0, 1.2, FOUNTAIN.r, FOUNTAIN.r - 0.15) },
-  { id: 'FTN_STATUE', style: 'l_fountain', pts: lathe(FOUNTAIN.x, FOUNTAIN.z, FOUNTAIN_JET, 12) },
+  { id: 'FTN_STATUE', style: 'l_fountain', pts: lathe(FOUNTAIN.x, FOUNTAIN.z, FOUNTAIN_JET, FOUNTAIN_SEG) },
   // lonceng gapura Jembatan Lonceng (mulut Y 8.3 = 5.3 di atas geladak)
   { id: 'BR_C_BELL', style: 'l_bell', pts: lathe(0, 10, BELL_PROFILE.map(([y, r]) => [8.3 + y, r] as const)) },
   // gundukan salju
@@ -859,10 +910,17 @@ export const LC_HULLS: LcHull[] = [
   { id: 'BS_FIRE', style: 'l_firepit', pts: frustum(LC_FIREPIT.x, LC_FIREPIT.z, 0, LC_FIREPIT.h, LC_FIREPIT.r0, LC_FIREPIT.r1, LC_FIREPIT.n) },
 ];
 
-/** Pembatas tak terlihat di atas kereta & tanggul Utara (grup BARRIER: granat/karakter/benda lepas tertahan; peluru & garis pandang
- *  tembus) — granat yang dilambungkan tidak jatuh ke luar map lewat atas kereta. */
+/** Pembatas tak terlihat (grup BARRIER: granat/karakter/benda lepas tertahan; peluru & garis pandang tembus): di atas kereta & tanggul
+ *  Utara (granat yang dilambungkan tidak jatuh ke luar map), dan di atas SEMUA tebing batas — puncak tebing Barat/Timur/Selatan (14) &
+ *  blok sudut BLK_SW/SE (12) sampai Y 40 (QA 2026-12-02: pemain yang terpanjat ke puncak tebing lewat bug status menapak berjalan
+ *  keluar map & jatuh di z −97; kini dinding tak terlihat menerus dari tanah sampai Y 40 di semua sisi). */
 export const LC_BARRIERS: { min: [number, number, number]; max: [number, number, number] }[] = [
   { min: [-60, 9.6, 75], max: [60, 40, 84] },
+  { min: [-64, 14, -84], max: [-60, 40, 84] },     // tebing Barat OUT_W
+  { min: [60, 14, -84], max: [64, 40, 84] },       // tebing Timur OUT_E
+  { min: [-60, 14, -84], max: [60, 40, -80] },     // tebing Selatan OUT_S
+  { min: [-60, 12, -80], max: [-40, 40, -64] },    // blok sudut BLK_SW
+  { min: [40, 12, -80], max: [60, 40, -64] },      // blok sudut BLK_SE
 ];
 
 /** Batas area bermain. */

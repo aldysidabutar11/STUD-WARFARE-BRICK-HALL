@@ -6,6 +6,10 @@ import { blackbox } from './BlackBox';
 import type { TouchControls } from './Touch';
 
 const PREVENT = new Set(['Tab', 'Space', 'Backquote', 'F3']);
+/** Tombol navigasi keyboard bawaan browser: Tab = pindah fokus, Spasi = tekan tombol / buka pilihan. Di menu dibiarkan bekerja. */
+const NAV_KEYS = new Set(['Tab', 'Space']);
+/** Menu DOM sedang tampil (Menus memasang .menu di #ui). DOM tiruan test tanpa querySelector = tidak ada menu. */
+const menuShown = () => typeof document.querySelector === 'function' && document.querySelector('#ui > .menu') !== null;
 /** Pintasan browser yang memuat ulang / berpindah halaman / membuka UI browser — DICEGAH selama bermain (mouse terkunci): F1 bantuan,
  *  F5 refresh, F6 bilah alamat, F7 caret browsing, F10 menu, plus semua kombinasi Ctrl/⌘/Alt (Ctrl+R refresh, Ctrl+S/P/F/D, Alt+←).
  *  Laporan pengguna 2026-11-25: host ter-refresh di tengah Eliminasi → semua teman terlempar (dugaan Ctrl+R: kelingking melorot dari
@@ -78,7 +82,7 @@ export class Input {
     window.addEventListener('keydown', (e) => {
       if (typing(e)) return;
       const browserKey = this.locked && (BROWSER_KEYS.has(e.code) || e.code.startsWith('Control') || e.ctrlKey || e.metaKey || e.altKey);
-      if (PREVENT.has(e.code) || browserKey) e.preventDefault();
+      if (this.stopDefault(e) || browserKey) e.preventDefault();
       if (browserKey) { const r = reloadCombo(e); if (r) blackbox.log('pintasan-dicegah', `${r} ditekan saat bermain (refresh dibatalkan)`, 2000); }
       // tombol yang masih ditahan saat kembali ke jendela: repeat dari OS → tandai ditahan (tanpa "ditekan")
       if (e.repeat) { this.down.add(e.code); return; }
@@ -88,7 +92,8 @@ export class Input {
       this.onKey?.(e.code);
     });
     window.addEventListener('keyup', (e) => {
-      if (PREVENT.has(e.code) && !typing(e)) e.preventDefault();
+      // keyup juga: Spasi menekan <button> saat keyup → keyup yang dicegah = tombol menu tidak pernah tertekan
+      if (!typing(e) && this.stopDefault(e)) e.preventDefault();
       this.down.delete(e.code);
       this.released.add(e.code);
     });
@@ -139,6 +144,20 @@ export class Input {
     document.addEventListener('fullscreenchange', () => {
       if (!document.fullscreenElement) this.keyboardLocked = false;
     });
+  }
+
+  /**
+   * Tab / Spasi / ` / F3 dicegah dari browser? ` & F3 selalu (panel debug / overlay). Tab & Spasi hanya saat bermain: mouse terkunci,
+   * atau tanpa menu & tanpa elemen terfokus (main pakai gamepad / sentuh: Tab = papan skor, Spasi = lompat). Di menu dibiarkan: Tab
+   * memindah fokus, Spasi menekan tombol / pilihan (laporan QA 2026-12-02: dulu selalu dicegah → Tab tidak pernah memindah fokus dari
+   * BODY, Spasi tidak menekan tombol, menu tidak bisa dipakai tanpa mouse).
+   */
+  private stopDefault(e: KeyboardEvent): boolean {
+    if (!PREVENT.has(e.code)) return false;
+    if (!NAV_KEYS.has(e.code) || this.locked) return true;
+    const t = e.target;
+    const bare = !t || t === window || t === document || t === document.body || t === document.documentElement || t === this.canvas;
+    return bare && !menuShown();
   }
 
   /** Chrome memberi jeda ±1 s setelah Esc sebelum lock ulang diizinkan. */

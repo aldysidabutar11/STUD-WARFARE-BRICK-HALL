@@ -164,6 +164,38 @@ export function validate(raw: Partial<Settings> | null): Settings {
   };
 }
 
+/**
+ * "Reset ke bawaan" di layar Pengaturan memakai pembagian SEMUA kunci Settings menjadi dua daftar (laporan QA 2026-12-02: reset
+ * ikut menghapus karakter, pistol, senjata jarak dekat, nama pemain & ketiga template tata letak sentuh). tests/uiQa.test.ts
+ * mewajibkan setiap kunci DEFAULTS masuk TEPAT satu daftar → kunci baru yang lupa diklasifikasikan membuat test gagal.
+ *  - KEEP_ON_RESET: DATA pemain & pilihan dari layar lain — loadout (senjata utama/pistol + optik, jarak dekat), karakter, nama,
+ *    aturan match & bot (Atur Match), map, tombol (punya "Reset tombol" sendiri di Kontrol), preset grafis (ganti preset memuat ulang
+ *    halaman), 3 template tata letak sentuh + template aktif (editor tata letak), status petunjuk sentuh → dipertahankan.
+ *  - RESET_KEYS: pengaturan yang diatur di layar Pengaturan → kembali ke DEFAULTS.
+ */
+export const KEEP_ON_RESET = [
+  'weapon', 'scope', 'pistol', 'pscope', 'melee', 'charVariant', 'playerName',
+  'mode', 'scoreLimit', 'timeLimit', 'roundsToWin', 'difficulty', 'allies', 'enemies', 'map',
+  'binds', 'bindsVer', 'preset', 'touchTemplates', 'touchTemplate', 'touchHintSeen',
+] as const satisfies readonly (keyof Settings)[];
+export const RESET_KEYS = [
+  'sens', 'adsMult', 'fov', 'invertY', 'adsToggle', 'crouchToggle', 'padSens',
+  'volMaster', 'volSfx', 'volUi', 'voice', 'volVoice', 'showFps', 'fullPause',
+  'xhShape', 'xhMode', 'xhColor', 'xhAlpha', 'xhLen', 'xhThick', 'xhGap', 'xhDotSize', 'xhDotAlpha', 'xhCircleR', 'xhCircleThick',
+  'xhOutline', 'xhOutlineThick', 'xhOutlineAlpha', 'xhDynMult',
+  'brightness', 'shake', 'renderScale', 'fpsCap', 'gfxBloom', 'gfxSsao', 'gfxReflect', 'gfxFog', 'gfxDust',
+  'minimap', 'nameplates', 'killcam', 'dmgNumbers', 'nadeArc', 'killStars', 'chatBots',
+  'mobileMode', 'touchSens', 'gyroMode', 'gyroSens', 'gyroAdsSens', 'gyroInvertX', 'gyroInvertY', 'gyroSpace', 'aimAssist',
+  'fireLeft', 'tapAds', 'doubleTapSwitch', 'sprintLock', 'haptics', 'touchOpacity', 'touchScale',
+] as const satisfies readonly (keyof Settings)[];
+
+/** Hasil "Reset ke bawaan": RESET_KEYS = bawaan, KEEP_ON_RESET = nilai sekarang (salinan bersih lewat validate). */
+export function resetSettings(cur: Settings): Settings {
+  const out: Record<string, unknown> = { ...DEFAULTS };
+  for (const k of KEEP_ON_RESET) out[k] = cur[k];
+  return validate(out as Partial<Settings>);
+}
+
 export function loadSettings(): Settings {
   try { return validate(JSON.parse(localStorage.getItem(KEY) ?? 'null')); } catch { return validate(null); }
 }

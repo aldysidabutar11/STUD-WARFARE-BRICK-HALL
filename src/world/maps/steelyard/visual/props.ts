@@ -36,8 +36,11 @@ export function emitProp(geo: Geo, p: SYProp) {
     case 'spool': spool(geo, rng); break;
     case 'crate': crate(geo, rng); break;
     case 'crateStack':
+      // peti atas RATA dengan peti bawah = balok collider 3.0 × 5.6 × 3.0 (QA 2026-12-02: dulu digeser ±0.06 & diputar ±0.04 rad acak →
+      // sudut collider menonjol di udara di tepi atas & sambungan). 3 panggilan rng acak lama tetap dikonsumsi → warna/stensil sama.
       crate(geo, rng);
-      geo.push(TRY((rng() - 0.5) * 0.12, 2.8, (rng() - 0.5) * 0.12, (rng() - 0.5) * 0.08)); crate(geo, rng); geo.pop();
+      rng(); rng(); rng();
+      geo.push(TRY(0, 2.8, 0, 0)); crate(geo, rng); geo.pop();
       break;
     case 'barrier': barrier(geo, rng); break;
     case 'car': car(geo, rng); break;
@@ -383,7 +386,9 @@ function car(geo: Geo, rng: () => number) {
     m.setPosition(x, CW.r * flat, sd * CW.z0);
     geo.push(m);
     geo.color(0x2d2c29);
-    geo.prismY('rubber', 0, 0, CW.r, 0, CW.w, CW.n, { smooth: true, top: false, uvScale: 1, vScale: 1.3 });
+    // tutup sisi dalam (menghadap kolong; dulu terbuka → dari kolong ban tembus pandang, padahal collider roda prisma tertutup — QA
+    // 2026-12-02). Tanpa panggilan rng tambahan (syPropHulls meniru urutan rng car()).
+    geo.prismY('rubber', 0, 0, CW.r, 0, CW.w, CW.n, { smooth: true, top: false, bottom: true, uvScale: 1, vScale: 1.3 });
     geo.color(0x26241f);
     geo.disc('rubber', 0, CW.w, 0, CW.r, CW.n, 1, 0, 0.02, 0.46);
     geo.color(0x55524c);

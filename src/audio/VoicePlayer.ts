@@ -72,8 +72,10 @@ export class VoicePlayer {
     this.played++;
   }
 
-  /** Campuran: gain (0–1), cutoff lowpass (Hz), posisi sumber di dunia (arah dari pendengar). */
+  /** Campuran: gain (0–1), cutoff lowpass (Hz), posisi sumber di dunia (arah dari pendengar). Nilai tak-finit (posisi entitas NaN
+   *  sesaat) → campuran terakhir dipertahankan: AudioParam melempar TypeError untuk NaN/±∞ (dulu di dalam loop game; QA STB-02). */
   mix(gain: number, cutoff: number, x: number, y: number, z: number) {
+    if (!Number.isFinite(gain) || !Number.isFinite(cutoff) || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return;
     const m = this.m, t = this.ac.currentTime;
     if (Math.abs(gain - m.gain) > 0.005) { this.amp.gain.setTargetAtTime(gain, t, 0.05); m.gain = gain; }
     if (Math.abs(cutoff - m.cutoff) > m.cutoff * 0.02) { this.lp.frequency.setTargetAtTime(cutoff, t, 0.05); m.cutoff = cutoff; }

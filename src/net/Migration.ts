@@ -26,7 +26,7 @@ export function makePlan(code: string, pids: readonly string[], pings: Readonly<
 const PID = /^p\d{1,6}$/;
 export function parsePlan(raw: unknown): Plan | null {
   if (!raw || typeof raw !== 'object') return null;
-  const r = raw as Record<string, unknown>, code = parseRoomCode(String(r.code ?? ''));
+  const r = raw as Record<string, unknown>, code = parseRoomCode(r.code);   // bukan string → null (String(objek) bisa melempar)
   if (!code || !Array.isArray(r.order)) return null;
   const order = [...new Set(r.order.filter((p): p is string => typeof p === 'string' && PID.test(p)))].slice(0, 2 * XCFG.lobby.teamSize);
   return { code, order };
@@ -70,6 +70,8 @@ export interface MatchSave {
 
 const fin = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
+/** Id senjata/optik dari jaringan: hanya string, maks 24 (String(objek) bisa melempar; panjang tak terbatas dulu lolos). */
+const txt = (v: unknown) => (typeof v === 'string' ? v.slice(0, 24) : '');
 const isWin = (v: unknown): v is Win => v === 'blue' || v === 'red' || v === 'draw';
 /** Keadaan match yang bisa dilanjutkan (bukan menu/loadout). */
 const LIVE_STATES = new Set<string>(['COUNTDOWN', 'PLAYING', 'ROUND_END', 'ENDED', 'RESULTS']);
@@ -92,13 +94,13 @@ export function parseSave(raw: unknown): MatchSave | null {
     const n = (k: typeof nums[number]) => e[k] as number;
     ents.push({ id: e.id, alive: !!e.alive, hp: clamp(Math.round(n('hp')), 0, maxHp), respawnT: clamp(n('respawnT'), 0, 30),
       protectT: clamp(n('protectT'), 0, 10), x: clamp(n('x'), -500, 500), y: clamp(n('y'), -100, 200), z: clamp(n('z'), -500, 500),
-      yaw: n('yaw'), pitch: clamp(n('pitch'), -1.6, 1.6), weapon: String(e.weapon ?? ''), scope: String(e.scope ?? ''),
+      yaw: n('yaw'), pitch: clamp(n('pitch'), -1.6, 1.6), weapon: txt(e.weapon), scope: txt(e.scope),
       ammo: clamp(Math.round(n('ammo')), 0, 200), reserve: clamp(Math.round(n('reserve')), 0, 2000), modeIdx: clamp(Math.round(n('modeIdx')), 0, 4),
       grenades: clamp(Math.round(n('grenades')), 0, 9), stats: (e.stats as number[]).map(s => clamp(Math.round(s), 0, 1e7)),
       flashes: fin(e.flashes) ? clamp(Math.round(e.flashes), 0, 9) : 1,
-      pistol: String(e.pistol ?? '').slice(0, 24), pscope: String(e.pscope ?? '').slice(0, 24),
+      pistol: txt(e.pistol), pscope: txt(e.pscope),
       ammo2: fin(e.ammo2) ? clamp(Math.round(e.ammo2), 0, 200) : -1, reserve2: fin(e.reserve2) ? clamp(Math.round(e.reserve2), 0, 2000) : -1,
-      mode2: fin(e.mode2) ? clamp(Math.round(e.mode2), 0, 4) : 0, melee: String(e.melee ?? '').slice(0, 24),
+      mode2: fin(e.mode2) ? clamp(Math.round(e.mode2), 0, 4) : 0, melee: txt(e.melee),
       streak: clamp(Math.round(n('streak')), 0, 999), variant: cleanVariant(e.variant) });
   }
   return { v: SAVE_V, state: r.state as MatchStateName, round: clamp(Math.round(r.round), 0, 99), timeLeft: clamp(r.timeLeft, 0, 7200),

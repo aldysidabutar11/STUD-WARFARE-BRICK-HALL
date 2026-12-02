@@ -1,16 +1,22 @@
 // tests/lonceng.test.ts — denah, tangga, sungai beku & jembatan, nav & garis pandang Lembah Lonceng (desa bersalju malam Natal, map
 // Bomb Mission ke-3). Collider = LC_BOXES + ramp convexHull + hull (atap, pohon, komidi putar, ...) + bola manusia salju + pembatas di
-// atas kereta persis seperti di game (loncengColliders → Rapier); garis pandang & edge memakai raycast Rapier.
+// atas kereta & tebing batas persis seperti di game (loncengColliders → Rapier); garis pandang & edge memakai raycast Rapier; gerak
+// pemain di batas map memakai PlayerController + KCC asli.
 import { beforeAll, describe, expect, it } from 'vitest';
+import { setCurrentMap } from '../src/world/maps/registry';
 import { physics } from '../src/physics/Physics';
+import { QUERY, moveQuery } from '../src/physics/groups';
+import { PlayerController, type MoveIntent } from '../src/entities/PlayerController';
+import { moveFeel, mapTempo } from '../src/entities/moveFeel';
+import { CFG } from '../src/config/gameConfig';
 import { NavGraph } from '../src/world/NavGraph';
 import { distToBoxXZ, stairFrame, stairHeightAt, type Box } from '../src/world/MapData';
 import {
-  LC_BARRIERS, LC_BOUNDS, LC_BOXES, LC_ENV_PROBE, LC_HULLS, LC_LEVELS, LC_MENU_CAM, LC_PRACTICE, LC_SITES, LC_SNOWMEN, LC_SPAWNS, LC_STAIRS,
+  FOUNTAIN_SEG, LC_BARRIERS, LC_BOUNDS, LC_BOXES, LC_ENV_PROBE, LC_HULLS, LC_LEVELS, LC_MENU_CAM, LC_PRACTICE, LC_SITES, LC_SNOWMEN, LC_SPAWNS, LC_STAIRS,
   SNOWMAN_BALLS, LC_HORSE_PARTS, lcBalusParts, lcCathRoofParts, lcColShape, lcRockFaces, lcSurfaceAt, lcZoneName,
 } from '../src/world/maps/lonceng/layout';
 import { LC_LANES, LC_NAV } from '../src/world/maps/lonceng/nav';
-import { bellHulls, loncengColliders } from '../src/world/maps/lonceng/colliders';
+import { latheHulls, loncengColliders } from '../src/world/maps/lonceng/colliders';
 import { removeColliders } from '../src/world/maps/shared';
 import { XCFG } from '../src/config/extraConfig';
 
@@ -43,6 +49,8 @@ const floorBelow = (y: number) => LEVELS.filter(l => l <= y + 1e-6).pop() ?? -3;
 let cols: ReturnType<typeof loncengColliders>;
 beforeAll(async () => {
   await physics.init();
+  setCurrentMap('lonceng');
+  moveFeel.tempo = mapTempo('lonceng');
   cols = loncengColliders();
   physics.world.step();
 });
@@ -130,9 +138,69 @@ describe('Lembah Lonceng — sungai beku, jembatan & tangga', () => {
     expect(3).toBeGreaterThan(1.383 + 0.6);
     for (const id of ['LND_NW', 'LND_SE', 'LND_SW', 'LND_NE']) { const b = LC_BOXES.find(q => q.id === id)!; expect(b.max[1]).toBe(0); expect(b.min[1]).toBe(-3); }
   });
-  it('pembatas di atas kereta: grup BARRIER (peluru & garis pandang tembus, granat tertahan)', () => {
-    expect(LC_BARRIERS.length).toBe(1);
+  it('pembatas di atas kereta & di atas SEMUA tebing batas: grup BARRIER (peluru & garis pandang tembus, granat tertahan)', () => {
+    expect(LC_BARRIERS.length).toBe(6);
     expect(physics.losBlocked(0, 12, 70, 0, 12, 83)).toBe(false);
+    // peluru & garis pandang melewati pembatas di atas tebing Barat/Timur/Selatan & blok sudut (langit tetap terlihat, tembakan ke luar)
+    for (const [ax, ay, az, bx, by, bz] of [[-50, 20, 0, -70, 25, 0], [50, 20, 10, 70, 26, 10], [0, 20, -70, 0, 26, -92], [-30, 18, -60, -52, 30, -78],
+      [45, 16, -60, 52, 30, -78]]) {
+      expect(physics.losBlocked(ax, ay, az, bx, by, bz), `${ax},${az}`).toBe(false);
+      expect(physics.raycast({ x: ax, y: ay, z: az }, { x: bx - ax, y: by - ay, z: bz - az }, 1, QUERY.BULLET_STATIC), `peluru ${ax},${az}`).toBeLessThan(0);
+    }
+  });
+  it('batas map tertutup sampai Y 40 untuk gerak: sinar kapsul (moveQuery) dari dalam map ke luar tertahan di semua sisi & ketinggian', () => {
+    // QA 2026-12-02: puncak tebing batas (OUT_W/E/S 14, BLK_SW/SE 12) tanpa pembatas → pemain yang terpanjat (bug status menapak) berjalan
+    // di atas balok tebing lalu jatuh ke luar map. Kini dinding tak terlihat menerus dari tanah sampai Y 40 di keempat sisi.
+    const Q = moveQuery('blue'), bad: string[] = [];
+    const probe = (x: number, y: number, z: number, dx: number, dz: number, what: string) => {
+      const t = physics.raycast({ x, y, z }, { x: dx, y: 0, z: dz }, 4, Q);
+      if (t < 0) bad.push(`${what} ${x},${y},${z}`);
+    };
+    for (let y = 0.5; y < 40; y += 1.5) {
+      for (let z = -63; z < 80; z += 3) { probe(-58.5, y, z, -1, 0, 'Barat'); probe(58.5, y, z, 1, 0, 'Timur'); }
+      for (let z = -79; z < -64; z += 3) {                                      // blok sudut (muka ke area main) & di atasnya tebing W/E
+        probe(-38.5, y, z, -1, 0, 'BLK_SW'); probe(38.5, y, z, 1, 0, 'BLK_SE');
+        if (y > 12.2) { probe(-58.5, y, z, -1, 0, 'Barat/BLK_SW'); probe(58.5, y, z, 1, 0, 'Timur/BLK_SE'); }
+      }
+      for (let x = -39; x < 40; x += 3) probe(x, y, -78.5, 0, -1, 'Selatan');
+      for (let x = -59; x < -40; x += 3) {
+        probe(x, y, -62.5, 0, -1, 'BLK_SW'); probe(-x, y, -62.5, 0, -1, 'BLK_SE');
+        if (y > 12.2) { probe(x, y, -78.5, 0, -1, 'Selatan/BLK_SW'); probe(-x, y, -78.5, 0, -1, 'Selatan/BLK_SE'); }
+      }
+      if (y > 9.7) for (let x = -59; x < 60; x += 3) probe(x, y, 73.5, 0, 1, 'Utara');   // di bawah 9.6: kereta & tanggul (STATIC)
+    }
+    expect(bad.slice(0, 10)).toEqual([]);
+  });
+  it('pemain (PlayerController + KCC asli) di atas puncak tebing — lari, lompat, terus menekan ke luar 4 s — tetap di dalam map', () => {
+    const DT = CFG.world.fixedStep, bad: string[] = [];
+    // [x, y, z, yaw] — yaw 0 = −Z, π/2 = −X, −π/2 = +X, π = +Z (forward = (−sin yaw, −cos yaw))
+    const cases: [number, number, number, number][] = [
+      [-58.5, 15, 0, Math.PI / 2], [-58.5, 15, 40, Math.PI / 2], [58.5, 15, -20, -Math.PI / 2], [58.5, 15, 30, -Math.PI / 2],
+      [0, 15, -78.5, 0], [30, 15, -78.5, 0], [-50, 12.6, -62.5, 0], [50, 12.6, -62.5, 0], [-38.5, 12.6, -72, Math.PI / 2],
+      [38.5, 12.6, -72, -Math.PI / 2], [-30, 11, 74, Math.PI], [20, 11, 74, Math.PI],
+      // sudah berdiri di puncak balok tebing (keadaan yang dicapai lewat bug) → tidak boleh menuju ke luar batas balok
+      [-52, 12.3, -72, 0], [50, 12.3, -76, -Math.PI / 2],
+    ];
+    const mi: MoveIntent = { ix: 0, iz: 1, yaw: 0, jump: false, sprint: true, crouch: false, ads: false, cooking: false, wantFire: false, speedMult: 1 };
+    for (const [x, y, z, yaw] of cases) {
+      const c = new PlayerController(997, x, y, z);
+      c.teleport(x, y, z);
+      mi.yaw = yaw;
+      for (let i = 0; i < 240; i++) {
+        mi.jump = i % 20 === 0;
+        c.fixedUpdate(DT, mi, false);
+        physics.world.step();
+        const p = c.pos;
+        // batas + pahatan tebing (≤ 1.2 u ke dalam balok) − jari-jari kapsul
+        if (p.x < -61.5 || p.x > 61.5 || p.z < -81.5 || p.z > 80.2 || p.y < -5) {
+          bad.push(`${x},${y},${z} → ${p.x.toFixed(2)},${p.y.toFixed(2)},${p.z.toFixed(2)}`);
+          break;
+        }
+      }
+      c.dispose();
+      physics.world.step();
+    }
+    expect(bad).toEqual([]);
   });
 });
 
@@ -322,7 +390,9 @@ describe('Lembah Lonceng — area, permukaan, latihan', () => {
     // tebing batas: balok utuh BARRIER + inti STATIC (+1 per balok) + muka batu trimesh; atap katedral: hull CAT_ROOF → baji, pelana, kuda-kuda
     const rocks = new Set(lcRockFaces().map(f => f.id)).size + lcRockFaces().length;
     const cath = lcCathRoofParts(), cathN = cath.hulls.length + cath.boxes.length + cath.beams.length - 1;
-    const bells = LC_HULLS.filter(h => h.style === 'l_bell').reduce((n, h) => n + bellHulls(h.pts).length - 1, 0);
+    // profil putar tidak cembung (lonceng, semburan air mancur): satu hull per pasang cincin
+    const bells = LC_HULLS.filter(h => h.style === 'l_bell' || h.id === 'FTN_STATUE')
+      .reduce((n, h) => n + latheHulls(h.pts, h.style === 'l_bell' ? 16 : FOUNTAIN_SEG).length - 1, 0);
     const horses = LC_HULLS.filter(h => h.id.startsWith('CAR_HORSE_')).length * LC_HORSE_PARTS.length;
     expect(cols.length).toBe(LC_BOXES.length + LC_STAIRS.length + LC_HULLS.length + LC_SNOWMEN.length * SNOWMAN_BALLS.length + LC_BARRIERS.length + balus
       + rocks + cathN + bells + horses);

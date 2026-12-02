@@ -5,6 +5,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import SQL from '../supabase/accounts.sql?raw';
+import KEEPALIVE from '../supabase/keepalive.sql?raw';
 import { buildReport, submitArgs, type MatchReport } from '../src/game/Leaderboard';
 import { MAP_IDS } from '../src/world/maps/types';
 
@@ -211,5 +212,41 @@ describe('hapus akun', () => {
     expect(await count('select count(*)::int n from auth.users')).toBe(3);
     expect(await count(`select count(*)::int n from public.match_results where user_id = '${A}'`)).toBe(1);
     expect(denied(await as('anon', null, 'select public.delete_my_account()'))).toBe(true);
+  });
+});
+
+describe('QA 2026-12-02 (SEC-09): batas laju tahan RPC paralel & tabel keepalive', () => {
+  const E = '00000000-0000-0000-0000-00000000000e';
+  it('submit_match mengambil kunci per pengguna sebelum membaca batas laju (kiriman paralel diproses berurutan)', async () => {
+    // PGlite = satu koneksi tanpa pid (balapan transaksi sungguhan tidak bisa diputar ulang) → dicek kuncinya benar-benar dipegang sampai
+    // transaksi selesai, lalu batas laju tetap berlaku untuk kiriman berikutnya
+    await sql(`insert into auth.users values ('${E}', 'e@x.test') on conflict do nothing`);
+    expect((await as('authenticated', E, 'select public.set_username($1)', ['Paralel'])).err).toBeUndefined();
+    await sql('begin');
+    await sql(`select set_config('request.jwt.claim.sub', '${E}', true); set local role authenticated;`);
+    const r = await db.query<{ r: string }>(SUBMIT, args(report(9001)));
+    await sql('reset role');
+    const held = await db.query<{ n: number }>(`select count(*)::int n from pg_locks where locktype = 'advisory' and granted`);
+    await sql('rollback');
+    expect(r.rows[0].r).toBe('ok');
+    expect(held.rows[0].n).toBe(1);
+    expect(await count(`select count(*)::int n from pg_locks where locktype = 'advisory'`)).toBe(0);   // dilepas saat transaksi selesai
+    const body = SQL.slice(SQL.indexOf('create or replace function public.submit_match('), SQL.indexOf('create or replace function public.get_leaderboard('));
+    expect(body.indexOf('pg_advisory_xact_lock')).toBeGreaterThan(0);
+    expect(body.indexOf('pg_advisory_xact_lock')).toBeLessThan(body.indexOf('select max(created_at)'));
+    expect((await submit(E, report(9002))).rows?.[0].r).toBe('ok');
+    expect(errIs(await submit(E, report(9003)), 'too_fast')).toBe(true);                        // < 30 s: tetap ditolak
+  });
+  it('keepalive.sql: anon hanya SELECT (hak bawaan Supabase dicabut), authenticated tanpa hak; aman dijalankan ulang', async () => {
+    await sql(KEEPALIVE);
+    await sql(KEEPALIVE);
+    const priv = async (role: string, p: string) => (await db.query<{ ok: boolean }>(`select has_table_privilege('${role}', 'public.keepalive', '${p}') ok`)).rows[0].ok;
+    expect(await priv('anon', 'SELECT')).toBe(true);
+    for (const p of ['INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) expect(await priv('anon', p), 'anon ' + p).toBe(false);
+    for (const p of ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) expect(await priv('authenticated', p), 'authenticated ' + p).toBe(false);
+    expect((await as('anon', null, 'select id from public.keepalive')).rows).toEqual([{ id: 1 }]);
+    for (const q of ['insert into public.keepalive values (2, \'x\')', 'update public.keepalive set note = \'x\'', 'delete from public.keepalive',
+      'truncate public.keepalive']) expect(denied(await as('anon', null, q)), q).toBe(true);
+    expect(await count('select count(*)::int n from public.keepalive')).toBe(1);
   });
 });

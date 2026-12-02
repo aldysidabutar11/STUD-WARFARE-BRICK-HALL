@@ -21,11 +21,12 @@ const ent = (id: number, o: Partial<EntState> = {}): EntState => ({
 describe('Codec perintah (klien → host)', () => {
   it('round-trip: seq, gerak, sudut (16-bit), tombol, tick tampilan', () => {
     const src = [cmd(41), cmd(42, { mx: -1, mz: 0.5, yaw: 6.0, pitch: 1.2, held: H.CROUCH, imp: I.SLOT_KNIFE | I.FIRE_P })];
-    const buf = encodeCommands(src);
+    const buf = encodeCommands(src, 0xbeef);
     expect(msgType(buf)).toBe(MSG.CMD);
-    expect(buf.byteLength).toBeLessThan(2 + 17 * 2 + 1);
+    expect(buf.byteLength).toBe(4 + 17 * 2);                                                   // [CMD][n][epoch u16] + 17 B/perintah
     const out = decodeCommands(buf);
     expect(out).toHaveLength(2);
+    expect(out.every(c => c.epoch === 0xbeef)).toBe(true);
     expect(out[1].seq).toBe(42); expect(out[1].mx).toBeCloseTo(-1, 2); expect(out[1].mz).toBeCloseTo(0.5, 1);
     expect(out[1].yaw).toBeCloseTo(6.0, 3); expect(out[1].pitch).toBeCloseTo(1.2, 3);
     expect(out[1].held).toBe(H.CROUCH); expect(out[1].imp).toBe(I.SLOT_KNIFE | I.FIRE_P); expect(out[0].viewTick).toBe(1041);

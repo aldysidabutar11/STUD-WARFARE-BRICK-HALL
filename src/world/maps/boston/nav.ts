@@ -40,6 +40,9 @@ const N: [string, number, number, number][] = [
   ['RS_DOOR_W', -8.5, -20.2, 0], ['RS_DOOR_E', 9.5, -20.2, 0], ['RS_DOOR_SIDE', -18.2, -23.75, 0],
   // ── L3: Koridor Barat & kaki Tangga Cokelat
   ['WC', -22, -24.5, 0], ['WC_N', -21.5, -18.4, 0], ['WC_E', -15.5, -18.4, 0], ['BR_FOOT', -12.5, -14.4, 0],
+  // antara WC_E → BR_FOOT di depan kaki Tangga Cokelat (QA 2026-12-02: edge lurus memotong sudut ramp & pegangannya → bot naik sisi ramp,
+  // tertahan pegangan ±1.75 s lalu melompatinya)
+  ['WC_BR', -12.3, -17.6, 0],
   // ── L3: Garden Lounge
   ['GL_DW', -8.5, -17.5, 0], ['GL_S', 0, -17.5, 0], ['GL_DE', 9.5, -17.5, 0], ['GL_SW', -12, -12, 0], ['GL_SE', 12.5, -12, 0],
   ['GL_W', -12.5, -5, 0], ['GL_E', 12.5, -4, 0], ['GL_TV_W', -6.5, -4, 0], ['GL_TV_E', 6.5, -4, 0],
@@ -86,7 +89,7 @@ const EDGES: E[] = [
   ['RS_IN_W', 'RS_NC', 'walk'], ['RS_NC', 'RS_IN_E', 'walk'], ['RS_IN_E', 'RS_NE', 'walk'],
   ['RS_IN_W', 'RS_DOOR_W', 'door'], ['RS_IN_E', 'RS_DOOR_E', 'door'], ['RS_NW', 'RS_DOOR_SIDE', 'door'],
   // Koridor Barat & kaki tangga
-  ['RS_DOOR_SIDE', 'WC', 'door'], ['WC', 'WC_N', 'walk'], ['WC_N', 'WC_E', 'walk'], ['WC_E', 'BR_FOOT', 'walk'],
+  ['RS_DOOR_SIDE', 'WC', 'door'], ['WC', 'WC_N', 'walk'], ['WC_N', 'WC_E', 'walk'], ['WC_E', 'WC_BR', 'walk'], ['WC_BR', 'BR_FOOT', 'walk'],
   ['WC_E', 'GL_DW', 'walk'],
   // Garden Lounge
   ['RS_DOOR_W', 'GL_DW', 'walk'], ['RS_DOOR_E', 'GL_DE', 'walk'], ['GL_DW', 'GL_S', 'walk'], ['GL_S', 'GL_DE', 'walk'],

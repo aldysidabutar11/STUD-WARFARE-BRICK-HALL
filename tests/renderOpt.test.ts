@@ -2,7 +2,7 @@
 // grafik sedikit pun"). Bukti identik piksel ada di uji browser (A/B kanvas byte per byte); di sini logika murni yang menjaganya:
 // kotak kotor peta bayangan, uji keterlihatan bayangan (harus konservatif), kelayakan & kunci program depth prepass, pola shader
 // ekor pasca-proses gabungan.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { ShadowCache } from '../src/core/ShadowCache';
 import { DepthPrepass } from '../src/core/DepthPrepass';
@@ -120,6 +120,34 @@ function visibleVia(sc: Internals, c: THREE.Vector3, r: number): boolean {
   culled.length = culledBefore;
   return !was;
 }
+
+// QA 2026-12-02 (STB-08): konteks WebGL pulih → install() men-dispose slot render target milik konteks LAMA → peringatan
+// INVALID_OPERATION "delete: object does not belong to this context" tiap pemulihan (27 per 6 pemulihan MEDIUM, 140 ULTRA).
+describe('ShadowCache — konteks WebGL pulih', () => {
+  type Slots = { slots: Map<unknown, { rt: { dispose(): void } }>; stale: boolean };
+  it('reinstall: dipasang di WebGLShadowMap BARU, slot lama dilupakan TANPA dispose, cache dibangun ulang', () => {
+    const r = fakeRenderer(), sc = new ShadowCache(r), s = sc as unknown as Slots;
+    const disposed = vi.fn();
+    s.slots.set({}, { rt: { dispose: disposed } });
+    (s as unknown as { stale: boolean }).stale = false;
+    const fresh = vi.fn();   // three membuat WebGLShadowMap baru saat konteks pulih
+    (r as unknown as { shadowMap: unknown }).shadowMap = { enabled: true, autoUpdate: true, needsUpdate: false, type: THREE.PCFShadowMap, render: fresh };
+    sc.reinstall();
+    expect(disposed).not.toHaveBeenCalled();
+    expect(s.slots.size).toBe(0);
+    expect(s.stale).toBe(true);
+    r.shadowMap.render([], new THREE.Scene(), new THREE.PerspectiveCamera());   // tanpa lampu → jalur asli (render peta baru)
+    expect(fresh).toHaveBeenCalledTimes(1);
+  });
+  it('install / setStatic biasa (konteks yang sama) tetap melepas render target slot', () => {
+    const sc = new ShadowCache(fakeRenderer()), s = sc as unknown as Slots;
+    const disposed = vi.fn();
+    s.slots.set({}, { rt: { dispose: disposed } });
+    sc.setStatic(null);
+    expect(disposed).toHaveBeenCalledTimes(1);
+    expect(s.slots.size).toBe(0);
+  });
+});
 
 describe('DepthPrepass — proksi kedalaman', () => {
   const std = () => new THREE.MeshStandardMaterial({ color: 0x888888 });

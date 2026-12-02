@@ -132,6 +132,45 @@ describe('Input: pintasan browser saat bermain (laporan pengguna: host ter-refre
     expect(press('KeyR', { ctrlKey: true })).toBe(false);
   });
 
+  it('navigasi menu tanpa mouse (QA 2026-12-02): di menu Tab & Spasi TIDAK dicegah (fokus pindah, tombol tertekan) — keydown & keyup', () => {
+    unlock();
+    const menu = {};
+    const withMenu = <T>(fn: () => T): T => {
+      Object.assign(doc, { querySelector: (s: string) => (s === '#ui > .menu' ? menu : null) });
+      try { return fn(); } finally { delete (doc as unknown as Record<string, unknown>).querySelector; }
+    };
+    /** keydown + keyup dengan target tertentu (DOM tiruan: tanpa propagasi, target ditimpa di event). */
+    const pressOn = (code: string, target: unknown) => {
+      const mk = (type: string) => {
+        const e = Object.assign(new Event(type, { cancelable: true }), { code, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, repeat: false });
+        if (target) Object.defineProperty(e, 'target', { value: target });
+        return e;
+      };
+      const d = mk('keydown'), u = mk('keyup');
+      win.dispatchEvent(d); win.dispatchEvent(u);
+      return [d.defaultPrevented, u.defaultPrevented];
+    };
+    const button = new EventTarget();
+    withMenu(() => {
+      expect(pressOn('Tab', null)).toEqual([false, false]);              // fokus belum ada (BODY): Tab memulai navigasi
+      expect(pressOn('Space', button)).toEqual([false, false]);          // Spasi menekan tombol (aktivasi saat keyup)
+      expect(pressOn('Tab', button)).toEqual([false, false]);
+      expect(pressOn('Backquote', null)).toEqual([true, true]);          // panel debug & F3 tetap milik game
+      expect(pressOn('F3', button)).toEqual([true, true]);
+    });
+    // main tanpa kunci mouse (gamepad / HP), tanpa menu & tanpa elemen terfokus: Tab = papan skor, Spasi = lompat → dicegah
+    expect(pressOn('Tab', null)).toEqual([true, true]);
+    expect(pressOn('Space', null)).toEqual([true, true]);
+    expect(pressOn('Space', button)).toEqual([false, false]);            // tombol HUD/editor yang terfokus tetap bisa ditekan
+    // mouse terkunci (sedang main): selalu dicegah, walau ada menu di DOM
+    lock();
+    withMenu(() => {
+      expect(pressOn('Tab', button)).toEqual([true, true]);
+      expect(pressOn('Space', null)).toEqual([true, true]);
+    });
+    unlock();
+  });
+
   it('label pintasan muat ulang untuk kotak hitam', async () => {
     const { reloadCombo } = await import('../src/core/Input');
     const k = (code: string, m: Partial<{ ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }> = {}) =>

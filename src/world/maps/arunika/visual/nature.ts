@@ -89,7 +89,10 @@ function rockFace(g: Geo, o: V3, u: V3, n: V3, L: number, H: number, depth: numb
   g.color(0xcfc8b8);
   g.grid('rock', nu, nv, (s, t) => {
     const foot = Math.min(1, t / 0.06);                               // kaki tebing rata dengan tepi tanah (tanpa celah)
-    const d = (nA(s * L / 40, t) * 0.75 + nB(s * L / 12, t * 3) * 0.35) * depth * foot * foot;
+    // ujung muka rata dengan rusuk balok (pahatan → 0 dalam ±1.4 u dari ujung): dulu muka OUT_S berakhir & muka blok BLK_SW/SE mulai di
+    // sudut, keduanya dipahat masuk 0.9–1.1 u tanpa menyempit → baji sudut tanpa visual, langit terlihat lewat sudut (QA 2026-12-02)
+    const end = Math.min(1, (s * L) / 1.4, ((1 - s) * L) / 1.4);
+    const d = (nA(s * L / 40, t) * 0.75 + nB(s * L / 12, t * 3) * 0.35) * depth * foot * foot * end;
     const y = t * H - (t > 0.98 ? nB(s * 7, 0.3) * 1.2 : 0);
     return [o[0] + u[0] * s * L - n[0] * d, y, o[2] + u[2] * s * L - n[2] * d];
   }, (s, t) => [s * L, t * H]);

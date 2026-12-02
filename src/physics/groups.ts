@@ -20,6 +20,10 @@ export const GROUPS = {
   DEBRIS: grp(G.DEBRIS, G.STATIC | G.PROP | G.DEBRIS | G.BARRIER),
   /** Dinding tak terlihat (mis. di atas pagar teras): menahan gerak karakter, granat, benda lepas — peluru & garis pandang tembus. */
   BARRIER: grp(G.BARRIER, G.CHAR | G.GRENADE | G.PROP | G.DEBRIS),
+  /** C4 jatuh (Bomb Mission): keanggotaan DEBRIS tetapi hanya bertumbukan dengan map, prop & BARRIER — TIDAK dengan balok mayat /
+   *  senjata dibuang (DEBRIS). Dulu GROUPS.DEBRIS: C4 diam di atas mayat setinggi ±1.8 → dianggap tak terjangkau → teleport jauh.
+   *  Juga filter sinar "C4 bertumpu" (keanggotaan DEBRIS diterima filter STATIC, PROP & BARRIER). */
+  C4: grp(G.DEBRIS, G.STATIC | G.PROP | G.BARRIER),
 };
 
 export const QUERY = {
@@ -27,6 +31,8 @@ export const QUERY = {
   BULLET_PROP: grp(G.Q_BULLET, G.PROP),
   LOS: grp(G.Q_LOS, G.STATIC),
   CAMERA: grp(G.Q_CAMERA, G.STATIC),
+  /** Yang menahan GERAK karakter selain karakter: map + pagar BARRIER (keanggotaan CHAR diterima filter keduanya) — cek jalur lurus bot. */
+  WALK: grp(G.CHAR, G.STATIC | G.BARRIER),
 };
 
 type TeamId = 'blue' | 'red';

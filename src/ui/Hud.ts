@@ -8,7 +8,9 @@ import { flashWhite, type FlashExposure } from '../combat/Flash';
 import { SCOPES, WEAPONS, type ScopeId } from '../config/weaponsData';
 import { MELEES, isMeleeId } from '../config/weaponsExtra';
 import { bus, type KillWeapon } from '../core/EventBus';
-import { keyLabel } from '../core/Bindings';
+import { PAD, PAD_ACTION, keyLabel, type Action, type Binds } from '../core/Bindings';
+import { fuseOf } from '../combat/GrenadeK400';
+import type { NadeKind } from '../combat/Flash';
 import { ctx } from '../game/ctx';
 import type { Entity } from '../entities/Entity';
 import type { Settings } from './Settings';
@@ -18,8 +20,13 @@ import { KillStars, killEarnsStar } from './KillStars';
 import { BOMB_CFG } from '../config/bombConfig';
 import { isRoundMode } from '../game/MatchManager';
 
-/** Nama pemain dari jaringan → teks aman di innerHTML (nama juga sudah dibersihkan cleanName). */
-const escHtml = (t: string) => t.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+/** Teks dari jaringan (nama, label senjata) → aman di innerHTML (nama juga sudah dibersihkan cleanName; ini lapisan kedua). */
+export const escHtml = (t: unknown) => String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+/** Angka statistik / skor dari jaringan (host) → bilangan bulat ≥ 0, aman di innerHTML (string bukan angka, NaN, objek → 0). */
+export const statN = (v: unknown): number => {
+  const x = typeof v === 'number' ? v : typeof v === 'string' ? Number(v) : NaN;
+  return Number.isFinite(x) ? Math.max(0, Math.round(x)) : 0;
+};
 const h = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', html = '') => {
   const e = document.createElement(tag); if (cls) e.className = cls; if (html) e.innerHTML = html; return e;
 };
@@ -27,10 +34,85 @@ const fmtTime = (s: number) => { const m = Math.floor(s / 60), r = Math.floor(s 
 const MODE_LABEL: Record<string, string> = { AUTO: 'AUTO', SINGLE: 'SINGLE', BURST2: 'BURST', BURST3: 'BURST' };
 const _v = new THREE.Vector3();
 
-export const weaponLabel = (w: KillWeapon) => w === 'k400' ? 'K-400' : w === 'c4' ? 'C4' : w === 'fall' ? 'jatuh' : w === 'melee' ? 'Pukul'
+/** Label senjata killfeed / kartu pembunuh. id dari jaringan tak dikenal → '?' (tidak pernah mengembalikan input mentah). */
+export const weaponLabel = (w: KillWeapon): string => w === 'k400' ? 'K-400' : w === 'c4' ? 'C4' : w === 'fall' ? 'jatuh' : w === 'melee' ? 'Pukul'
   : w === 'knife' ? 'Pisau'
   : isMeleeId(w) ? MELEES[w].name
-  : WEAPONS[w as keyof typeof WEAPONS]?.name ?? w;
+  : typeof w === 'string' && Object.prototype.hasOwnProperty.call(WEAPONS, w) ? WEAPONS[w as keyof typeof WEAPONS].name
+  : '?';
+
+/** Cincin sumbu granat yang sedang dimasak: sisa = sumbu JENIS yang dipegang (K-400 CFG.grenade.fuse, flashbang XCFG.flash.fuse —
+ *  GrenadeK400.fuseOf) − waktu masak; merah di fase akhir (RING_RED detik terakhir). Dulu selalu sumbu K-400 → cincin flash masih
+ *  ±54% & putih saat flash meledak di tangan. */
+const RING_RED: Readonly<Record<NadeKind, number>> = { frag: 1, flash: 0.5 };
+export function cookRing(kind: NadeKind, cookT: number, out = { k: 0, red: false }): { k: number; red: boolean } {
+  const fuse = fuseOf(kind), left = Math.max(0, fuse - cookT);
+  out.k = left / fuse; out.red = left < RING_RED[kind];
+  return out;
+}
+const _ring = { k: 0, red: false };
+/** Killfeed: nama sepanjang ini atau kurang tidak dipotong saat baris menyempit (hud.css .killfeed .n.s). */
+const KF_SHORT = 6;
+
+/** Perangkat masukan untuk nama tombol di teks prompt HUD: sentuh (mode HP → nama tombol layar), gamepad, keyboard (tombol terpetakan). */
+export type PromptDev = 'touch' | 'pad' | 'kb';
+export const promptDev = (touchMode: boolean, padActive: boolean): PromptDev => (touchMode ? 'touch' : padActive ? 'pad' : 'kb');
+/** Nama tombol gamepad standar menurut indeks (Bindings.PAD). */
+const PAD_NAME: readonly string[] = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'View', 'Menu', 'L3', 'R3', '↑', '↓', '←', '→'];
+/** Tombol gamepad untuk aksi di prompt: ambil senjata & tanam/jinak C4 = X (ditahan di zona), reload = X, pukul = R3, pistol = Y
+ *  (senjata sebelumnya: utama ↔ pistol). */
+const PAD_PROMPT: Partial<Record<Action, number>> = { pickup: PAD.X, reload: PAD_ACTION.reload, melee: PAD_ACTION.melee, pistol: PAD_ACTION.lastWeapon };
+export type PromptKind = 'plant' | 'defuse' | 'pickup' | 'empty' | 'emptyMelee' | 'reload';
+/**
+ * Teks prompt aksi HUD per perangkat — mode HP & gamepad tidak menyebut tombol keyboard (laporan QA 2026-12-02: "Tahan [E]" di HP).
+ * arg: zona (plant) / "Tukar dengan M416 · …" (pickup). empty = senjata utama habis (pistol + pukul), emptyMelee = pistol habis (pukul).
+ */
+export function actionPrompt(dev: PromptDev, b: Binds, kind: PromptKind, arg = ''): string {
+  const C4 = BOMB_CFG.c4;
+  const key = (a: Action) => `[${dev === 'pad' ? PAD_NAME[PAD_PROMPT[a] ?? PAD.X] : keyLabel(b[a])}]`;
+  const touch = dev === 'touch';
+  switch (kind) {
+    case 'plant': return `Tahan ${touch ? 'TANAM' : key('pickup')} untuk menanam bom di ${arg} (${C4.plantTime.toFixed(1)} s)`;
+    case 'defuse': return `Tahan ${touch ? 'JINAK' : key('pickup')} untuk menjinakkan bom (${C4.defuseTime.toFixed(1)} s)`;
+    case 'pickup': return touch ? `Ketuk AMBIL: ${arg}` : `${key('pickup')} ${arg}`;
+    case 'empty': return touch ? 'Amunisi habis — ketuk slot 2 (pistol) · PUKUL' : `Amunisi habis — ${key('pistol')} pistol · ${key('melee')} pukul`;
+    case 'emptyMelee': return touch ? 'Amunisi habis — PUKUL' : `Amunisi habis — ${key('melee')} pukul`;
+    case 'reload': return touch ? 'Ketuk RELOAD' : `${key('reload')} Reload`;
+  }
+}
+
+/** Toast (pesan singkat di bawah prompt aksi): lama tampil menurut panjang teks — min XCFG.drop.toastTime (dibuat untuk pesan pendek
+ *  "Hanya senjata utama yang bisa dibuang"), + TOAST_PER_CHAR detik per karakter, maks TOAST_MAX_S. Dulu semua 1.6 s: instruksi pindah
+ *  host 92 karakter hanya terbaca ±1.5 s dan tertimpa prompt bom / ambil senjata. */
+const TOAST_PER_CHAR = 0.06, TOAST_MAX_S = 6;
+/** Toast tampil bersamaan maksimal (bertumpuk, terbaru di bawah; penuh → yang paling lama dibuang) & panjang teks maksimal. */
+const TOAST_SLOTS = 3, TOAST_MAX_CHARS = 160;
+export const toastDuration = (text: string) => Math.min(TOAST_MAX_S, Math.max(XCFG.drop.toastTime, text.length * TOAST_PER_CHAR));
+
+/** Logika murni tumpukan toast (diuji): pesan baru tidak menimpa; pesan yang sama = dipindah ke bawah & waktunya diperbarui. */
+export class ToastStack {
+  /** Urutan tampil: paling lama → terbaru. */
+  readonly items: { text: string; t: number }[] = [];
+  push(raw: string) {
+    const text = String(raw).slice(0, TOAST_MAX_CHARS);
+    if (!text.trim()) return;
+    const i = this.items.findIndex(x => x.text === text);
+    if (i >= 0) this.items.splice(i, 1);
+    else if (this.items.length >= TOAST_SLOTS) this.items.shift();
+    this.items.push({ text, t: toastDuration(text) });
+  }
+  /** Per frame (tanpa alokasi kecuali saat toast habis); true bila daftar berubah. */
+  tick(dt: number): boolean {
+    let changed = false;
+    for (let i = this.items.length - 1; i >= 0; i--) {
+      const it = this.items[i];
+      it.t -= dt;
+      if (it.t <= 0) { this.items.splice(i, 1); changed = true; }
+    }
+    return changed;
+  }
+  clear() { this.items.length = 0; }
+}
 
 /** Reticle SVG prosedural per optik (§6.1, ukuran @1080p, diskalakan ke tinggi layar). */
 function reticleSvg(id: ScopeId, lensPx: number): string {
@@ -92,7 +174,13 @@ export class Hud {
   private pips = h('div', 'pips', '<span class="pb"></span><span class="pr"></span>');
   private feed = h('div', 'killfeed');
   private center = h('div', 'center-msg');
+  /** Kolom di bawah crosshair: prompt aksi (tanam / ambil / amunisi) + toast di baris sendiri (tidak saling menimpa). */
+  private cue = h('div', 'cue');
   private prompt = h('div', 'prompt');
+  private toastsEl = h('div', 'toasts');
+  private readonly toasts = new ToastStack();
+  /** Prompt bom frame ini berpasangan dengan tombol sentuh TANAM / JINAK (bombPrompt). */
+  private bombUse = false;
   /** Bar slot senjata (1 utama · 2 pistol · 3 pisau · 4 granat · 5 flashbang), slot aktif menyala. */
   private slots = h('div', 'slots', '<div class="s"><b></b><span></span></div><div class="s"><b></b><span></span></div><div class="s"><b></b><span>Pisau</span></div><div class="s"><b></b><span>K-400</span></div><div class="s"><b></b><span>Flash</span></div><div class="s c4" style="display:none"><b></b><span>C4</span></div>');
   /** Flashbang: layar putih + "bayangan" gambar terakhir (afterimage) yang memudar (combat/Flash.flashWhite). */
@@ -103,7 +191,6 @@ export class Hud {
   private flashSnap = false;
   /** Senjata tim sendiri terdekat (diisi Game) → prompt ambil/tukar. */
   pickup: DroppedWeapon | null = null;
-  private toastText = ''; private toastT = 0;
   private banner = h('div', 'banner');
   private countdownEl = h('div', 'countdown');
   private board = h('div', 'scoreboard');
@@ -138,9 +225,11 @@ export class Hud {
     // mode HP: slot senjata bisa diketuk (CSS body.mobile membuat .slots .s menerima sentuhan)
     [...this.slots.children].forEach((el, i) => el.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); this.onSlotTap?.(i); }));
     this.flashImg.className = 'flash-img';
+    for (let i = 0; i < TOAST_SLOTS; i++) this.toastsEl.appendChild(h('div', 'toast'));
+    this.cue.append(this.prompt, this.toastsEl);
     this.root.append(this.flashImg, this.flashEl);   // paling bawah di HUD: widget HUD tetap terlihat di atas layar putih
     this.root.append(this.lens, this.dot, this.hurt, this.vign, this.xh, this.hm, this.ring, this.rbar, this.dmgWrap, this.hp, this.ammo, this.slots,
-      this.score, this.pips, this.feed, this.center, this.prompt, this.countdownEl, this.banner, this.killer, this.spec, this.kc, ...this.gw, this.board,
+      this.score, this.pips, this.feed, this.center, this.cue, this.countdownEl, this.banner, this.killer, this.spec, this.kc, ...this.gw, this.board,
       this.pingWarn);
     this.setVisible(false);
     bus.on('shot', (e) => { if (ctx.player && e.shooterId === ctx.player.id) this.xhc.kick(); }); // crosshair mekar saat menembak
@@ -184,12 +273,15 @@ export class Hud {
   }
 
   killfeed(killer: Entity, victim: Entity, weapon: KillWeapon, hs: boolean) {
-    const w = weaponLabel(weapon);
+    // nama & label senjata (id senjata dari host) di-escape: lapisan kedua di samping validasi pesan jaringan
+    const w = escHtml(weaponLabel(weapon));
     const row = h('div');
     const kc = killer.team === 'blue' ? 'bt' : 'rt', vc = victim.team === 'blue' ? 'bt' : 'rt';
-    const me = (e: Entity) => (e.isPlayer ? ' me' : '');
-    row.innerHTML = killer === victim ? `<span class="${vc}${me(victim)}">${victim.name}</span><span class="w">[${w}]</span>`
-      : `<span class="${kc}${me(killer)}">${killer.name}</span><span class="w">[${w}]${hs ? ' ◎' : ''}</span><span class="${vc}${me(victim)}">${victim.name}</span>`;
+    // nama pendek (≤ KF_SHORT huruf, kelas .s) tidak ikut menyusut di killfeed sempit — hanya nama panjang yang dipotong "…"
+    const me = (e: Entity) => (e.isPlayer ? ' me' : '') + (String(e.name).length <= KF_SHORT ? ' s' : '');
+    const nm = (e: Entity) => escHtml(e.name);
+    row.innerHTML = killer === victim ? `<span class="n ${vc}${me(victim)}">${nm(victim)}</span><span class="w">[${w}]</span>`
+      : `<span class="n ${kc}${me(killer)}">${nm(killer)}</span><span class="w">[${w}]${hs ? ' ◎' : ''}</span><span class="n ${vc}${me(victim)}">${nm(victim)}</span>`;
     if (killer.isPlayer || victim.isPlayer) row.classList.add('mine');
     this.pushFeed(row);
   }
@@ -208,14 +300,26 @@ export class Hud {
   }
 
   showBanner(text: string, color: string, sub = '') {
-    this.banner.innerHTML = text ? `${text}${sub ? `<small>${sub}</small>` : ''}` : '';
+    // textContent: teks banner bisa memuat skor dari host (online) — tidak pernah ditafsirkan sebagai HTML
+    this.banner.textContent = text;
+    if (text && sub) { const s = document.createElement('small'); s.textContent = sub; this.banner.appendChild(s); }
     this.banner.style.color = color; this.banner.style.display = text ? 'block' : 'none';
   }
 
   clearFeed() { this.feed.innerHTML = ''; this.hurtA = 0; for (const a of this.dmgArcs) a.t = 0; }
 
-  /** Pesan singkat di area prompt (mis. "Hanya senjata utama yang bisa dibuang"). */
-  toast(text: string) { this.toastText = text; this.toastT = XCFG.drop.toastTime; }
+  /** Pesan singkat di bawah prompt aksi (mis. "Hanya senjata utama yang bisa dibuang", pindah host): baris sendiri, bertumpuk
+   *  maks TOAST_SLOTS, lama tampil menurut panjang teks (toastDuration). */
+  toast(text: string) { this.toasts.push(text); this.paintToasts(); }
+
+  private paintToasts() {
+    const it = this.toasts.items, els = this.toastsEl.children;
+    for (let i = 0; i < els.length; i++) {
+      const e = els[i] as HTMLElement, t = it[i]?.text ?? '';
+      if (e.textContent !== t) e.textContent = t;          // textContent: teks dari jaringan (notice host) aman
+      e.style.display = t ? '' : 'none';
+    }
+  }
 
   /** Kena flash: putih (puncak paparan) → pulih bertahap; gambar layar saat itu jadi bayangan yang memudar sedikit lebih lambat. */
   flash(x: FlashExposure) {
@@ -272,6 +376,7 @@ export class Hud {
     this.updateScore();
     this.board.classList.toggle('on', showBoard);
     if (showBoard) this.renderBoard();
+    if (this.toasts.items.length && this.toasts.tick(dt)) this.paintToasts();
 
     if (!p) return;
     // HP & amunisi milik entitas yang sedang dilihat (pemain, atau rekan yang ditonton saat mati di Eliminasi)
@@ -337,14 +442,13 @@ export class Hud {
     this.xhc.update(dt);
     const xhState = !p.alive || p.weapon.adsActive ? 'hidden' : p.ctrl.sprinting ? 'dim' : '';
     this.set('xh', xhState, () => (this.xh.className = 'xh ' + xhState));
-    // cincin sumbu granat (3.5 s, merah pada 1 s terakhir)
+    // cincin sumbu granat: sumbu jenis yang dimasak (K-400 3.5 s merah 1 s terakhir; flashbang 1.6 s merah 0.5 s terakhir)
     const cooking = p.grenadeState === 'COOKING';
     this.ring.classList.toggle('on', cooking);
     if (cooking) {
-      const left = Math.max(0, CFG.grenade.fuse - p.cookT), k = left / CFG.grenade.fuse;
-      const a = k * Math.PI * 2 - 1e-4;
+      const r = cookRing(p.nadeKind, p.cookT, _ring), a = r.k * Math.PI * 2 - 1e-4;
       this.ringArc.setAttribute('d', `M 0 -28 A 28 28 0 ${a > Math.PI ? 1 : 0} 1 ${Math.sin(a) * 28} ${-Math.cos(a) * 28}`);
-      this.ringArc.setAttribute('stroke', left < 1 ? '#ff2a2a' : '#f4efe6');
+      this.ringArc.setAttribute('stroke', r.red ? '#ff2a2a' : '#f4efe6');
     }
     // bar progres reload di bawah crosshair
     const bt = ctx.match.mode === 'bomb' ? (ctx.bomb.planter === p.id ? ctx.bomb.plantT / BOMB_CFG.c4.plantTime
@@ -358,30 +462,36 @@ export class Hud {
     const msg = !p.alive ? (st === 'PLAYING' && !isRoundMode(ctx.match.mode) ? `Respawn dalam ${Math.max(1, Math.ceil(p.respawnT))}...` : '')
       : p.protectT > 0 ? 'Terlindungi' : '';
     this.set('msg', msg, () => (this.center.textContent = msg));
-    // prompt: ambil/tukar senjata tim > pesan singkat > amunisi
-    const rk = keyLabel(ctx.settings.binds.reload), mk = keyLabel(ctx.settings.binds.melee);
-    if (this.toastT > 0) this.toastT -= dt;
+    // prompt aksi: tanam/jinak bom > ambil/tukar senjata tim > amunisi (nama tombol menurut perangkat: keyboard / gamepad / sentuh).
+    // Toast tidak lagi di sini (baris sendiri di bawahnya — dulu toast & prompt saling menimpa).
+    const dev = promptDev(ctx.input.touchMode, ctx.input.padActive), binds = ctx.settings.binds;
     const d = p.alive ? this.pickup : null;
-    const pk = keyLabel(ctx.settings.binds.pickup) + (ctx.input.padActive ? ' / X' : '');
-    const bp = this.bombPrompt(p);
-    const pr = bp ? bp : d ? `[${pk}] ${w.hasPrimary ? 'Tukar dengan' : 'Ambil'} ${WEAPONS[d.weapon].name} · ${SCOPES[d.scope].name} (${d.ammo}/${d.reserve})`
-      : this.toastT > 0 ? this.toastText
+    const bp = this.bombPrompt(p, dev);
+    const empty = !bp && !d && p.alive && gunHeld && !w.reloading && w.ammo === 0 && w.reserve === 0;
+    const pr = bp ? bp
+      : d ? actionPrompt(dev, binds, 'pickup', dev === 'touch'
+        ? `${w.hasPrimary ? 'tukar dengan' : 'ambil'} ${WEAPONS[d.weapon].name} (${d.ammo}/${d.reserve})`
+        : `${w.hasPrimary ? 'Tukar dengan' : 'Ambil'} ${WEAPONS[d.weapon].name} · ${SCOPES[d.scope].name} (${d.ammo}/${d.reserve})`)
       : !p.alive || !gunHeld || w.reloading ? ''
-      : w.ammo === 0 && w.reserve === 0 ? (w.slot === 'ar' ? `Amunisi habis — [${keyLabel(ctx.settings.binds.pistol)}] pistol · [${mk}] pukul` : `Amunisi habis — [${mk}] pukul`)
-      : lowAmmo && w.reserve > 0 ? `[${rk}] Reload` : '';
-    this.set('pr', pr, () => { this.prompt.textContent = pr; this.prompt.classList.toggle('warn', !d && this.toastT <= 0 && gunHeld && w.ammo === 0); });
-    // kartu "Dibunuh oleh" (selama mati) & label menonton
+      : empty ? actionPrompt(dev, binds, w.slot === 'ar' ? 'empty' : 'emptyMelee')
+      : lowAmmo && w.reserve > 0 ? actionPrompt(dev, binds, 'reload') : '';
+    const warn = !bp && !d && gunHeld && w.ammo === 0;   // magazen kosong (habis total / perlu reload) = merah
+    this.set('pr', `${pr}|${warn}`, () => { this.prompt.textContent = pr; this.prompt.classList.toggle('warn', warn); });
+    // mode HP: tombol kontekstual AMBIL / TANAM / JINAK tampil di samping kolom ini → kolom dipersempit (hud.css .cue.use)
+    const useBtn = dev === 'touch' && (!!d || this.bombUse);
+    this.set('cueUse', useBtn, () => this.cue.classList.toggle('use', useBtn));
+    // kartu "Dibunuh oleh" (selama mati) & label menonton — nama & label senjata di-escape, angka dijepit (data killcam/jaringan)
     const info = !p.alive && kc?.active && !(kc.done && !kc.hold) ? kc.info : null;
     const kkey = info ? `${info.name}|${info.weapon}|${info.headshot}|${info.hp}` : '';
     this.set('killer', kkey, () => {
       this.killer.style.display = info ? 'block' : 'none';
-      if (info) this.killer.innerHTML = `<div class="kl">DIBUNUH OLEH</div><div class="kn ${info.team === 'blue' ? 'bt' : 'rt'}">${info.name}</div>` +
-        `<div class="kd">${weaponLabel(info.weapon)}${info.headshot ? ' · Headshot' : ''} · ${info.distM.toFixed(0)} m · HP tersisa ${info.hp}</div>`;
+      if (info) this.killer.innerHTML = `<div class="kl">DIBUNUH OLEH</div><div class="kn ${info.team === 'blue' ? 'bt' : 'rt'}">${escHtml(info.name)}</div>` +
+        `<div class="kd">${escHtml(weaponLabel(info.weapon))}${info.headshot ? ' · Headshot' : ''} · ${statN(info.distM)} m · HP tersisa ${statN(info.hp)}</div>`;
     });
     const sp = !p.alive && this.spectating ? this.spectating.name : '';
     this.set('spec', sp, () => {
       this.spec.style.display = sp ? 'block' : 'none';
-      this.spec.innerHTML = sp ? `MENONTON <b>${sp}</b><span class="pc-only">Klik kiri / Spasi: ganti rekan</span><span class="m-only">Ketuk: ganti rekan</span>` : '';
+      this.spec.innerHTML = sp ? `MENONTON <b>${escHtml(sp)}</b><span class="pc-only">Klik kiri / Spasi: ganti rekan</span><span class="m-only">Ketuk: ganti rekan</span>` : '';
     });
     document.body.classList.toggle('dead', !p.alive && !replay && ctx.match.state !== 'RESULTS' && !this.spectating);
     this.grenadeWarnings(p);
@@ -410,16 +520,19 @@ export class Hud {
     });
   }
 
-  /** Bomb Mission: teks prompt tanam / jinak (null = tidak ada). */
-  private bombPrompt(p: Entity): string | null {
+  /** Bomb Mission: teks prompt tanam / jinak (null = tidak ada); tombol menurut perangkat (HP: TANAM/JINAK, gamepad: X ditahan). */
+  private bombPrompt(p: Entity, dev: PromptDev): string | null {
     const b = ctx.bomb;
+    this.bombUse = false;
     if (ctx.match.mode !== 'bomb' || !p.alive || ctx.match.state !== 'PLAYING') return null;
-    const ek = keyLabel(ctx.settings.binds.pickup), C4 = BOMB_CFG.c4;
+    const C4 = BOMB_CFG.c4;
+    this.bombUse = true;   // menanam / menjinakkan / bisa tanam / bisa jinak = tombol TANAM / JINAK tampil (mode HP)
     if (b.planter === p.id) return `MENANAM BOM… ${Math.max(0, C4.plantTime - b.plantT).toFixed(1)} s`;
     if (b.defuser === p.id) return `MENJINAKKAN BOM… ${Math.max(0, C4.defuseTime - b.defuseT).toFixed(1)} s`;
     const site = b.canPlant(p);
-    if (site) return `Tahan [${ek}] untuk menanam bom di ${site} (${C4.plantTime.toFixed(1)} s)`;
-    if (b.canDefuse(p)) return `Tahan [${ek}] untuk menjinakkan bom (${C4.defuseTime.toFixed(1)} s)`;
+    if (site) return actionPrompt(dev, ctx.settings.binds, 'plant', site);
+    if (b.canDefuse(p)) return actionPrompt(dev, ctx.settings.binds, 'defuse');
+    this.bombUse = false;
     if (b.state === 'planted' && p.team !== b.attackers && b.defuser >= 0) return 'Rekan sedang menjinakkan bom';
     return null;
   }
@@ -490,23 +603,55 @@ export class Hud {
   private renderBoard() {
     if (performance.now() - this.boardAcc < 250) return;
     this.boardAcc = performance.now();
-    const online = ctx.net.role !== 'offline', N = XCFG.net;
-    const ping = (e: Entity) => {
-      if (!online) return '';
-      const v = e.ping;
-      const txt = v === -2 ? 'HOST' : v === -1 ? 'BOT' : v < 0 ? '…' : `${v}`;
-      const cls = v < 0 ? '' : v < N.pingGood ? 'good' : v < N.pingWarn ? 'mid' : 'bad';
-      return `<td class="ping ${cls}">${txt}</td>`;
-    };
-    const rows = (team: 'blue' | 'red') => ctx.entities.filter(e => e.team === team).sort((a, b) => b.stats.score - a.stats.score).map(e => {
-      const acc = e.stats.shots ? Math.round(100 * e.stats.hits / e.stats.shots) : 0;
-      const hs = e.stats.hits ? Math.round(100 * e.stats.hsHits / e.stats.hits) : 0;
-      return `<tr class="${e.isPlayer ? 'me' : ''} ${e.alive ? '' : 'dead'}"><td>${escHtml(e.name)}</td><td>${e.stats.kills}</td><td>${e.stats.deaths}</td><td>${e.stats.assists}</td>` +
-        `<td>${e.stats.score}</td><td>${acc}%</td><td>${hs}%</td>${ping(e)}</tr>`;
-    }).join('');
+    const online = ctx.net.role !== 'offline';
     const head = `<tr><th>Nama</th><th>K</th><th>D</th><th>A</th><th>Skor</th><th>Akurasi</th><th>% HS</th>${online ? '<th>Ping</th>' : ''}</tr>`;
     const unit = isRoundMode(ctx.match.mode) ? ' ronde' : '';
-    this.board.innerHTML = `<h3 class="b">BIRU — ${ctx.teams.scores.blue}${unit}</h3><table>${head}${rows('blue')}</table>` +
-      `<h3 class="r">MERAH — ${ctx.teams.scores.red}${unit}</h3><table>${head}${rows('red')}</table>`;
+    this.board.innerHTML = `<h3 class="b">BIRU — ${statN(ctx.teams.scores.blue)}${unit}</h3><table>${head}${boardRowsHtml(ctx.entities, 'blue', online)}</table>` +
+      `<h3 class="r">MERAH — ${statN(ctx.teams.scores.red)}${unit}</h3><table>${head}${boardRowsHtml(ctx.entities, 'red', online)}</table>`;
   }
+}
+
+/** Entitas untuk papan skor HUD / tabel layar hasil (struktural: hanya bidang yang dibaca; statistik klien online dari host). */
+export interface BoardEnt {
+  team: string; name: string; isPlayer: boolean; alive: boolean; ping: number;
+  stats: { kills: unknown; deaths: unknown; assists: unknown; score: unknown; shots: unknown; hits: unknown; hsHits: unknown;
+    damage?: unknown; bestStreak?: unknown; plants?: unknown; defuses?: unknown };
+}
+const pct = (a: number, b: number) => (b ? Math.round((100 * a) / b) : 0);
+const byScore = (a: BoardEnt, b: BoardEnt) => statN(b.stats.score) - statN(a.stats.score);
+
+/** Baris papan skor HUD (Tab) satu tim: nama di-escape, SETIAP angka lewat statN (laporan QA 2026-12-02: statistik berupa string
+ *  dari host masuk innerHTML mentah). */
+export function boardRowsHtml(ents: readonly BoardEnt[], team: string, online: boolean): string {
+  const N = XCFG.net;
+  const ping = (e: BoardEnt) => {
+    if (!online) return '';
+    const v = typeof e.ping === 'number' && Number.isFinite(e.ping) ? Math.round(e.ping) : -3;
+    const txt = v === -2 ? 'HOST' : v === -1 ? 'BOT' : v < 0 ? '…' : `${v}`;
+    const cls = v < 0 ? '' : v < N.pingGood ? 'good' : v < N.pingWarn ? 'mid' : 'bad';
+    return `<td class="ping ${cls}">${txt}</td>`;
+  };
+  return ents.filter(e => e.team === team).sort(byScore).map(e => {
+    const s = e.stats, hits = statN(s.hits);
+    return `<tr class="${e.isPlayer ? 'me' : ''} ${e.alive ? '' : 'dead'}"><td>${escHtml(e.name)}</td><td>${statN(s.kills)}</td><td>${statN(s.deaths)}</td>` +
+      `<td>${statN(s.assists)}</td><td>${statN(s.score)}</td><td>${pct(hits, statN(s.shots))}%</td><td>${pct(statN(s.hsHits), hits)}%</td>${ping(e)}</tr>`;
+  }).join('');
+}
+
+/** MVP layar hasil: skor tertinggi — hanya bila > 0 (semua 0 = tanpa MVP; dulu "Kamu — 0 poin"). */
+export function pickMvp<T extends BoardEnt>(ents: readonly T[]): T | null {
+  let best: T | null = null;
+  for (const e of ents) if (statN(e.stats.score) > (best ? statN(best.stats.score) : 0)) best = e;
+  return best;
+}
+
+/** Baris tabel layar hasil satu tim (K/D dihitung dari angka yang sudah dijepit; kolom Tanam/Jinak di Bomb Mission). */
+export function resultRowsHtml(ents: readonly BoardEnt[], team: string, mvp: BoardEnt | null, bomb: boolean): string {
+  return ents.filter(e => e.team === team).sort(byScore).map(e => {
+    const s = e.stats, k = statN(s.kills), dd = statN(s.deaths), hits = statN(s.hits);
+    const kd = (dd ? k / dd : k).toFixed(2);
+    return `<tr class="${e.isPlayer ? 'me' : ''}"><td>${e === mvp ? '★ ' : ''}${escHtml(e.name)}</td><td>${k}</td><td>${dd}</td><td>${statN(s.assists)}</td>` +
+      `<td>${kd}</td><td>${statN(s.score)}</td><td>${pct(hits, statN(s.shots))}%</td><td>${pct(statN(s.hsHits), hits)}%</td><td>${statN(s.damage)}</td>` +
+      `<td>${statN(s.bestStreak)}</td>` + (bomb ? `<td>${statN(s.plants)}</td><td>${statN(s.defuses)}</td>` : '') + '</tr>';
+  }).join('');
 }

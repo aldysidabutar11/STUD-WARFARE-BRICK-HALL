@@ -25,7 +25,7 @@ import { hearRadiusOf } from '../combat/weaponStats';
 import { canMelee } from '../combat/Melee';
 import { moveFeel } from './moveFeel';
 import { estimateSource, newAimState, reactionTime, resetAim, segPointDist2, stepAim, type AimParams } from './botAim';
-import { coverFrom, fightSpot, fleeNode, type FightSpot } from './botTactics';
+import { coverFrom, fightSpot, fleeNode, pickStartNode, type FightSpot } from './botTactics';
 import { flashWhite, type FlashExposure, type NadeKind } from '../combat/Flash';
 
 const B = XCFG.bots, H = XCFG.bots.human;
@@ -53,6 +53,8 @@ const ground = (x: number, y: number, z: number) => {
   return d < 0 ? null : y + 2 - d;
 };
 const FIGHT_OPTS = { maxDist: H.fight.maxDist, offsets: H.fight.offsets, eyes: { stand: EYE, crouch: EYE_C } };
+/** Cek string-pulling tiap sekian tick fisika (6 = 0.1 s; jalan pintas tertunda maks 0.1 s, physics.walkLine 10× per detik per bot). */
+const PULL_EVERY = 6;
 const FLEE_OPTS = { radius: H.grenade.flee, safe: H.grenade.safe, chestY: 2.5 };
 
 interface Drop { shelf: THREE.Vector3; takeoff: THREE.Vector3; dir: THREE.Vector3; phase: 'runup' | 'run' | 'air' | 'done'; sprint: boolean; jumpDist: number; brake: boolean }
@@ -137,6 +139,8 @@ export class TacticalBot {
   private readonly nearBuf: [number, number][] = [];
   goal = -1;
   private stuckRef = new THREE.Vector3(); private stuckT = 0; private moving = false;
+  /** Tick tersisa sebelum cek string-pulling berikutnya (PULL_EVERY). */
+  private pullT = 0;
   /** Macet jangka panjang: posisi awal jendela, waktu bergerak dalam jendela, jalur ulang berturut tanpa kemajuan. */
   private progRef = new THREE.Vector3(); private progT = 0; private progFails = 0;
   private yieldT = 0; private sideT = 0; private sideDir = 1;
@@ -349,9 +353,9 @@ export class TacticalBot {
       case 'PATROL':
         if (this.visible) { this.enterEngage(); e.bombUse = false; break; }
         if (this.reactUnseen(now)) { e.bombUse = false; break; }
+        this.reloadIfLow();                                          // juga saat mengejar tujuan Bomb / pindah ke investigasi
         if (this.objective) { this.thinkObjective(); break; }      // Bomb Mission: fokus tujuan tim (tanpa investigasi suara)
         if (heardRecent) { this.investigate.copy(this.heardAt); this.goTo(this.investigate); this.set('INVESTIGATE'); break; }
-        if (e.weapon.ammo < e.weapon.def.magSize * 0.35 && e.weapon.reserve > 0) e.weapon.startReload();
         if (this.pathDone()) {
           if (this.routeIdx < this.route.length) this.nextRouteNode();
           else if (this.exploreT <= 0) this.exploreT = rand(B.patrolExplore[0], B.patrolExplore[1]);
@@ -377,6 +381,8 @@ export class TacticalBot {
       case 'INVESTIGATE':
         if (this.visible) { this.enterEngage(); break; }
         if (this.reactUnseen(now)) break;
+        // QA 2026-12-02: membunuh dengan peluru terakhir / keluar dari granat → investigasi dengan magasin kosong sampai kembali patroli
+        this.reloadIfLow();
         // posisi terakhir target tidak terlihat & dalam 8–24 u → pertimbangkan granat (§11.8)
         if (now - this.seenAtT < 4 && this.wantGrenade()) { this.startGrenade(); break; }
         if (heardRecent && this.heardAt.distanceTo(this.investigate) > 6) { this.investigate.copy(this.heardAt); this.goTo(this.investigate); }
@@ -388,6 +394,12 @@ export class TacticalBot {
       case 'EVADE': this.thinkEvade(); break;
     }
     this.updateLook(now);
+  }
+
+  /** Di luar baku tembak (patroli / investigasi): magasin di bawah 35% & ada cadangan → reload (ambang patroli). */
+  private reloadIfLow() {
+    const w = this.e.weapon;
+    if (w.ammo < w.def.magSize * 0.35 && w.reserve > 0) w.startReload();
   }
 
   private enterEngage() {
@@ -701,13 +713,15 @@ export class TacticalBot {
     this.pathIdx = this.path.length > 1 && this.direct(this.path[1]) ? 1 : 0;
     this.drop = null;
   }
-  /** Garis lurus ke node bebas selebar badan (2 sinar lutut ±0.8) + sinar dada. */
+  /** Garis lurus ke node bisa DIJALANI kapsul (physics.walkLine: sapuan silinder selebar kapsul terhadap map & pagar BARRIER + tanah
+   *  sepanjang garis).
+   *  Dulu sinar LOS STATIC (+2.5 & dua sinar lutut ±0.8): buta terhadap pagar BARRIER, pegangan tangga miring & tepi bordes. */
   private direct(i: number): boolean {
     const p = this.e.pos, n = ctx.nav.nodes[i], dh = Math.hypot(n.x - p.x, n.z - p.z), dy = n.y - p.y;
     // lebih curam dari tangga mana pun (mis. dari es sungai ke puncak tangga tepat di atasnya) → tak bisa didatangi lurus
     if (dy > 0.6 && dy > dh * B.directSlope) return false;
     if (dh < 0.8) return true;
-    return !physics.losBlocked(p.x, p.y + 2.5, p.z, n.x, n.y + 2.5, n.z) && this.clearWidth(p, n);
+    return physics.walkLine(p.x, p.y, p.z, n.x, n.y, n.z);
   }
   /** Dari 6 node terdekat (beda tinggi ≤ 6 u — juga saat di tangga): yang pertama bisa didatangi lurus; tidak ada → terdekat. */
   private startNode(avoid: number): number {
@@ -722,8 +736,20 @@ export class TacticalBot {
         if (near.length > 6) near.pop();
       }
     }
-    for (const [, i] of near) if (this.direct(i)) return i;
-    return nav.nearest(p.x, p.y, p.z);
+    return pickStartNode(near, this.directFn, this.losDirectFn, nav.nearest(p.x, p.y, p.z), avoid);
+  }
+  private readonly directFn = (i: number) => this.direct(i);
+  private readonly losDirectFn = (i: number) => this.losDirect(i);
+  /** Cek lurus LONGGAR = cek sebelum QA 2026-12-02 (sinar LOS dada + dua sinar lutut ±0.8): cadangan startNode bila walkLine menolak
+   *  semua kandidat (lihat botTactics.pickStartNode). */
+  private losDirect(i: number): boolean {
+    const p = this.e.pos, n = ctx.nav.nodes[i], dx = n.x - p.x, dz = n.z - p.z, dh = Math.hypot(dx, dz), dy = n.y - p.y;
+    if (dy > 0.6 && dy > dh * B.directSlope) return false;
+    if (dh < 0.8) return true;
+    if (physics.losBlocked(p.x, p.y + 2.5, p.z, n.x, n.y + 2.5, n.z)) return false;
+    const ox = -dz / dh * 0.8, oz = dx / dh * 0.8;
+    return !physics.losBlocked(p.x + ox, p.y + 1, p.z + oz, n.x + ox, n.y + 1, n.z + oz)
+      && !physics.losBlocked(p.x - ox, p.y + 1, p.z - oz, n.x - ox, n.y + 1, n.z - oz);
   }
   private pathDone() { return this.pathIdx >= this.path.length && !this.drop; }
 
@@ -767,14 +793,13 @@ export class TacticalBot {
       if (this.pathIdx >= this.path.length) return { sprint: false, jump: false };
       node = nav.nodes[this.path[this.pathIdx]];
     }
-    // string-pulling: lewati node berikutnya bila node sesudahnya terlihat (level sama, bukan tangga/drop)
-    if (this.pathIdx + 1 < this.path.length) {
+    // string-pulling: lewati node berikutnya bila node sesudahnya bisa DIJALANI lurus (level sama, bukan tangga/drop) — dicek tiap
+    // PULL_EVERY tick (physics.walkLine; dulu 4 sinar LOS tiap tick yang buta terhadap BARRIER / pegangan / tepi bordes)
+    if (this.pathIdx + 1 < this.path.length && --this.pullT <= 0) {
+      this.pullT = PULL_EVERY;
       const n2 = nav.nodes[this.path[this.pathIdx + 1]], e2 = this.edges[this.pathIdx + 1];
       if (n2.level === node.level && Math.abs(e.pos.y - node.y) < 2 && e2 && (e2.kind === 'walk' || e2.kind === 'door')
-        && this.edges[this.pathIdx]?.kind !== 'stair'
-        && !physics.losBlocked(e.pos.x, e.pos.y + 1.0, e.pos.z, n2.x, n2.y + 1.0, n2.z)
-        && !physics.losBlocked(e.pos.x, e.pos.y + 4.2, e.pos.z, n2.x, n2.y + 4.2, n2.z)
-        && this.clearWidth(e.pos, n2)) {
+        && this.edges[this.pathIdx]?.kind !== 'stair' && physics.walkLine(e.pos.x, e.pos.y, e.pos.z, n2.x, n2.y, n2.z)) {
         this.pathIdx++; node = n2;
       }
     }
@@ -782,13 +807,6 @@ export class TacticalBot {
     const len = out.length(); if (len > 1e-3) out.divideScalar(len);
     // sprint hanya di area aman; zona kontak (sisi lawan / baru waspada / laporan musuh dekat) → jalan, lebih senyap
     return { sprint: this.state === 'PATROL' && len > 6 && !this.visible && !this.contact, jump: false };
-  }
-
-  /** Cek koridor selebar kapsul (dua sinar sejajar ±0.8). */
-  private clearWidth(p: THREE.Vector3, n: { x: number; y: number; z: number }) {
-    const dx = n.x - p.x, dz = n.z - p.z, l = Math.hypot(dx, dz) || 1, ox = -dz / l * 0.8, oz = dx / l * 0.8;
-    return !physics.losBlocked(p.x + ox, p.y + 1, p.z + oz, n.x + ox, n.y + 1, n.z + oz)
-      && !physics.losBlocked(p.x - ox, p.y + 1, p.z - oz, n.x - ox, n.y + 1, n.z - oz);
   }
 
   /** Manuver drop-down: ambil ancang-ancang → lari → lompat pagar → (rem di udara) → mendarat di atas rak → turun. */

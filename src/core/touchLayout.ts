@@ -53,8 +53,23 @@ export function itemSizeRange(id: TouchItemId): readonly [number, number] {
   return id === 'stick' ? [80, 180] : id === 'slots' || id === 'minimap' ? [60, 160] : [24, 160];
 }
 
-/** Ukuran dasar elemen HUD (px CSS pada skala 100%) — dipakai editor bila elemen belum tampil (dibuka dari menu utama). */
-export const HUD_BASE: Readonly<Record<TouchHudId, { w: number; h: number }>> = { slots: { w: 340, h: 36 }, minimap: { w: 108, h: 124 } };
+/** Ukuran dasar elemen HUD (px CSS pada skala 100%) — dipakai editor bila elemen belum tampil (dibuka dari menu utama) & penjepit
+ *  posisi (hudStyle / hudCenter). h = tinggi tampilan; up = jarak pusat KOTAK elemen ke tepi atas tampilan (bawaan h/2): radar = kotak
+ *  108 + nama area 2 baris di bawah kotaknya (±26 px) → pusat kotak 54 px dari atas, 80 px dari bawah tampilan. */
+export const HUD_BASE: Readonly<Record<TouchHudId, { w: number; h: number; up?: number }>> = {
+  slots: { w: 340, h: 36 }, minimap: { w: 108, h: 134, up: 54 },
+};
+/** Jarak pusat kotak elemen HUD ke tepi kiri/kanan (half), atas (up) & bawah (down) tampilannya pada skala `k`. */
+export function hudExtent(id: TouchHudId, k: number): { half: number; up: number; down: number } {
+  const b = HUD_BASE[id], up = b.up ?? b.h / 2;
+  return { half: (b.w / 2) * k, up: up * k, down: (b.h - up) * k };
+}
+/** Pusat kotak elemen HUD (px area) dari pecahan tersimpan, dijepit agar seluruh tampilannya (termasuk nama area radar) di dalam area
+ *  W×H — sama dengan CSS clamp() hudStyle(p, id). `w` = lebar terukur bila ada (bar slot melebar mengikuti nama senjata). */
+export function hudCenter(id: TouchHudId, fx: number, fy: number, k: number, W: number, H: number, w?: number): { x: number; y: number } {
+  const e = hudExtent(id, k), half = w !== undefined ? w / 2 : e.half;
+  return { x: Math.max(half, Math.min(fx * W, W - half)), y: Math.max(e.up, Math.min(fy * H, H - e.down)) };
+}
 
 const num = (v: unknown, a: number, b: number): number | null => (typeof v === 'number' && Number.isFinite(v) ? Math.min(b, Math.max(a, v)) : null);
 
@@ -74,6 +89,20 @@ export function cleanTouchLayout(raw: unknown): TouchLayout {
 
 /** Posisi efektif tombol / joystick (tersimpan → bawaan). */
 export const touchPos = (layout: TouchLayout, id: TouchBtnId | 'stick'): TouchBtnPos => layout[id] ?? TOUCH_DEFAULTS[id];
+
+/**
+ * Pusat item (px dari tepi kiri/atas area aman) yang dijepit agar SELURUH item (lebar/tinggi `size` px) tetap di dalam area `area` px
+ * (laporan QA 2026-12-02: tombol bisa digeser sampai setengahnya keluar layar; template dari HP besar keluar layar di HP kecil).
+ * Sama persis dengan CSS clamp() di clampPos: batas bawah menang bila area lebih kecil dari item. Posisi tersimpan tidak diubah —
+ * dijepit saat dipakai, jadi template yang sama tetap pas di HP mana pun.
+ */
+export const clampCenter = (frac: number, size: number, area: number): number => Math.max(size / 2, Math.min(frac * area, area - size / 2));
+
+/** CSS left/top item yang dijepit (persen area + batas px setengah ukuran) — ikut berubah saat layar diputar / berubah ukuran tanpa JS. */
+export const clampPos = (frac: number, size: number): string => {
+  const half = +(Math.max(0, size) / 2).toFixed(1);
+  return `clamp(${half}px, ${(frac * 100).toFixed(2)}%, calc(100% - ${half}px))`;
+};
 
 // ── template
 /** Satu template tata letak: posisi & ukuran semua item + joystick tetap / mengambang. */
@@ -99,14 +128,20 @@ export function cleanTemplates(raw: unknown, legacyLayout?: unknown): TouchTempl
 /**
  * Gaya CSS elemen HUD (radar / bar slot) yang digeser: pusat di pecahan AREA AMAN layar (#hud = seluruh layar, jadi inset safe-area
  * dihitung di calc — ikut berubah saat layar diputar tanpa JS), skala s %. null = kembali ke posisi CSS bawaan.
+ * Dengan `id`: pusat dijepit (CSS clamp, ukuran HUD_BASE × skala — hudExtent) agar seluruh elemen tetap di dalam area aman di layar
+ * mana pun — template dari HP besar tidak keluar layar di HP kecil.
  */
-export function hudStyle(p: TouchBtnPos | undefined): { left: string; top: string; right: string; bottom: string; transform: string } | null {
+export function hudStyle(p: TouchBtnPos | undefined, id?: TouchHudId): { left: string; top: string; right: string; bottom: string; transform: string } | null {
   if (!p) return null;
   const f = (v: number) => (Math.round(v * 10000) / 10000).toString();
-  return {
-    left: `calc(env(safe-area-inset-left, 0px) + (100% - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)) * ${f(p.x)})`,
-    top: `calc(env(safe-area-inset-top, 0px) + (100% - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) * ${f(p.y)})`,
-    right: 'auto', bottom: 'auto',
-    transform: `translate(-50%, -50%) scale(${f(p.s / 100)})`,
-  };
+  const sl = 'env(safe-area-inset-left, 0px)', sr = 'env(safe-area-inset-right, 0px)';
+  const st = 'env(safe-area-inset-top, 0px)', sb = 'env(safe-area-inset-bottom, 0px)';
+  let left = `calc(${sl} + (100% - ${sl} - ${sr}) * ${f(p.x)})`;
+  let top = `calc(${st} + (100% - ${st} - ${sb}) * ${f(p.y)})`;
+  if (id) {
+    const e = hudExtent(id, p.s / 100);
+    left = `clamp(calc(${sl} + ${f(e.half)}px), ${left}, calc(100% - ${sr} - ${f(e.half)}px))`;
+    top = `clamp(calc(${st} + ${f(e.up)}px), ${top}, calc(100% - ${sb} - ${f(e.down)}px))`;
+  }
+  return { left, top, right: 'auto', bottom: 'auto', transform: `translate(-50%, -50%) scale(${f(p.s / 100)})` };
 }

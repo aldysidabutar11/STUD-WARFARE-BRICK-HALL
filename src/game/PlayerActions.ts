@@ -4,7 +4,7 @@
 import { ctx } from './ctx';
 import type { Entity } from '../entities/Entity';
 import { cycleTarget, isThrowable, quickSwitchTarget, slotAvail, type Slot } from '../combat/Slots';
-import { cancelMelee, startKnife, startMelee, updateMelee } from '../combat/Melee';
+import { cancelMelee, queueMelee, runMeleeQueue, startKnife, updateMelee } from '../combat/Melee';
 import { equipTimeFor, type GrenadeInput } from '../combat/GrenadeK400';
 import { fireOne } from '../combat/Ballistics';
 import type { TriggerInput } from '../combat/WeaponSystem';
@@ -88,8 +88,11 @@ export function driveWeapons(e: Entity, f: ActionFrame, dt: number, o: DriveOpts
   t.sprinting = e.ctrl.sprinting;
   const res: DriveResult = { meleeStarted: false, gun, knife, meleeing };
   if (!e.alive || ctx.match.locked) return res;
-  // F: pukul popor (senapan) / tebas cepat (pisau); pisau: klik kiri tebas, klik kanan tusuk (tahan = berulang)
-  if (active && f.melee && (startMelee(e) || (knife && startKnife(e, false)))) { e.adsWanted = false; res.meleeStarted = true; }
+  // F: pukul popor (senapan) / tebas cepat (pisau); pisau: klik kiri tebas, klik kanan tusuk. Tepi tekan disangga (Melee.queueMelee):
+  // klik cepat / klik selama ayunan / saat angkat = tepat SATU serangan begitu boleh; tahan = berulang (seperti dulu).
+  if (active && f.melee) queueMelee(e, 'f');
+  if (knife && (lP || rP)) queueMelee(e, lP ? 'slash' : 'stab');
+  if (runMeleeQueue(e) === 'f') { e.adsWanted = false; res.meleeStarted = true; }
   if (knife && (lH || rH)) startKnife(e, !lH);
   if (o.practice) { // latihan: amunisi cadangan & granat tak terbatas
     w.primary.reserve = w.primary.def.reserveAmmo; w.secondary.reserve = w.secondary.def.reserveAmmo;

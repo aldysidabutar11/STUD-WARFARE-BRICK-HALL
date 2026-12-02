@@ -73,6 +73,36 @@ export function pickCarrier(ids: readonly number[], carried: ReadonlyMap<number,
   return pool[Math.min(pool.length - 1, Math.floor(rnd() * pool.length))];
 }
 
+export interface P3 { x: number; y: number; z: number }
+
+/** Node nav terdekat menurut jarak 3D SESUNGGUHNYA yang tidak lebih tinggi dari maxY (C4 jatuh tidak bisa naik; tanpa saring lantai —
+ *  NavGraph.nearest memilih node "selantai" ±levelTol, yang untuk C4 di atas mayat setinggi 1.8 memilih panggung B / platform Mid
+ *  puluhan unit jauhnya). Tidak ada node ≤ maxY → terdekat tanpa batas tinggi. −1 bila daftar kosong. */
+export function nearestNode3D(nodes: readonly P3[], x: number, y: number, z: number, maxY = Infinity): number {
+  let best = -1, bd = Infinity, any = -1, ad = Infinity;
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i], d = (n.x - x) ** 2 + (n.y - y) ** 2 + (n.z - z) ** 2;
+    if (d < ad) { ad = d; any = i; }
+    if (n.y <= maxY && d < bd) { bd = d; best = i; }
+  }
+  return best >= 0 ? best : any;
+}
+
+/** Ada node nav setinggi y (± tol) dalam radius datar r dari (x, z): titik pijak itu bagian dari jaringan jalan (lantai, panggung,
+ *  balkon), bukan puncak peti / rak / atap tanpa node. */
+export function nodeLevelNear(nodes: readonly P3[], x: number, y: number, z: number, r: number, tol: number): boolean {
+  for (const n of nodes) if (Math.abs(n.y - y) <= tol && (n.x - x) ** 2 + (n.z - z) ** 2 <= r * r) return true;
+  return false;
+}
+
+/** Ambang "keluar map" C4 jatuh: node nav terendah − outBelow (lantai sah di bawah 0 — hangar Apex −5, es Lonceng −3 — bukan keluar
+ *  map; dulu ambang tetap −3 → C4 di hangar / es dipindah & dibuat ulang tiap tick). */
+export function c4OutY(nodes: readonly P3[]): number {
+  let m = Infinity;
+  for (const n of nodes) m = Math.min(m, n.y);
+  return (Number.isFinite(m) ? m : 0) - B.c4.outBelow;
+}
+
 /** Syarat menjinakkan secara geometri: ≤ defuseRadius dari C4 (datar) & menghadap C4 ≤ defuseMaxAngleDeg (arah yaw saja; konvensi
  *  game: maju = (−sin yaw, −cos yaw)). Pemain tepat di atas C4 (< 0.4 u) selalu boleh. */
 export function canDefuseFrom(px: number, pz: number, yaw: number, bx: number, bz: number): boolean {

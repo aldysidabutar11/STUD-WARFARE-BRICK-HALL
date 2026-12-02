@@ -11,8 +11,8 @@ import type { Geo, V3 } from '../../steelyard/visual/geo';
 import { hashStr } from '../../steelyard/visual/geo';
 import { makeRng, type Rng } from '../../../../core/Rng';
 import {
-  BELL_PROFILE, CAROUSEL, FOUNTAIN, FOUNTAIN_JET, LC_BALUS, LC_CATH_IN, LC_FIREPIT, LC_HORSE_PARTS, LC_HULLS, LC_STAIRS, RINK, TREE_C, TREE_TIERS, lcBalusParts,
-  lcCathTrusses, lcSleighProfile, type LcHull,
+  BELL_PROFILE, CAROUSEL, FOUNTAIN, FOUNTAIN_JET, FOUNTAIN_SEG, LC_BALUS, LC_CATH_IN, LC_FIREPIT, LC_HORSE_PARTS, LC_HULLS, LC_LOCO_WHEELS,
+  LC_RIDGE_OUT, LC_STAIRS, RINK, TREE_C, TREE_SEG, TREE_TIERS, lcBalusParts, lcCathLegW, lcCathTrusses, lcSleighProfile, type LcHull,
 } from '../layout';
 import { SIGN_UV } from './textures';
 import { C, faceBox, faceQuad, garland, giftBox, icicles, lantern, stringLights, timberFrame, windowAt, wreath, type K, type Side } from './deco';
@@ -166,8 +166,10 @@ EMIT.l_wall = (g, b) => {
 };
 EMIT.l_gate = (g, b, rng) => {
   const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max;
-  g.color(C.granite); g.box('stone', x0, y0, z0, x1, y1 - 0.8, z1, { sub: 3 });
-  g.color(C.graniteDark); g.box('stone', x0, y0, z0, x1, 0.8, z1);
+  // alas gelap 0…0.8 lalu badan 0.8… (dulu badan dari 0 → 4 muka alas sebidang dengan badan = z-fighting di kaki menara); lis & puncak
+  // masuk 0.2 = collider (layout.lcColShape l_gate)
+  g.color(C.graniteDark); g.box('stone', x0, y0, z0, x1, 0.8, z1, { skip: { py: true } });
+  g.color(C.granite); g.box('stone', x0, 0.8, z0, x1, y1 - 0.8, z1, { sub: 3, skip: { ny: true } });
   g.color(C.graniteLight); g.box('stone', x0 - 0.12, y1 - 0.8, z0 - 0.12, x1 + 0.12, y1 - 0.5, z1 + 0.12);
   g.color(C.granite); g.box('stone', x0 + 0.2, y1 - 0.5, z0 + 0.2, x1 - 0.2, y1, z1 - 0.2);
   const outer = b.min[0] < 0 ? x0 : x1, cz = (z0 + z1) / 2;
@@ -228,31 +230,33 @@ EMIT.l_carG = (g, b, rng) => carBody(g, b, 0x1d4f36, rng);
 EMIT.l_tender = (g, b) => {
   const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max;
   g.color(C.black); g.box('metal', x0, y0, z0, x1, y1, z1, { sub: 3 });
-  g.color(C.red); g.box('paint', x0, y0 + 0.4, z0 - 0.04, x1, y0 + 0.6, z1 + 0.04);
-  g.color(C.gold); g.box('brass', x0, y1 - 0.25, z0 - 0.05, x1, y1 - 0.12, z1 + 0.05);
+  // garis merah & pita kuningan menjorok di ujung X juga (dulu ujungnya sebidang badan = z-fighting)
+  g.color(C.red); g.box('paint', x0 - 0.04, y0 + 0.4, z0 - 0.04, x1 + 0.04, y0 + 0.6, z1 + 0.04);
+  g.color(C.gold); g.box('brass', x0 - 0.05, y1 - 0.25, z0 - 0.05, x1 + 0.05, y1 - 0.12, z1 + 0.05);
   g.color(0x151515);
   const rng = makeRng(311);
   for (let i = 0; i < 26; i++) g.boxC('metal', x0 + 0.6 + rng() * (x1 - x0 - 1.2), y1 + rng() * 0.45, z0 + 0.6 + rng() * (z1 - z0 - 1.2), 0.5 + rng() * 0.6, 0.4, 0.5 + rng() * 0.6);
 };
 EMIT.l_loco = (g, b, rng) => {
   const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max;
-  if (b.id === 'TR_LO_CH') {
+  if (b.id === 'TR_LO_CH') {              // sasis 0.3… + roda + hub + batang = collider (layout.lcColShape l_loco, LC_LOCO_WHEELS)
+    const W = LC_LOCO_WHEELS;
     g.color(C.black); g.box('metal', x0, y0 + 0.3, z0, x1, y1, z1);
-    for (let i = 0; i < 4; i++) {          // roda penggerak besar merah
-      const cx = 37.5 + i * 2.6;
+    for (let i = 0; i < W.n; i++) {          // roda penggerak besar merah
+      const cx = W.x0 + i * W.dx;
       for (const z of [z0 - 0.02, z1 - 0.3]) {
-        g.push(new THREE.Matrix4().makeRotationX(Math.PI / 2).setPosition(cx, 0.8, z));
-        g.color(C.red); g.prismY('paint', 0, 0, 0.8, 0, 0.32, 16, { bottom: true });
-        g.color(C.black); g.prismY('metal', 0, 0, 0.3, -0.02, 0.34, 8, { bottom: true });
+        g.push(new THREE.Matrix4().makeRotationX(Math.PI / 2).setPosition(cx, W.y, z));
+        g.color(C.red); g.prismY('paint', 0, 0, W.r, 0, W.w, 16, { bottom: true });
+        g.color(C.black); g.prismY('metal', 0, 0, W.hub, -0.02, W.w + 0.02, 8, { bottom: true });
         g.pop();
       }
     }
-    g.color(0xb8bcc4); g.box('metal', 37, 0.75, z0 - 0.12, 46, 0.9, z0 - 0.02);       // batang penghubung
+    g.color(0xb8bcc4); g.box('metal', W.rod[0], W.rod[1], z0 - 0.12, W.rod[2], W.rod[3], z0 - 0.02);       // batang penghubung
     return;
   }
   if (b.id === 'TR_LO_CAB') {
     g.color(C.black); g.box('metal', x0, y0, z0, x1, y1, z1, { sub: 3 });
-    g.color(C.red); g.box('paint', x0, y0, z0 - 0.03, x1, y0 + 1.2, z1 + 0.03);
+    g.color(C.red); g.box('paint', x0 - 0.03, y0, z0 - 0.03, x1 + 0.03, y0 + 1.2, z1 + 0.03);   // menjorok di ujung X juga (z-fighting)
     for (const side of ['s', 'n'] as Side[]) {
       const f = face(b, side);
       g.color(C.warmHot, 1.35); faceQuad(g, 'glow', side, f.plane, x0 + 0.8, x1 - 0.8, 3.6, 5.6, 0.03);
@@ -265,7 +269,7 @@ EMIT.l_loco = (g, b, rng) => {
   if (b.id === 'TR_LO_CABR') { g.color(0x2a2a30); g.box('metal', x0, y0, z0, x1, y1, z1); return; }
   if (b.id === 'TR_LO_RUN') {
     g.color(C.black); g.box('metal', x0, y0, z0, x1, y1, z1);
-    g.color(C.red); g.box('paint', x0, y0, z0 - 0.03, x1, y0 + 0.25, z1 + 0.03);
+    g.color(C.red); g.box('paint', x0 - 0.03, y0, z0 - 0.03, x1 + 0.03, y0 + 0.25, z1 + 0.03);
     return;
   }
   if (b.id === 'TR_LO_LAMP') {
@@ -317,15 +321,19 @@ function houseFacade(g: Geo, b: Box, rng: Rng, shop: boolean) {
         stringLights(g, faceP3(side, f.plane, a0 + 0.5, 5.2, 0.9), faceP3(side, f.plane, a1 - 0.5, 5.2, 0.9), Math.round(sg * 2.2), 0.08, rng);
         lamp(lx(1.6), 2.4, lz(1.6), 1.6, 0.7);
       } else {
-        g.color(C.woodDark); faceBox(g, 'timber', side, f.plane, mid - 0.65, mid + 0.65, 0, 2.6, 0.08);
+        // pintu 2.55 (2.6 = sebidang puncak lempeng es sungai di muka rumah tepi sungai)
+        g.color(C.woodDark); faceBox(g, 'timber', side, f.plane, mid - 0.65, mid + 0.65, 0, 2.55, 0.08);
         windowAt(g, side, f.plane, a0 + sg * 0.22, 1.6, 0.9, 1.3, rng);
         windowAt(g, side, f.plane, a1 - sg * 0.22, 1.6, 0.9, 1.3, rng);
         lantern(g, ...lampSpot(side, f.plane, mid + 1.0, 2.9, 0.3), 0.6);
         lamp(lx(1.4), 2.6, lz(1.4), 1.3, 0.55);
         if (i % 2 === 0) wreath(g, side, f.plane, mid, 3.25, 0.4, rng);
       }
-      windowAt(g, side, f.plane, a0 + sg * 0.3, (shop ? 5.9 : 4.6), 1.0, 1.4, rng);
-      windowAt(g, side, f.plane, a1 - sg * 0.3, (shop ? 5.9 : 4.6), 1.0, 1.4, rng);
+      // jendela atas: jarak antar-jendela >= 2.3 (lebar 1.0 + daun 2 x 0.6 + celah; dulu 0.3·sg = daun jendela tumpang di muka 5 u);
+      // puncak <= puncak balok atas rangka kayu (y1 − 0.2) − 0.05 (toko 7.5 u: dulu puncak daun jendela = puncak balok = z-fighting)
+      const up = Math.min(sg * 0.3, sg / 2 - 1.15), wy = shop ? 5.9 : 4.6, wh = Math.min(1.4, y1 - 0.25 - wy);
+      windowAt(g, side, f.plane, a0 + up, wy, 1.0, wh, rng);
+      windowAt(g, side, f.plane, a1 - up, wy, 1.0, wh, rng);
     }
   }
 }
@@ -422,12 +430,21 @@ EMIT.l_kiosk = (g, b, rng) => {
   lamp((x0 + x1) / 2, 2.6, (z0 + z1) / 2, 2.0, 0.7);
 };
 
+/** Bingkai mendatar menghadap atas di y: [x0 − o, x1 + o] × [z0 − o, z1 + o] dikurangi [x0, x1] × [z0, z1] (tepi atas pita yang
+ *  mengelilingi muka atas balok lain tanpa menimpanya). */
+function topFrame(g: Geo, k: K, x0: number, z0: number, x1: number, z1: number, o: number, y: number) {
+  const q = (xa: number, za: number, xb: number, zb: number) => g.quad(k, [xa, y, zb], [xb, y, zb], [xb, y, za], [xa, y, za], [xa, zb, xb, zb, xb, za, xa, za]);
+  q(x0 - o, z0 - o, x1 + o, z0); q(x0 - o, z1, x1 + o, z1 + o); q(x0 - o, z0, x0, z1); q(x1, z0, x1 + o, z1);
+}
+
 // ───────────────────────── pasar Natal
 EMIT.l_pyramid = (g, b, rng) => {
   const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, lvl = Number(b.id.slice(-1));
   if (lvl === 1) {
     g.color(0x7a2a1e); g.box('wood', x0, y0, z0, x1, y1, z1, { sub: 2 });
-    g.color(C.gold); g.box('brass', x0 - 0.05, y1 - 0.25, z0 - 0.05, x1 + 0.05, y1, z1 + 0.05);
+    // pita kuningan tanpa muka atas + bingkai 0.05 di luar lantai kayu (dulu muka atas pita sebidang lantai = z-fighting 27–61% piksel)
+    g.color(C.gold); g.box('brass', x0 - 0.05, y1 - 0.25, z0 - 0.05, x1 + 0.05, y1, z1 + 0.05, { skip: { py: true } });
+    topFrame(g, 'brass', x0, z0, x1, z1, 0.05, y1);
     for (const side of SIDES) { const f = face(b, side); wreath(g, side, f.plane, (f.a0 + f.a1) / 2, 1.3, 0.55, rng); }
     lamp(cx, 3, cz - 4.5, 2.5, 0.9); lamp(cx, 3, cz + 4.5, 2.5, 0.9);
     return;
@@ -496,7 +513,7 @@ EMIT.l_ginger = (g, b, rng) => {
       g.color(rng() < 0.5 ? 0xff9a5a : 0xffd27a, 1.5); faceQuad(g, 'glow', side, f.plane, s - 0.6, s + 0.6, 2.35, 3.65, 0.08);
     }
     for (let i = 0; i < 6; i++) { g.color(C.bulbs[i % 4], 1.1); faceBox(g, 'paint', side, f.plane, f.a0 + 0.6 + i * ((f.a1 - f.a0 - 1.2) / 5) - 0.12, f.a0 + 0.6 + i * ((f.a1 - f.a0 - 1.2) / 5) + 0.12, 1.2, 1.44, 0.1); }
-    if (side === 's' || side === 'n') { g.color(C.white); faceBox(g, 'paint', side, f.plane, -0.1 + (f.a0 + f.a1) / 2 - 0.7, (f.a0 + f.a1) / 2 + 0.6, 0, 1.9, 0.06); g.color(0x6a3a18); faceQuad(g, 'paint', side, f.plane, (f.a0 + f.a1) / 2 - 0.55, (f.a0 + f.a1) / 2 + 0.45, 0, 1.8, 0.08); }
+    if (side === 's' || side === 'n') { g.color(C.white); faceBox(g, 'paint', side, f.plane, -0.1 + (f.a0 + f.a1) / 2 - 0.7, (f.a0 + f.a1) / 2 + 0.62, 0, 1.9, 0.06); g.color(0x6a3a18); faceQuad(g, 'paint', side, f.plane, (f.a0 + f.a1) / 2 - 0.55, (f.a0 + f.a1) / 2 + 0.45, 0, 1.8, 0.08); }
   }
   // tongkat permen di sudut (garis merah-putih)
   for (const [sx, sz] of [[x0, z0], [x1, z0], [x0, z1], [x1, z1]] as const)
@@ -549,12 +566,14 @@ EMIT.l_balus = (g, b, rng) => {   // bagian = collider (layout.lcBalusParts)
 };
 EMIT.l_landing = (g, b) => {
   const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max;
-  g.color(C.granite); g.box('stone', x0, y0, z0, x1, y1, z1, { sub: 2 });
-  g.color(C.graniteLight); g.box('stone', x0, y1 - 0.12, z0, x1, y1, z1);
+  // badan sampai bawah lempeng atas (dulu sampai y1: lempeng atas sebidang badan di atas & 4 sisi = z-fighting)
+  g.color(C.granite); g.box('stone', x0, y0, z0, x1, y1 - 0.12, z1, { sub: 2, skip: { py: true } });
+  g.color(C.graniteLight); g.box('stone', x0, y1 - 0.12, z0, x1, y1, z1, { skip: { ny: true } });
 };
 EMIT.l_bridge = (g, b, rng) => {
   const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max;
-  g.color(C.granite); g.box('stone', x0, y0, z0, x1, y1 - 0.02, z1, { sub: 3, skip: { py: true } });
+  // sisi geladak sampai y1 (muka atas = quad batu bulat): dulu berhenti 0.02 di bawahnya → retak 2 cm tembus pandang sepanjang sisi
+  g.color(C.granite); g.box('stone', x0, y0, z0, x1, y1, z1, { sub: 3, skip: { py: true } });
   g.color(0xdcdcdc); g.quad('cobble', [x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], [x0, z1, x1, z1, x1, z0, x0, z0]);
   // lengkung batu di bawah geladak (dua lengkung per sisi pilar, visual di bawah pelat)
   g.color(C.graniteDark);
@@ -580,7 +599,7 @@ EMIT.l_parapet = (g, b, rng) => {
     lantern(g, cx, y1 + 3.5, z, 0.9);
     lamp(cx + (x0 < 0 && x0 > -10 ? 1 : x0 < -10 ? 1 : -1) * 1.2, y1 + 1.5, z, 2.0, 0.7);
   }
-  if (b.id.startsWith('BR_C')) garland(g, [cx, y1 + 0.2, z0 + 0.3], [cx, y1 + 0.2, z1 - 0.3], 0.4, rng);
+  if (b.id.startsWith('BR_C')) garland(g, [cx, y1 + 0.2, z0 + 0.3], [cx, y1 + 0.2, z1 - 0.3], 0.3, rng);   // (kendur 0.4: puncak satu ruas 3.999 = langkan)
 };
 EMIT.l_pier = (g, b) => {
   const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, cz = (z0 + z1) / 2;
@@ -615,13 +634,14 @@ EMIT.l_arch = (g, b, rng) => {
 EMIT.l_wbridge = (g, b, rng) => {
   const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max;
   if (b.id === 'BR_E_DECK') {
-    g.color(C.woodDark); g.box('wood', x0, y0, z0, x1, y1 - 0.02, z1, { grain: 0, skip: { py: true } });
+    g.color(C.woodDark); g.box('wood', x0, y0, z0, x1, y1, z1, { grain: 0, skip: { py: true } });   // sisi sampai y1 (lihat l_bridge)
     g.color(C.wood); g.quad('wood', [x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], [x0, z1, x1, z1, x1, z0, x0, z0]);
     lamp((x0 + x1) / 2, 5, 7, 2.2, 0.8); lamp((x0 + x1) / 2, 5, 13, 2.2, 0.8);
     lantern(g, (x0 + x1) / 2, 7.6, 7, 0.9); lantern(g, (x0 + x1) / 2, 7.6, 13, 0.9);
     return;
   }
-  g.color(0x8e2a24); g.box('wood', x0, y0, z0, x1, y1, z1, { grain: 2, sub: 3 });
+  // badan sampai bawah tutup putih (dulu sampai y1: muka atas & ujung sebidang tutup = z-fighting)
+  g.color(0x8e2a24); g.box('wood', x0, y0, z0, x1, y1 - 0.15, z1, { grain: 2, sub: 3, skip: { py: true } });
   g.color(C.white); g.box('paint', x0 - 0.03, y1 - 0.15, z0, x1 + 0.03, y1, z1);
   stringLights(g, [(x0 + x1) / 2, y1 + 0.05, z0], [(x0 + x1) / 2, y1 + 0.05, z1], 26, 0.02, rng);
 };
@@ -651,7 +671,9 @@ EMIT.l_boat = (g, b, rng) => {
 };
 EMIT.l_ice = (g, b, rng) => {
   const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max;
-  g.color(0xb8dcf0); g.box('ice', x0, y0, z0, x1, y0 + 1.6, z1);
+  // alas mundur 0.02 di ujung sumbu panjang (dulu ujungnya sebidang ujung lempeng inti = z-fighting) — = collider layout.lcColShape l_ice
+  const ax = x1 - x0 >= z1 - z0, e = 0.02;
+  g.color(0xb8dcf0); g.box('ice', ax ? x0 + e : x0, y0, ax ? z0 : z0 + e, ax ? x1 - e : x1, y0 + 1.6, ax ? z1 : z1 - e);
   // lempeng inti setinggi penuh sepanjang sumbu panjang (= collider layout.lcColShape; penghalang garis pandang sepanjang sungai)
   g.color(0xc6e4f6);
   if (x1 - x0 >= z1 - z0) g.box('ice', x0, y0, (z0 + z1) / 2 - 0.25, x1, y1, (z0 + z1) / 2 + 0.25);
@@ -691,7 +713,7 @@ EMIT.l_planter = (g, b, rng) => {
     for (let i = 0; i < 4; i++) {
       const s = f.a0 + 1.6 + i * ((f.a1 - f.a0 - 3.2) / 3), w = 0.7 + rng() * 0.4, h = 0.6 + rng() * 0.9;
       g.color(cols[(i + SIDES.indexOf(side)) % cols.length]); faceBox(g, 'gift', side, f.plane, s - w, s + w, 0.5, 0.5 + h, 0.1);
-      g.color(C.gold); faceBox(g, 'paint', side, f.plane, s - 0.08, s + 0.08, 0.5, 0.5 + h + 0.01, 0.12);
+      g.color(C.gold); faceBox(g, 'paint', side, f.plane, s - 0.08, s + 0.08, 0.51, 0.5 + h + 0.01, 0.12);   // (bawah 0.5 = sebidang kado)
     }
   }
   lamp(TREE_C[0], 3, TREE_C[1], 7.5, 1.0);
@@ -734,7 +756,7 @@ EMIT.l_sleigh = (g, b, rng) => {
   };
   // lari (runner) emas: bilah bawah + lengkung depan naik (rantai balok kecil mengikuti busur)
   g.color(C.gold);
-  for (const w of [W0 + 0.12, W1 - 0.3]) {
+  for (const w of [W0 + 0.08, W1 - 0.26]) {   // muka luar lari 0.04 di luar badan (dulu sebidang sisi badan = z-fighting) = collider
     bx(L0 + 0.15, y0, w, L1 - 0.9, y0 + 0.14, w + 0.18, 'brass');
     for (let i = 0; i < 7; i++) {
       const a = (i / 6) * Math.PI * 0.95, cl = L1 - 0.9 + Math.sin(a) * 0.62, cy = y0 + 0.62 - Math.cos(a) * 0.62;
@@ -764,7 +786,11 @@ EMIT.l_ctower = (g, b) => {
   const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
   if (b.id === 'CT_1') {
     g.color(C.granite); g.box('stone', x0, y0, z0, x1, y1, z1, { sub: 3 });
-    for (const [sx, sz] of [[x0, z0], [x1, z0], [x0, z1], [x1, z1]] as const) { g.color(C.graniteDark); g.boxC('stone', sx + (sx === x0 ? 0.35 : -0.35), y1 / 2, sz + (sz === z0 ? 0.35 : -0.35), 0.7, y1, 0.7); }
+    // tiang sudut menjorok 0.03 dari kedua muka & di atas puncak (dulu rata dengan muka menara = z-fighting batu × batu sampai 49 u)
+    for (const [sx, sz] of [[x0, z0], [x1, z0], [x0, z1], [x1, z1]] as const) {
+      const ax = sx === x0 ? x0 - 0.03 : x1 - 0.7, az = sz === z0 ? z0 - 0.03 : z1 - 0.7;
+      g.color(C.graniteDark); g.box('stone', ax, y0, az, ax + 0.73, y1 + 0.03, az + 0.73);
+    }
     for (const side of ['n', 'e'] as Side[]) {
       const f = face(b, side);
       g.color(C.white, 1); for (const y of [5, 10.5]) { g.color(0x0d1220); faceQuad(g, 'paint', side, f.plane, (f.a0 + f.a1) / 2 - 0.5, (f.a0 + f.a1) / 2 + 0.5, y, y + 2.2, 0.02); }
@@ -819,7 +845,7 @@ EMIT.l_cath = (g, b) => {
     const n = Math.max(1, Math.round((f.a1 - f.a0) / 5));
     for (let i = 0; i < n; i++) {
       const s = f.a0 + ((i + 0.5) * (f.a1 - f.a0)) / n;
-      g.color(0xffffff, inward ? 1.15 : 0.9); stainedWindow(g, side, f.plane, s, 3.6, 1.4, 5.0, inward ? 0.02 : 0.03);
+      g.color(0xffffff, inward ? 1.15 : 0.9); stainedWindow(g, side, f.plane, s, 3.6, 1.4, 5.0, inward ? 0.035 : 0.03);   // (0.02 vs plester 0.012: berkedip)
       g.color(C.graniteLight); faceBox(g, 'stone', side, f.plane, s - 0.9, s + 0.9, 3.4, 3.6, 0.12);
       faceBox(g, 'stone', side, f.plane, s - 0.9, s - 0.7, 3.6, 8.6, 0.08); faceBox(g, 'stone', side, f.plane, s + 0.7, s + 0.9, 3.6, 8.6, 0.08);
       faceBox(g, 'stone', side, f.plane, s - 0.9, s + 0.9, 8.6, 9.6, 0.08);
@@ -839,7 +865,9 @@ EMIT.l_cathL = (g, b) => {
 EMIT.l_column = (g, b) => {
   const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, r = (x1 - x0) / 2;
   if (b.id.startsWith('B_COL')) {          // tiang tongkat permen panggung B
-    for (let j = 0, y = y0; y < y1; j++, y += 0.5) { g.color(j % 2 ? C.white : C.red); g.prismY('paint', cx, cz, r * 0.9, y, Math.min(y1, y + 0.5), 8, { top: false, phase: j * 0.4 }); }
+    // tiap ruas prisma TERTUTUP (tutup atas & bawah = hull collider per ruas): fase ruas berselang 0.4 rad → siluet tidak berimpit;
+    // dulu tabung tanpa tutup → takik segitiga di tiap sambungan tembus ke lantai di belakang padahal collider padat (QA 2026-12-02)
+    for (let j = 0, y = y0; y < y1; j++, y += 0.5) { g.color(j % 2 ? C.white : C.red); g.prismY('paint', cx, cz, r * 0.9, y, Math.min(y1, y + 0.5), 8, { bottom: true, phase: j * 0.4 }); }
     g.color(C.gold); g.prismY('brass', cx, cz, r, y1 - 0.25, y1, 8, { bottom: true });   // muka bawah tepi topi (= hull)
     return;
   }
@@ -856,7 +884,7 @@ EMIT.l_pew = (g, b) => {
 };
 EMIT.l_confess = (g, b) => {
   const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max;
-  g.color(C.woodDark); g.box('wood', x0, y0, z0, x1, y1, z1, { grain: 1 });
+  g.color(C.woodDark); g.box('wood', x0, y0, z0, x1, y1 - 0.2, z1, { grain: 1, skip: { py: true } });   // (dulu sampai y1: sebidang pita)
   g.color(0x6a1a20); g.box('fabric', x1, 0.2, z0 + 0.4, x1 + 0.04, 3.2, z1 - 0.4);
   g.color(C.gold); g.box('brass', x0, y1 - 0.2, z0, x1 + 0.06, y1, z1);
 };
@@ -870,7 +898,7 @@ EMIT.l_altar = (g, b) => {
     const x = -53 + i * (8 / 14), h = 4 + Math.sin((i / 14) * Math.PI) * 5;
     g.color(C.gold); g.prismY('brass', x, -58.2, 0.22, 4.2, 4.2 + h, 8, { smooth: true });
   }
-  g.color(C.woodDark); g.box('wood', -54, 3.4, -58.5, -44, 4.2, -57.6);
+  g.color(C.woodDark); g.box('wood', -54, 3.38, -58.5, -44, 4.2, -57.6);   // (bawah 3.4 = sebidang ambang jendela di belakangnya)
   // pohon Natal kecil di kedua sisi altar + lilin
   for (const x of [-53, -45]) { g.color(0x2f6a3c); for (let i = 0; i < 3; i++) g.prismY('pine', x, -56.5, 0.9 - i * 0.25, y1 + i * 0.7, y1 + 1.0 + i * 0.7, 8, { rTop: 0.05 }); g.color(C.warm, 2); g.boxC('glow', x, y1 + 2.45, -56.5, 0.18, 0.18, 0.18); }
   for (let i = 0; i < 9; i++) { const x = -52.5 + i * 0.9; g.color(C.white); g.prismY('paint', x, -55, 0.06, y1, y1 + 0.5 + (i % 3) * 0.2, 6); g.color(C.warm, 2.2); g.boxC('glow', x, y1 + 0.62 + (i % 3) * 0.2, -55, 0.06, 0.12, 0.06); }
@@ -915,7 +943,8 @@ EMIT.l_treelot = (g, b) => {
 EMIT.l_stage = (g, b, rng) => {
   const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max;
   g.color(0x8a1c22); g.box('fabric', x0, y0, z0, x1, y1 - 0.15, z1, { sub: 2, skip: { py: true } });
-  g.color(C.wood); g.box('wood', x0 - 0.05, y1 - 0.15, z0 - 0.05, x1 + 0.05, y1, z1 + 0.05, { grain: 0 });
+  // papan lantai rata tapak = collider (dulu menjorok 0.05 → muka atasnya sebidang anak tangga teratas di 4 sisi = z-fighting)
+  g.color(C.wood); g.box('wood', x0, y1 - 0.15, z0, x1, y1, z1, { grain: 0, skip: { ny: true } });
   stringLights(g, [x0, y1 - 0.3, z0 - 0.08], [x1, y1 - 0.3, z0 - 0.08], 48, 0.0, rng, [C.warm, 0xffffff, C.red]);
   stringLights(g, [x0, y1 - 0.3, z1 + 0.08], [x1, y1 - 0.3, z1 + 0.08], 48, 0.0, rng, [C.warm, 0xffffff, C.red]);
   for (const [x, z] of [[38, -44], [46, -44], [38, -48], [46, -48]] as const) lamp(x, 3.5, z, 2.4, 0.8);
@@ -938,17 +967,19 @@ EMIT.l_reindeer = (g, b) => {
   g.box('paint', x1 - 0.65, y0 + H * 0.78, cz - 0.22, x1 - 0.1, y0 + H * 0.92, cz + 0.22);
   g.color(0xc8a070); for (const s of [-1, 1]) { g.box('paint', x1 - 0.6, y0 + H * 0.92, cz + s * 0.15 - 0.04, x1 - 0.5, y1, cz + s * 0.15 + 0.04); g.box('paint', x1 - 0.75, y1 - 0.25, cz + s * 0.15 - 0.04, x1 - 0.35, y1 - 0.15, cz + s * 0.15 + 0.04); }
   g.color(0xff2020, 2.4); g.box('glow', x1 - 0.12, y0 + H * 0.83, cz - 0.08, x1, y0 + H * 0.89, cz + 0.08);
-  g.color(C.red); g.box('fabric', x1 - 0.9, y0 + H * 0.6, z0 + 0.05, x1 - 0.8, y0 + H * 0.68, z1 - 0.05);
+  g.color(C.red); g.box('fabric', x1 - 0.9, y0 + H * 0.6, z0 + 0.05, x1 - 0.8, y0 + H * 0.69, z1 - 0.05);   // (0.68 = sebidang punggung)
 };
 EMIT.l_workshop = (g, b, rng) => {
   const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max;
   g.color(0x8e2a24); g.box('wood', x0, y0, z0, x1, y1, z1, { grain: 1, sub: 3, skip: { py: true } });
   g.color(C.white);
-  for (const [sx, sz] of [[x0, z0], [x0, z1]] as const) g.boxC('paint', sx - 0.02, y1 / 2, sz + (sz === z0 ? 0.2 : -0.2), 0.1, y1, 0.4);
+  // lis sudut di LUAR dinding (dulu masuk 0.03 → muka ujungnya sebidang muka dinding = z-fighting)
+  for (const sz of [z0, z1]) g.box('paint', x0 - 0.07, 0, sz === z0 ? z0 : z1 - 0.4, x0, y1, sz === z0 ? z0 + 0.4 : z1);
   // pintu gudang besar (muka Barat) + jendela bersinar
   const f = face(b, 'w');
   g.color(0x6a1e1a); faceBox(g, 'wood', 'w', f.plane, -60, -54, 0, 5.4, 0.08);
-  g.color(C.white); faceBox(g, 'paint', 'w', f.plane, -60, -54, 5.4, 5.6, 0.1); faceBox(g, 'paint', 'w', f.plane, -57.1, -56.9, 0, 5.4, 0.1);
+  // garis tengah pintu sampai 5.38 (5.4 = puncaknya sebidang puncak daun pintu = z-fighting)
+  g.color(C.white); faceBox(g, 'paint', 'w', f.plane, -60, -54, 5.4, 5.6, 0.1); faceBox(g, 'paint', 'w', f.plane, -57.1, -56.9, 0, 5.38, 0.1);
   for (const s of [-62, -52]) windowAt(g, 'w', f.plane, s, 2.0, 1.4, 1.6, rng, { lit: 1, shutter: C.green, frame: C.white });
   for (const s of [-61, -57, -53]) windowAt(g, 'w', f.plane, s, 6.8, 1.2, 1.5, rng, { lit: 1, shutter: null, frame: C.white });
   wreath(g, 'w', f.plane, -57, 6.5, 0.8, rng);
@@ -1011,7 +1042,13 @@ EMIT.l_logwall = (g, b, rng) => {
 EMIT.l_aling = (g, b, rng) => {
   const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max;
   g.color(C.woodLight); g.box('wood', x0, y0, z0, x1, y1, z1, { grain: 1, sub: 3 });
-  g.color(C.woodDark); for (let x = x0; x <= x1 + 1e-3; x += (x1 - x0) / Math.max(1, Math.round((x1 - x0) / 3))) g.box('wood', Math.min(x1 - 0.3, Math.max(x0, x - 0.15)), y0, z0 - 0.05, Math.min(x1, Math.max(x0 + 0.3, x + 0.15)), y1 + 0.2, z1 + 0.05);
+  // tiang tiap ±3 u; tiang ujung menjorok 0.05 dari ujung dinding (dulu dijepit ke ujung → muka ujungnya sebidang dinding = z-fighting)
+  const np = Math.max(1, Math.round((x1 - x0) / 3));
+  g.color(C.woodDark);
+  for (let i = 0; i <= np; i++) {
+    const x = x0 + (i * (x1 - x0)) / np, a = i === 0 ? x0 - 0.05 : i === np ? x1 - 0.25 : x - 0.15, c = i === 0 ? x0 + 0.25 : i === np ? x1 + 0.05 : x + 0.15;
+    g.box('wood', a, y0, z0 - 0.05, c, y1 + 0.2, z1 + 0.05);
+  }
   const f = face(b, 'n'), fs = face(b, 's');
   for (const s of [x0 + (x1 - x0) * 0.3, x0 + (x1 - x0) * 0.7]) { wreath(g, 'n', f.plane, s, 3.8, 0.7, rng); wreath(g, 's', fs.plane, s, 3.8, 0.7, rng); }
   stringLights(g, [x0, y1 + 0.1, z0 - 0.06], [x1, y1 + 0.1, z0 - 0.06], Math.round((x1 - x0) * 2), 0.25, rng);
@@ -1037,6 +1074,8 @@ const ROOF_STYLE: Partial<Record<string, { gable: K; gableCol: number; roof: num
   l_wroof: { gable: 'wood', gableCol: 0x8e2a24, roof: 0x5a4a40 }, l_stroof: { gable: 'wood', gableCol: C.woodLight, roof: 0x7a3a2a },
   l_workshop: { gable: 'wood', gableCol: 0x8e2a24, roof: 0x4a4e58 }, l_lodge: { gable: 'log', gableCol: 0x9a6a40, roof: 0x4a4e58 },
 };
+/** Bubungan kayu menjorok 0.03 di luar kedua bidang pelana (dulu ujungnya sebidang segitiga pelana = z-fighting di puncak). */
+const RIDGE_OUT = LC_RIDGE_OUT;
 function gableRoofZ(g: Geo, h: LcHull, rng: Rng, alongX: boolean, inner?: { X0: number; X1: number; Z0: number; Z1: number }) {
   const P = (i: number): V3 => [h.pts[i * 3], h.pts[i * 3 + 1], h.pts[i * 3 + 2]];
   const st = ROOF_STYLE[h.style] ?? { gable: 'plaster' as K, gableCol: C.plaster, roof: C.roof };
@@ -1045,7 +1084,7 @@ function gableRoofZ(g: Geo, h: LcHull, rng: Rng, alongX: boolean, inner?: { X0: 
     const L = Math.hypot(r0[0] - a[0], r0[1] - a[1]), Z = c[2] - a[2];
     g.color(st.roof); g.quad('roof', a, c, r1, r0, [0, 0, Z, 0, Z, L, 0, L]); g.quad('roof', d, b2, r0, r1, [0, 0, Z, 0, Z, L, 0, L]);
     g.color(st.gableCol); g.tri(st.gable, b2, a, r0); g.tri(st.gable, c, d, r1);
-    g.color(C.timber); g.box('timber', r0[0] - 0.2, r0[1] - 0.12, r0[2], r0[0] + 0.2, r0[1] + 0.08, r1[2]);
+    g.color(C.timber); g.box('timber', r0[0] - 0.2, r0[1] - 0.12, r0[2] - RIDGE_OUT, r0[0] + 0.2, r0[1] + 0.08, r1[2] + RIDGE_OUT);
     soffit(g, a, b2, d, c, inner);
     icicles(g, false, a[2], c[2], a[0] - 0.02, a[1], rng); icicles(g, false, b2[2], d[2], b2[0] + 0.02, b2[1], rng);
   } else {
@@ -1053,7 +1092,7 @@ function gableRoofZ(g: Geo, h: LcHull, rng: Rng, alongX: boolean, inner?: { X0: 
     const L = Math.hypot(r0[2] - a[2], r0[1] - a[1]), X = b2[0] - a[0];
     g.color(st.roof); g.quad('roof', b2, a, r0, r1, [0, 0, X, 0, X, L, 0, L]); g.quad('roof', c, d, r1, r0, [0, 0, X, 0, X, L, 0, L]);
     g.color(st.gableCol); g.tri(st.gable, a, c, r0); g.tri(st.gable, d, b2, r1);
-    g.color(C.timber); g.box('timber', r0[0], r0[1] - 0.12, r0[2] - 0.2, r1[0], r0[1] + 0.08, r0[2] + 0.2);
+    g.color(C.timber); g.box('timber', r0[0] - RIDGE_OUT, r0[1] - 0.12, r0[2] - 0.2, r1[0] + RIDGE_OUT, r0[1] + 0.08, r0[2] + 0.2);
     soffit(g, a, b2, d, c);
     icicles(g, true, a[0], b2[0], a[2] - 0.02, a[1], rng); icicles(g, true, c[0], d[0], c[2] + 0.02, c[1], rng);
   }
@@ -1076,6 +1115,7 @@ function pyramidRoof(g: Geo, h: LcHull, color: number) {
   const [a, b2, c, d, t] = [P(0), P(1), P(2), P(3), P(4)];
   g.color(color);
   g.tri('roof', b2, a, t); g.tri('roof', c, d, t); g.tri('roof', a, c, t); g.tri('roof', d, b2, t);
+  soffit(g, a, b2, d, c);   // alas hull menghadap bawah (dulu tanpa alas: dari bawah lis atap menara jam tembus ke langit, hull tetap pejal)
   g.color(C.gold); g.prismY('brass', t[0], t[2], 0.12, t[1] - 0.3, t[1] + 1.4, 6); g.color(0xfff0b0, 2.0); g.boxC('glow', t[0], t[1] + 1.65, t[2], 0.4, 0.4, 0.4);
 }
 function carouselHull(g: Geo, h: LcHull, rng: Rng) {
@@ -1118,7 +1158,7 @@ function carouselHull(g: Geo, h: LcHull, rng: Rng) {
 }
 function treeHull(g: Geo, h: LcHull, rng: Rng) {
   const i = Number(h.id.slice(-1)) - 1, [y0, y1, r0, r1] = TREE_TIERS[i], [cx, cz] = TREE_C;
-  pineSkirt(g, cx, cz, y0, y1, r0, r1, 24, rng, 0x47905a, 0);
+  pineSkirt(g, cx, cz, y0, y1, r0, r1, TREE_SEG, rng, 0x47905a, 0);
   // hiasan: bola bersinar (kelap-kelip) di permukaan + garland emas spiral
   const n = Math.round(r0 * 10);
   for (let k = 0; k < n; k++) {
@@ -1143,24 +1183,27 @@ function treeHull(g: Geo, h: LcHull, rng: Rng) {
   }
 }
 /** Rok daun pinus: kerucut terpancung (permukaan = hull) dari quad per kolom; tepi bawah bergerigi menjuntai; bagian atas tiap rok
- *  tertutup SALJU (batas bergerigi acak per kolom, `snow` = proporsi rata-rata; 0 = tanpa salju — pohon Natal berhias). */
+ *  tertutup SALJU (batas bergerigi acak per kolom, `snow` = proporsi rata-rata; 0 = tanpa salju — pohon Natal berhias).
+ *  Gerigi = garis kerucut DIPERPANJANG ke bawah y0 (t < 0): kedua titik tiap kolom di garis pelukis yang sama dengan hull → quad
+ *  sebidang dengan muka hull, di atas y0 visual = collider persis; rumbai di bawah y0 = hiasan tanpa collider (QA 2026-12-02: dulu
+ *  titik bawah turun tegak lurus di jari-jari r0 → muka lebih curam, masuk ke DALAM hull ≤ 0.37 u = bekas peluru melayang). */
 export function pineSkirt(g: Geo, cx: number, cz: number, y0: number, y1: number, r0: number, r1: number, seg: number, rng: Rng, col: number, snow = 0.42) {
-  const H = y1 - y0, P = (a: number, t: number, drop = 0): V3 => {
+  const H = y1 - y0, P = (a: number, t: number): V3 => {
     const r = r0 + (r1 - r0) * t;
-    return [cx + Math.cos(a) * r, y0 + H * t - drop, cz + Math.sin(a) * r];
+    return [cx + Math.cos(a) * r, y0 + H * t, cz + Math.sin(a) * r];
   };
   const shade = 0.85 + rng() * 0.2;
   for (let i = 0; i < seg; i++) {
     const a0 = (i / seg) * Math.PI * 2, a1 = ((i + 1) / seg) * Math.PI * 2;
-    const d0 = (i % 2 ? 0.16 : 0.02) * r0, d1 = ((i + 1) % 2 ? 0.16 : 0.02) * r0;      // gerigi ujung dahan
+    const d0 = (i % 2 ? 0.16 : 0.02) * r0, d1 = ((i + 1) % 2 ? 0.16 : 0.02) * r0;      // gerigi ujung dahan (kedalaman di bawah y0)
     const ts = snow > 0 ? Math.min(0.92, Math.max(0.15, 1 - snow + (rng() - 0.5) * 0.3)) : 1;
     const L0 = Math.PI * 2 * r0 * (i / seg), L1 = Math.PI * 2 * r0 * ((i + 1) / seg);
     g.color(col, shade);
     // urutan CCW dari luar: (a1 bawah) (a0 bawah) (a0 atas) (a1 atas)
-    g.quad('pine', P(a1, 0, d1), P(a0, 0, d0), P(a0, ts), P(a1, ts), [L1, 0, L0, 0, L0, ts * H, L1, ts * H]);
+    g.quad('pine', P(a1, -d1 / H), P(a0, -d0 / H), P(a0, ts), P(a1, ts), [L1, -d1, L0, -d0, L0, ts * H, L1, ts * H]);
     if (ts < 1) { g.color(C.snow); g.quad('snow', P(a1, ts), P(a0, ts), P(a0, 1), P(a1, 1), [L1, ts * H, L0, ts * H, L0, H, L1, H]); }
   }
-  g.color(0x16301c); g.disc('pine', cx, y0 + 0.02, cz, r0 * 0.98, Math.min(16, seg), -1);
+  g.color(0x16301c); g.disc('pine', cx, y0, cz, r0, seg, -1);   // alas = muka bawah hull (segi-seg yang sama; dulu 0.98·r0 → cincin tembus)
 }
 export function emitHull(g: Geo, h: LcHull, rng: Rng) {
   const st = h.style;
@@ -1190,7 +1233,7 @@ export function emitHull(g: Geo, h: LcHull, rng: Rng) {
       g.color(0xcfe8f6); g.disc('ice', x, 1.12, z, r - 0.35, 16, 1);
       lamp(x, 2, z, 2.5, 0.5);
     } else {
-      g.color(0xcfe9f8); latheGeo(g, 'ice', x, z, FOUNTAIN_JET, 12, true);
+      g.color(0xcfe9f8); latheGeo(g, 'ice', x, z, FOUNTAIN_JET, FOUNTAIN_SEG, true);   // = collider (latheHulls per pasang cincin)
       for (let k = 0; k < 14; k++) {                    // sulur air beku menjuntai di sekeliling semburan
         const a = (k / 14) * Math.PI * 2 + rng() * 0.2, y = 2.2 + rng() * 3.4, rr = 0.95 - (y - 1.2) * 0.14;
         g.color(rng() < 0.5 ? 0xe4f6ff : 0xbfe2f6);
@@ -1232,6 +1275,7 @@ export function emitHull(g: Geo, h: LcHull, rng: Rng) {
     quadOut(g, 'paint', P(0), P(4), P(5), P(2), [0.3, 0.2, -1]);
     quadOut(g, 'paint', P(4), P(1), P(3), P(5), [0.3, 0.2, 1]);
     triOut(g, 'paint', P(2), P(5), P(3), [0, 1, 0]);
+    quadOut(g, 'paint', P(0), P(1), P(3), P(2), [-1, 0, 0]);   // punggung bajak (= hull): kolong sasis 0…0.3 kini terbuka di depannya
     return;
   }
   if (h.id === 'ST_ROOF' || h.id === 'B_ROOF_G' || h.id === 'BS_LODGE_R' || h.id === 'E_HUT_R'
@@ -1255,7 +1299,8 @@ export function emitStairs(g: Geo) {
       if (zt > zf) g.quad(k, [xa, y0, zt], [xb, y0, zt], [xb, y1, zt], [xa, y1, zt], [xa, y0, xb, y0, xb, y1, xa, y1], 4, 2);
       else g.quad(k, [xb, y0, zt], [xa, y0, zt], [xa, y1, zt], [xb, y1, zt], [xb, y0, xa, y0, xa, y1, xb, y1], 4, 2);
       // tiang lampu di kaki ramp
-      for (const x of [xa + 0.3, xb - 0.3]) { g.color(C.iron); g.box('metal', x - 0.1, y0, zf - 0.1 * Math.sign(zt - zf), x + 0.1, 4.2, zf + 0.1 * Math.sign(zt - zf)); lantern(g, x, 4.5, zf, 0.9); }
+      // (min < max: dulu ±0.1·sign(zt − zf) → ramp Utara (zt < zf) membalik balok = tiang lampu terbalik, muka dekat tak tergambar)
+      for (const x of [xa + 0.3, xb - 0.3]) { g.color(C.iron); g.box('metal', x - 0.1, y0, zf - 0.1, x + 0.1, 4.2, zf + 0.1); lantern(g, x, 4.5, zf, 0.9); }
       lamp((xa + xb) / 2, 2.5, zf, 2.6, 0.85);
       continue;
     }
@@ -1285,9 +1330,9 @@ function cathedralInterior(g: Geo, rng: Rng) {
     g.box('timber', X0, YE - 0.35, z - 0.18, X1, YE, z + 0.18);                                 // balok tarik
     g.box('timber', CX - 0.18, YE, z - 0.18, CX + 0.18, YR - 0.4, z + 0.18);                     // tiang raja
     for (const [xa, dir] of [[X0, 1], [X1, -1]] as const) {                                      // kaki kuda-kuda miring
-      const len = Math.hypot(CX - xa, YR - YE), ang = Math.atan2(YR - YE, (CX - xa) * dir);
+      const len = Math.hypot(CX - xa, YR - YE), ang = Math.atan2(YR - YE, (CX - xa) * dir), hw = lcCathLegW(dir) / 2;
       g.push(new THREE.Matrix4().makeRotationZ(dir > 0 ? ang : -ang).setPosition(xa, YE - 0.2, z));
-      g.box('timber', dir > 0 ? 0 : -len, -0.18, -0.16, dir > 0 ? len : 0, 0.18, 0.16);
+      g.box('timber', dir > 0 ? 0 : -len, -0.18, -hw, dir > 0 ? len : 0, 0.18, hw);
       g.pop();
     }
   }

@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { stairFrame, type Box } from '../../../MapData';
 import { Geo, hashStr, type BoxOpts, type V3 } from '../../steelyard/visual/geo';
 import { makeRng } from '../../../../core/Rng';
-import { BOS_HANDRAIL, BOS_LAMPS, BOS_PLANTER, BOS_PLANT_RINGS, BOS_SLOPED_RAILS, BOS_STAIRS, bosColShape, bosRailKind, type BosPart } from '../layout';
+import { BOS_COUNTER, BOS_HANDRAIL, BOS_LAMPS, BOS_PLANTER, BOS_PLANT_RINGS, BOS_SLOPED_RAILS, BOS_STAIRS, bosColShape, bosRailKind, type BosPart } from '../layout';
 import type { BosMat } from './materials';
 
 // ───────────────────────── palet (hex sRGB)
@@ -181,7 +181,9 @@ function crates(g: Geo, b: Box, col: number) {
   for (let i = 0; i < n; i++) for (let k = 0; k < tiers; k++) {
     const l0 = L0 + (L1 - L0) * i / n, l1 = L0 + (L1 - L0) * (i + 1) / n, ya = y0 + (y1 - y0) * k / tiers, yb = y0 + (y1 - y0) * (k + 1) / tiers;
     const shade = 0.82 + r() * 0.3, ins = 0.02;
-    put(g, 'wood', l0 + ins, ya, T0 + ins, l1 - ins, yb - 0.01, T1 - ins, col, {}, shade);
+    // badan 0.01 di atas alas & 0.02 di bawah puncak rangka (dulu atas/bawahnya sebidang dengan palang rangka → z-fighting kayu ↔ kayu
+    // di tiap batas tumpukan, QA 2026-12-02 BLUE_BARR_1)
+    put(g, 'wood', l0 + ins, ya + 0.01, T0 + ins, l1 - ins, yb - 0.02, T1 - ins, col, {}, shade);
     // rangka tepi (papan lebih gelap) + palang silang di muka panjang
     for (const t of [T0, T1 - 0.06]) {
       put(g, 'wood', l0, ya, t, l0 + 0.14, yb, t + 0.06, edge); put(g, 'wood', l1 - 0.14, ya, t, l1, yb, t + 0.06, edge);
@@ -198,11 +200,13 @@ function sofa(g: Geo, b: Box, col: number) {   // sumbu panjang = arah berhadapa
     : p.tag === 'top' ? ['marble', 0xffffff] : ['wood', C.woodDark]);
 }
 
-function counter(g: Geo, b: Box, base: number) {
-  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max;
-  bx(g, 'wood', x0 + 0.08, y0, z0 + 0.08, x1 - 0.08, y1 - 0.15, z1 - 0.08, base, { skip: { ny: true }, sub: 2 });
-  bx(g, 'marble', x0, y1 - 0.15, z0, x1, y1, z1, 0xffffff, { skip: { ny: true } });
-  bx(g, 'wood', x0 + 0.08, y0, z0 + 0.08, x1 - 0.08, y0 + 0.2, z1 - 0.08, C.woodDark);
+function counter(g: Geo, b: Box, base: number) {   // badan & daun = collider (layout.bosColShape o_counter / o_kiosk)
+  const [x0, y0, z0] = b.min, [x1, y1, z1] = b.max, { inset: i, top: t, kick: k } = BOS_COUNTER;
+  bx(g, 'wood', x0 + i, y0 + k, z0 + i, x1 - i, y1 - t, z1 - i, base, { sub: 2 });
+  // muka bawah daun digambar (dulu dilewati: dari bawah bibir daun yang menjorok tembus pandang)
+  bx(g, 'marble', x0, y1 - t, z0, x1, y1, z1, 0xffffff);
+  // plint gelap masuk 0.02 dari badan (dulu sebidang dengan badan → z-fighting kayu ↔ kayu di kaki konter)
+  bx(g, 'wood', x0 + i + 0.02, y0, z0 + i + 0.02, x1 - i - 0.02, y0 + k, z1 - i - 0.02, C.woodDark, { skip: { ny: true } });
 }
 
 function tvStand(g: Geo, b: Box) {
@@ -250,12 +254,14 @@ function stairs(g: Geo) {
       const base = f.y0;
       if (f.axis === 'z') {
         bx(g, key, f.x[0], base, lo, f.x[1], y, hi, col, { skip: { ny: true } });
-        const nz = dir > 0 ? lo : hi - 0.12;
-        bx(g, 'metal', f.x[0] + 0.05, y - 0.03, nz, f.x[1] - 0.05, y + 0.005, nz + 0.12, brown ? C.woodDark : C.black);
+        // nosing 0.01 di depan riser & 0.012 di atas anak tangga (dulu muka depannya sebidang dengan riser & puncak +0.005 →
+        // z-fighting nosing ↔ anak tangga di ketiga tangga, QA 2026-12-02)
+        const nz = dir > 0 ? lo - 0.01 : hi - 0.11;
+        bx(g, 'metal', f.x[0] + 0.05, y - 0.03, nz, f.x[1] - 0.05, y + 0.012, nz + 0.12, brown ? C.woodDark : C.black);
       } else {
         bx(g, key, lo, base, f.z[0], hi, y, f.z[1], col, { skip: { ny: true } });
-        const nx = dir > 0 ? lo : hi - 0.12;
-        bx(g, 'metal', nx, y - 0.03, f.z[0] + 0.05, nx + 0.12, y + 0.005, f.z[1] - 0.05, brown ? C.woodDark : C.black);
+        const nx = dir > 0 ? lo - 0.01 : hi - 0.11;
+        bx(g, 'metal', nx, y - 0.03, f.z[0] + 0.05, nx + 0.12, y + 0.012, f.z[1] - 0.05, brown ? C.woodDark : C.black);
       }
     }
     if (!brown) continue;
@@ -459,7 +465,9 @@ export function emitBoston(g: Geo, boxes: readonly Box[]) {
       case 'o_beam': bx(g, 'plaster', x0, y0, z0, x1, y1, z1, C.facade, { sub: 2 }); break;
       case 'o_window': bx(g, 'glassC', x0, y0, z0, x1, y1, z1, C.clear); break;
       case 'o_wall':
-        bx(g, 'plaster', x0, y0, z0, x1, y1, z1, C.plaster, { skip: { ny: true }, ...SUB });
+        // muka bawah hanya dilewati bila dinding berdiri di lantai (L3 0 / L4 10); ambang pintu (lintel Y 6 / 16) dulu tanpa muka bawah →
+        // dari bawah pintu tembus pandang ke dalam balok, padahal collider menahan peluru (QA 2026-12-02 BS_W/BS_S/RS_W_LINTEL)
+        bx(g, 'plaster', x0, y0, z0, x1, y1, z1, C.plaster, { skip: { ny: y0 === 0 || y0 === 10 }, ...SUB });
         if (y0 === 0 || y0 === 10) {
           const { L0, L1, T0, T1, put } = frameOf(b);
           if (L1 - L0 > 1.5) { put(g, 'wood', L0, y0, T0 - 0.05, L1, y0 + 0.35, T0, C.woodDark); put(g, 'wood', L0, y0, T1, L1, y0 + 0.35, T1 + 0.05, C.woodDark); }
