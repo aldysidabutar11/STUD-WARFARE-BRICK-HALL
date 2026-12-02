@@ -10,6 +10,7 @@ import { canvas, fbm, lowField, normalFromHeight, toTex, vnoise } from '../steel
 import { woodTex } from '../steelyard/visual/textures';
 import { lockerTex, marbleTex, plasterTex, type MapPair } from '../boston/visual/textures';
 import { canvasFont } from '../../../ui/fonts';
+import { farDepth } from '../../SkyMark';
 
 const put = (img: ImageData, o: number, r: number, g: number, b: number, a = 255) => {
   img.data[o] = Math.max(0, Math.min(255, r)); img.data[o + 1] = Math.max(0, Math.min(255, g)); img.data[o + 2] = Math.max(0, Math.min(255, b)); img.data[o + 3] = a;
@@ -100,13 +101,13 @@ export function signTex(): THREE.Texture {
 }
 
 export type MvMat = 'floor' | 'carpet' | 'plaster' | 'marble' | 'gold' | 'steel' | 'deposit' | 'padded' | 'wood' | 'glass' | 'glow'
-  | 'decalA' | 'decalB' | 'sign';
+  | 'skyfar' | 'decalA' | 'decalB' | 'sign';
 
 export interface MvMaterials { mat: Record<MvMat, THREE.Material>; textures: THREE.Texture[] }
 
 /** Bucket yang tidak di-bake (transparan / emisif / decal) & yang tidak melempar bayangan. */
-export const MV_NO_BAKE = new Set<MvMat>(['glass', 'glow', 'decalA', 'decalB', 'sign']);
-export const MV_NO_CAST = new Set<MvMat>(['glass', 'glow', 'decalA', 'decalB', 'sign', 'floor', 'carpet']);
+export const MV_NO_BAKE = new Set<MvMat>(['glass', 'glow', 'skyfar', 'decalA', 'decalB', 'sign']);
+export const MV_NO_CAST = new Set<MvMat>(['glass', 'glow', 'skyfar', 'decalA', 'decalB', 'sign', 'floor', 'carpet']);
 
 export function makeMeridianMaterials(gfx: GfxProfile, aniso: number): MvMaterials {
   const pbr = gfx.pbr, nm = gfx.normalMaps;
@@ -152,6 +153,9 @@ export function makeMeridianMaterials(gfx: GfxProfile, aniso: number): MvMateria
     wood: M({ map: rep(wood.map, 4), normal: rep(wood.normal, 4), rough: 0.6, nscale: 0.7 }),
     glass: M({ rough: 0.05, transparent: true, opacity: 0.18, env: 1.6 }),
     glow: new THREE.MeshBasicMaterial({ vertexColors: true }),
+    // langit di balik kaca skylight: warna sama dengan 'glow', tetapi di kedalaman far (seperti kubah langit map luar ruang) →
+    // watermark langit (world/SkyMark.ts) tergambar di atasnya; kisi, bingkai & plafon di depannya tetap menutupi
+    skyfar: farDepth(new THREE.MeshBasicMaterial({ vertexColors: true, depthWrite: false }), 'mvSkyFar'),
     decalA: M({ map: decalA, rough: 0.8, transparent: true, decal: true }),
     decalB: M({ map: decalB, rough: 0.8, transparent: true, decal: true }),
     sign: new THREE.MeshBasicMaterial({ map: sign }),

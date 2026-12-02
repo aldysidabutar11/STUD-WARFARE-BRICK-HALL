@@ -25,6 +25,9 @@ export const BOSTON: MapDef = {
   menuCam: BOS_MENU_CAM,
   envProbe: BOS_ENV_PROBE,
   atmosphere: BOS_ATMOSPHERE,
+  // watermark langit: langit hanya terlihat ke −X (jendela tinggi L3 & sisi Veranda L4 yang terbuka) dan berupa lukisan di silinder
+  // panorama kota R 200 yang menulis kedalaman → di depan silinder (jarak nyata 130 u: dari sudut gedung mana pun ≥ 15 u sebelum silinder)
+  skyMark: { az: -90, el: 18, width: 40, dist: 130 },
   breakables: BOS_GLASS,
   radarFloors: [0, 10],
   props: { bookPiles: [], items: BOS_PROP_ITEMS },

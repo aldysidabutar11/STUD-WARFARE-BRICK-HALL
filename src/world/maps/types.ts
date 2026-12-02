@@ -104,6 +104,10 @@ export interface MapDef {
   /** Posisi CubeCamera untuk peta lingkungan (pantulan PBR). */
   envProbe: [number, number, number];
   atmosphere: Atmosphere;
+  /** Watermark langit "SIDABUTAR™" (world/SkyMark.ts): arah & lebar dalam derajat (yang tidak diisi = XCFG.skyMark). dist = jarak dari
+   *  kamera dengan kedalaman sungguhan (Boston: langit = lukisan di silinder panorama yang menulis kedalaman); tanpa dist = di tak hingga
+   *  (di belakang semua benda, terlihat lewat langit / skylight). */
+  skyMark?: { az?: number; el?: number; width?: number; dist?: number };
   /** Radar per lantai (opsional; Boston: [0, 10]) — lantai atas hampir menutupi denah, jadi radar menggambar satu lantai saja
    *  sesuai ketinggian pemain. Bawaan: satu gambar gabungan (Brick Hall: balkon di atas aula). */
   radarFloors?: number[];

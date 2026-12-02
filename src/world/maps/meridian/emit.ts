@@ -273,8 +273,8 @@ function stairs(g: Geo) {
 function skylights(g: Geo) {   // bagian = collider (layout.mvSkylightParts / mvCeilParts)
   for (const s of MV_SKYLIGHTS) {
     const h = s.size / 2, x0 = s.x - h, x1 = s.x + h, z0 = s.z - h, z1 = s.z + h, y = MV_CEIL.glass;
-    g.color(C.sky);                                                         // langit di balik kaca (emisif)
-    g.quad('glow', [x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1], undefined, 1, 1, [0, -1, 0]);
+    g.color(C.sky);                                                         // langit di balik kaca (emisif, kedalaman far)
+    g.quad('skyfar', [x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1], undefined, 1, 1, [0, -1, 0]);
     for (const p of mvSkylightParts(s)) {                                   // bingkai emas, kisi kaca, dinding sumur (plafon 16 → kaca)
       if (p.tag === 'glass') continue;
       bx(g, p.tag === 'frame' ? 'gold' : 'plaster', p.min[0], p.min[1], p.min[2], p.max[0], p.max[1], p.max[2], p.tag === 'frame' ? C.gold : C.white);

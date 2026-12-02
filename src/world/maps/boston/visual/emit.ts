@@ -413,9 +413,13 @@ function facade(g: Geo) {
   }
 }
 
+/** Silinder panorama kota (poros di pusat map): jari-jari, tinggi bawah/atas, jumlah sisi. Juga batas jarak watermark langit Boston
+ *  (MapDef.skyMark.dist — tests/skyMark.test.ts). */
+export const BOS_PANORAMA = { r: 200, y0: -24, y1: 120, sides: 48 } as const;
+
 /** Latar kota: silinder panorama (u = sudut) + lantai jalan di bawah. */
 function backdrop(g: Geo) {
-  const R = 200, y0 = -24, y1 = 120, n = 48;
+  const { r: R, y0, y1, sides: n } = BOS_PANORAMA;
   g.color(0xffffff);
   for (let i = 0; i < n; i++) {
     const a0 = i / n * Math.PI * 2, a1 = (i + 1) / n * Math.PI * 2;

@@ -28,6 +28,8 @@ export const MERIDIAN: MapDef = {
   menuCam: MV_MENU_CAM,
   envProbe: MV_ENV_PROBE,
   atmosphere: MV_ATMOSPHERE,
+  // watermark langit: arah bawaan, lewat 14 skylight 8 × 8 di plafon Y 16 (±32° dari lantai dasar, ±7 u di Selatan skylight)
+  skyMark: { width: 24 },
   props: { bookPiles: [], items: MV_PROP_ITEMS },
   bombSites: MV_SITES,
   floors: 2,

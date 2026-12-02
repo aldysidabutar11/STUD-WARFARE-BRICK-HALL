@@ -1704,9 +1704,42 @@
     + teks terlihat per layar ke <tag>_texts.md), pw/fix_check.js, pw/talk_check.js (stub `menus.updateTalking` agar kelas .on bertahan),
     copy/sheet.py (lembar kontak).
 
+- Watermark langit "SIDABUTAR™" (permintaan pengguna 2026-12-02 + tangkapan layar Lembah Lonceng berkotak merah di langit; dari 3 mockup
+  pengguna memilih gaya B = emas berpendar, SATU tulisan, hanya di langit, semua 7 map). Angka di `XCFG.skyMark`, kode `world/SkyMark.ts`.
+  - Tampilan: tekstur kanvas 2048 × 512 dilukis SEKALI (font display game `canvasFont`, huruf berjarak + ™ kecil rata atas): pendar luar
+    jingga & dalam kuning (shadowBlur), garis tepi gelap tipis (terbaca di langit siang), inti gradien emas atas → tembaga, tepi kanvas
+    memudar. Pendar DILUKIS (inti di bawah ambang bloom) → sama di semua preset; kilau miring menyapu huruf tiap 7 s + pendar "bernapas".
+  - Mekanisme: 1 mesh (1 draw call, ShaderMaterial sendiri, transparan, depthWrite false) di `engine.scene` — DI LUAR `ctx.map.group`
+    (aturan cache bayangan & depth prepass), dibuat sekali di konstruktor Game, `place(def.skyMark)` di loadMap. Bawaan = di TAK HINGGA:
+    shader hanya memakai rotasi view (`mat3(viewMatrix)`) + `p.xyww` (kedalaman far) → tidak ikut bergerak saat pemain berjalan (seperti
+    bulan), semua benda menutupinya, di map dalam ruang hanya terlihat lewat skylight. renderOrder −1000 (`SKY_MARK_ORDER`) = transparan
+    PERTAMA → kaca skylight, salju, debu & asap tergambar di depannya. Tanpa kabut, bayangan, raycast; matriks objek berskala 0 → render
+    dengan material override (pass normal GTAO ULTRA, Engine.warmDraw) = segitiga degenerate (tanpa AO palsu di langit). Disembunyikan saat
+    `Game.captureEnvironment` (peta lingkungan tidak memantulkan tulisan).
+  - Bawaan: az 0 (Utara = +Z, az diukur dari +Z ke +X), elevasi 58°, lebar TULISAN 58° — dari kotak merah pengguna (rekonstruksi pitch
+    ±45°). Map luar ruang (Steel Yard, Candi Arunika, Lembah Lonceng, Apex) memakai bawaan: matahari / bulan semuanya di Timur/Barat
+    (z = 0) → tulisan ≥ 15° darinya (test). Terlihat saat menengadah ≳ 15–20° ke Utara (pandangan lurus tidak terganggu).
+  - Per map (`MapDef.skyMark` {az, el, width, dist}): Brick Hall width 20 (lewat 6 skylight Y 28; dari kedua jembatan & lantai bawah
+    rotunda), Meridian width 24 (lewat 14 skylight Y 16), Boston az −90 el 18 width 40 dist 130 (langit hanya terlihat ke −X: jendela L3 &
+    Veranda L4; `dist` = jarak NYATA dengan kedalaman sungguhan karena silinder panorama kota R 200 `BOS_PANORAMA` menulis kedalaman —
+    bidang tulisan dicek ≥ 10 u di depan silinder dari tiap sudut batas map).
+  - Meridian: "langit" skylight dulu quad emisif OPAQUE (bucket 'glow') yang menulis kedalaman di depan tulisan → kini bucket 'skyfar' =
+    `farDepth(MeshBasic)` (kedalaman far lewat onBeforeCompile, kunci program 'mvSkyFar'), renderOrder 1000 (opaque terakhir: hanya mengisi
+    piksel kosong), depthWrite false, tanpa bake/bayangan (MV_NO_BAKE / MV_NO_CAST) → tulisan tergambar di atasnya.
+  - ATURAN: (1) map baru dengan langit berupa benda opaque yang menulis kedalaman (bidang skylight, kubah, silinder panorama) → pakai
+    `farDepth` atau `MapDef.skyMark.dist`, kalau tidak tulisan tertutup. (2) Benda transparan baru harus renderOrder > −1000. (3) Render
+    scene tambahan yang tidak boleh memuat tulisan (tangkapan CubeCamera dll.) → sembunyikan `skyMark.mesh`. (4) Shader: tanpa pow()
+    berbasis negatif (aturan NaN Arunika/Lonceng).
+  - Terukur (browser, HIGH): 7 map terbaca, Lonceng ketutup pohon Natal raksasa dari sebagian posisi (benar: benda di depan menutupi),
+    BH dari jembatan lewat skylight, Meridian lewat skylight (sesudah 'skyfar'), Boston lewat jendela L3; ULTRA (Lonceng, Arunika,
+    Meridian) tanpa halo GTAO; 0 error konsol. Belum dicek di browser: LOW/MEDIUM, mode HP, warna akhir di Boston (dist 130) & BH (width 20)
+    — dev server sempat dimatikan sistem karena RAM. Skrip lokal (scratchpad, bisa hilang): pw/sky_look.js <preset> <maps> [w h] [mobile],
+    pw/sky_calib.js. Dijaga tests/skyMark.test.ts (basis & arah baca, lebar sudut, urutan muka, penempatan semua map, jarak dari matahari/
+    bulan, garis pandang Rapier lewat skylight BH 4 / Meridian 5 dari titik jalan bot, Boston di depan panorama, farDepth).
+
 ## Status
 - Fase selesai: 0–8 (MVP lengkap) + fitur pasca-MVP di atas.
-- Verifikasi otomatis: 1120 test Vitest / 60 file (test vector §16.1, validator map/nav v2 + spawn 2 lantai + atap ruang bawah, rebind/settings/
+- Verifikasi otomatis: 1128 test Vitest / 61 file (test vector §16.1, validator map/nav v2 + spawn 2 lantai + atap ruang bawah, rebind/settings/
   Eliminasi/medali, garis bidik ADS, tempo gerak/pegas/arah langkah, slot senjata/migrasi tombol/pisau/buang-ambil, keyframe pisau, kunci mouse/alt-tab/controller, crosshair kustom, bake cahaya,
   kehalusan frame/interpolasi fisika/material viewmodel, resolusi dinamis sadar refresh/batas FPS, room/lobby, codec jaringan/antrean
   perintah/interpolasi/validasi pesan host, multi-map (tests/maps.test.ts: tiap MapDef), Steel Yard (tests/steelyard.test.ts, Rapier:
@@ -1756,7 +1789,9 @@
   murni (tests/gameFlow.test.ts), loop tahan exception (tests/gameLoop.test.ts), epoch/tag tembakan/jatah perintah/validasi data host
   (tests/netcode.test.ts), animasi reload realistis (tests/reloadAnim.test.ts), sesi room aman (tests/session.test.ts), hasil match beku & god offline (tests/teamRules.test.ts), UI/reset
   setelan/prompt (tests/uiQa.test.ts), buang/ambil senjata + skin ikut (tests/weaponDrops.test.ts), node awal jalur bot (tests/botTactics.test.ts),
-  skin senjata: 24 skin, skin tetap semua benda, bot deterministik per seed, pungutan, atribut cat model, satu program shader (tests/weaponSkins.test.ts)) hijau;
+  skin senjata: 24 skin, skin tetap semua benda, bot deterministik per seed, pungutan, atribut cat model, satu program shader (tests/weaponSkins.test.ts),
+  watermark langit SIDABUTAR™: arah baca, penempatan 7 map, jauh dari matahari/bulan, terlihat lewat skylight BH/Meridian (Rapier), Boston di depan
+  panorama (tests/skyMark.test.ts)) hijau;
   typecheck & build hijau;
   di browser (slot senjata): 1/2/3/Q/scroll, tebas 45 & tusuk belakang membunuh dummy, lari pisau 8.91/12.62 u/s (×1.10), buang → jatuh &
   diam di lantai, ambil/tukar menjaga isi magazine, musuh tidak bisa mengambil, respawn kembali ke loadout pilihan, bot granat tetap normal;

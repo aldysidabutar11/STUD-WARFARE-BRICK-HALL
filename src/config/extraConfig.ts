@@ -424,6 +424,27 @@ export const XCFG = {
     // kepulan debu saat peluru mengenai permukaan (1 draw call Points)
     puff: { pool: 32, life: 0.55, size0: 0.35, size1: 1.5, alpha: 0.45, rise: 0.6 },
   },
+  // ── watermark langit "SIDABUTAR™" (permintaan pengguna 2026-12-02: gaya B = emas berpendar, SATU arah, hanya di langit; world/SkyMark.ts).
+  //    Sudut dalam derajat: az = arah dari +Z (0 = Utara semua map) ke +X (90); el = tinggi pusat tulisan di atas cakrawala; width = lebar
+  //    sudut tulisan + ™. Bawaan = kotak yang digambar pengguna di langit Lembah Lonceng (tangkapan layar 2026-12-02 direkonstruksi:
+  //    pitch ±45°, kotak di elevasi 47…70°, lebar ±69°; mockup B yang dipilih: tulisan ±61°). Per map: MapDef.skyMark (dalam ruang:
+  //    lewat skylight / jendela). Matahari & bulan semua map luar ruang di Timur/Barat (z = 0) → tidak bertabrakan dengan Utara.
+  skyMark: {
+    text: 'SIDABUTAR', tm: '™',
+    az: 0, el: 58, width: 58,
+    /** Tekstur kanvas: lebar tulisan = w × fill; huruf berjarak spacing × ukuran huruf; ™ = tmScale × ukuran, puncaknya rata atas huruf. */
+    tex: { w: 2048, h: 512, fill: 0.84, spacing: 0.14, tmScale: 0.38, weight: 700,
+      /** pendar luar & dalam (shadowBlur kanvas, × tinggi huruf kapital), garis tepi gelap (× tinggi kapital), tepi kanvas memudar (px). */
+      glowOuter: 0.62, glowInner: 0.2, outline: 0.03, edgeFade: 64 },
+    colors: { top: 0xffe68c, mid: 0xffc93a, bottom: 0xeb8f16, inner: 0xffcf55, outer: 0xff9a20, outline: 0x4a2500,
+      innerAlpha: 0.95, outerAlpha: 0.8, outlineAlpha: 0.6 },
+    /** Inti huruf di bawah ambang bloom semua map (≤ 0.85 linear) → pendar sama di semua preset (dilukis, bukan bloom). */
+    gain: 1.0, opacity: 0.94,
+    /** Kilau menyapu huruf: tiap period detik, pita selebar width (UV) melintas ±35% periode pertama; gain = tambahan terang inti. */
+    shimmer: { period: 7, width: 0.06, gain: 0.55 },
+    /** Pendar "bernapas" pelan (±amp, hz). */
+    breath: { amp: 0.1, hz: 0.18 },
+  },
   // ── lobby / room (permintaan pengguna: main bareng teman 5v5, slot kosong diisi bot). Tahap 1 = tampilan + logika room LOKAL;
   //    server online menyusul (pengguna mencari hosting gratis). teamSize = 5 sesuai 5v5 GDD (§12: 4 bot sekutu + pemain vs 5 bot).
   lobby: {

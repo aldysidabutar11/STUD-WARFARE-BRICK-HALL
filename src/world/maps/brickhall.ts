@@ -129,6 +129,9 @@ export const BRICKHALL: MapDef = {
   menuCam: { look: [0, 6, 0], rx: 17, rz: 34, y: 21 },
   envProbe: [0, 20, -18],                   // udara terbuka di atas rak tengah
   atmosphere: { outdoor: false, fogColor: XCFG.gfx.fog.color, fogDensity: XCFG.gfx.fog.density, background: 0x2a1d14 },
+  // watermark langit: arah bawaan (Utara, elevasi 58°), hanya lewat 6 skylight 8 × 8 di Y 28 → ±85% lebar skylight dilihat dari
+  // jembatan Y 10 (±23°, 8.5 u di Selatan skylight; dari lantai dasar ±16° → sebagian)
+  skyMark: { width: 20 },
   props: { bookPiles: BOOK_PILES, floorArea: FLOOR_AREA, groundObstacles },
   build: buildBrickHall,
 };

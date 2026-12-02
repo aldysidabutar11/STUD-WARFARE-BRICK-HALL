@@ -62,10 +62,11 @@ export function buildMeridian(scene: THREE.Scene, preset: Preset, presetName: Pr
     const mesh = new THREE.Mesh(g, mat);
     mesh.name = `MV_${key}`;
     mesh.castShadow = shadows && !MV_NO_CAST.has(key);
-    mesh.receiveShadow = shadows && key !== 'glow' && key !== 'sign';
+    mesh.receiveShadow = shadows && key !== 'glow' && key !== 'skyfar' && key !== 'sign';
     mesh.matrixAutoUpdate = false;
     mesh.updateMatrix();
     if (key === 'glass') mesh.renderOrder = 1;
+    if (key === 'skyfar') mesh.renderOrder = 1000;   // seperti kubah langit: opaque terakhir, hanya mengisi piksel kosong (tanpa proksi prepass)
     if (key === 'decalA' || key === 'decalB') mesh.renderOrder = 2;
     group.add(mesh);
     tris += g.index!.count / 3;

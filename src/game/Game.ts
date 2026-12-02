@@ -19,6 +19,7 @@ import { isHigh } from '../config/presets';
 import { MAPS, currentMap, isMapId, setCurrentMap, type MapDef, type MapId } from '../world/maps/registry';
 import { BOMB_MAP_IDS } from '../world/maps/types';
 import { Breakables } from '../world/Breakables';
+import { SkyMark } from '../world/SkyMark';
 import type { LightSample } from '../world/LightBake';
 import { Props } from '../world/Props';
 import { NavGraph } from '../world/NavGraph';
@@ -266,6 +267,8 @@ export class Game {
   private baseLight = { sun: 1, hemi: 1 };
   // grafik realistis: peta lingkungan (pantulan), kabut, lampu kilat moncong (HIGH+), sampel probe cahaya karakter
   private envTex: THREE.Texture | null = null;
+  /** Watermark langit "SIDABUTAR™" (world/SkyMark.ts) — satu objek di scene, ditempatkan ulang tiap ganti map. */
+  private skyMark!: SkyMark;
   private envRT: THREE.WebGLRenderTarget | null = null;
   private fog = new THREE.FogExp2(XCFG.gfx.fog.color, XCFG.gfx.fog.density);
   /** ?map=brickhall|steelyard menimpa settings.map untuk sesi ini (uji) — dihapus saat pemain memilih map (selectMap). */
@@ -306,6 +309,8 @@ export class Game {
     this.urlMap = isMapId(qMap) ? qMap : null;
     const startMap = this.defaultMapId();
     ctx.breakables = new Breakables();
+    this.skyMark = new SkyMark(engine.maxAnisotropy);
+    engine.scene.add(this.skyMark.mesh);
     this.loadMap(startMap, true);
     ctx.camRig = new CameraRig();
     ctx.viewmodel = new Viewmodel(engine.vmScene, 'blue');
@@ -767,6 +772,7 @@ export class Game {
     sc.environment = null; engine.vmScene.environment = null;
     if (this.envRT) { this.envRT.dispose(); this.envRT = null; this.envTex = null; }
     const def = setCurrentMap(id), A = def.atmosphere;
+    this.skyMark.place(def.skyMark);                         // arah/ukuran watermark langit map ini
     moveFeel.tempo = mapTempo(id);   // tempo gerak per map (Steel Yard lebih cepat — lihat XCFG.feel.mapTempo)
     sc.background = new THREE.Color(A.background);           // builder luar ruang boleh menggantinya (langit)
     this.fog.color.setHex(A.fogColor); this.fog.density = A.fogDensity;
@@ -2153,8 +2159,9 @@ export class Game {
     const cam = new THREE.CubeCamera(0.3, def.atmosphere.outdoor ? 2000 : 220, crt);
     cam.position.set(def.envProbe[0], def.envProbe[1], def.envProbe[2]);
     const fog = scene.fog; scene.fog = null;
-    scene.add(cam); cam.update(r, scene); scene.remove(cam);
-    scene.fog = fog;
+    const mark = this.skyMark.mesh, markOn = mark.visible;
+    mark.visible = false;                                     // watermark langit tidak ikut pantulan PBR
+    try { scene.add(cam); cam.update(r, scene); } finally { scene.remove(cam); scene.fog = fog; mark.visible = markOn; }
     const pm = new THREE.PMREMGenerator(r);
     this.envRT = pm.fromCubemap(crt.texture);
     this.envTex = this.envRT.texture;
