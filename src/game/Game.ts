@@ -77,6 +77,7 @@ import { bombZoneName } from './BombRules';
 import { SpawnSystem } from './SpawnSystem';
 import { BotDirector } from './BotDirector';
 import { Killcam } from './Killcam';
+import { DEBUG } from '../core/debugGate';
 import { crosshairSpread, cryptoRandom, lockFallback, menuKeyHint, padBombUse, pauseOnPortrait, presetPlan, presetReloadDue, restartCheck } from './gameFlow';
 import { driveWeapons, emptyFrame } from './PlayerActions';
 import { ctx } from './ctx';
@@ -529,8 +530,8 @@ export class Game {
       setTimeout(warmNext, 120);
     };
     setTimeout(warmNext, 400);
-    // ?autostart=1|tdm|elim|practice untuk uji otomatis (tanpa pointer lock)
-    const auto = new URLSearchParams(location.search).get('autostart');
+    // ?autostart=1|tdm|elim|practice untuk uji otomatis (tanpa pointer lock) — hanya dev server / ?debug=1 (core/debugGate)
+    const auto = DEBUG ? new URLSearchParams(location.search).get('autostart') : null;
     if (auto !== null) { this.autoTest = true; this.play(auto === 'elim' ? 'elim' : auto === 'bomb' ? 'bomb' : auto === 'practice' ? 'practice' : 'tdm'); }
     // link room (…?room=KODE): buka Main Bareng dengan kode terisi → isi nama lalu Gabung
     const roomLink = new URLSearchParams(location.search).get('room');
@@ -2362,7 +2363,8 @@ export class Game {
 
   private onKey(code: string) {
     if (code === 'F3') this.stats.toggle();
-    if (code === 'Backquote') { this.debugPanel.toggle(); if (this.debugPanel.visible) this.input.exitLock(); }
+    // panel debug (god mode, kamera noclip, label bot, slow-mo, Stress Test): hanya dev server / ?debug=1 (core/debugGate)
+    if (code === 'Backquote' && DEBUG) { this.debugPanel.toggle(); if (this.debugPanel.visible) this.input.exitLock(); }
     if (!this.inMatch) return;
     if (code === 'Escape') {
       if (this.input.locked && this.input.keyboardLocked) this.input.exitLock();

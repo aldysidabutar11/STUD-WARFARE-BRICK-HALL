@@ -3,11 +3,13 @@
 // (beda dengan WebSocket/TCP). Klien = pemrakarsa (membuat kanal + offer); host menjawab.
 import type { SignalKind } from './Signaling';
 import { blackbox } from '../core/BlackBox';
+import { DEBUG } from '../core/debugGate';
 
 /** Uji jaringan buruk (debug, di URL kedua sisi): ?netlag=ms&netjitter=ms&netloss=% — kirim ditunda (reliable tetap berurutan),
- *  paket unreliable dibuang acak. Ping ≈ 2 × netlag bila dipasang di host & klien. */
+ *  paket unreliable dibuang acak. Ping ≈ 2 × netlag bila dipasang di host & klien. Hanya dev server / ?debug=1 (core/debugGate): di
+ *  situs publik link room yang disisipi &netloss=90 dulu benar-benar merusak koneksi korban. */
 const NETSIM = (() => {
-  if (typeof location === 'undefined') return null;
+  if (typeof location === 'undefined' || !DEBUG) return null;
   const q = new URLSearchParams(location.search);
   const lag = Number(q.get('netlag') ?? 0) || 0, jit = Number(q.get('netjitter') ?? 0) || 0, loss = (Number(q.get('netloss') ?? 0) || 0) / 100;
   return lag > 0 || jit > 0 || loss > 0 ? { lag, jit, loss } : null;

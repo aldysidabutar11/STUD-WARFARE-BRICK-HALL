@@ -492,7 +492,8 @@ export class HostRep {
     if (!e) return;
     this.slowUntil.delete(pid); this.carry.delete(pid);
     e.ping = -1;
-    ctx.bomb.dropIfCarrier(e.id);          // Bomb Mission: pembawa keluar → C4 jatuh di posisinya
+    // Bomb Mission: pembawa C4 yang terputus TETAP membawa C4 — slotnya langsung dimainkan bot (keputusan pengguna 2026-12-02). Dulu C4
+    // dijatuhkan lalu 1 tick kemudian dipungut lagi oleh slot yang sama (pengumuman "C4 jatuh" palsu, QA #2 ONL-03).
     this.setAfk(e, 'gone');
   }
 

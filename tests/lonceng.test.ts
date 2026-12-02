@@ -201,7 +201,7 @@ describe('Lembah Lonceng — sungai beku, jembatan & tangga', () => {
       physics.world.step();
     }
     expect(bad).toEqual([]);
-  });
+  }, 30000);   // berat (simulasi ribuan tick); di bawah beban CPU lain > 5 s bawaan vitest
 });
 
 describe('Lembah Lonceng — spawn & zona bom', () => {

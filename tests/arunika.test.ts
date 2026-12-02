@@ -2,12 +2,12 @@
 // Collider = AR_BOXES + ramp convexHull + pembatas sungai persis seperti di game (arunikaColliders → Rapier); garis pandang & edge
 // memakai raycast Rapier.
 import { beforeAll, describe, expect, it } from 'vitest';
-import { physics } from '../src/physics/Physics';
+import { RAPIER, physics } from '../src/physics/Physics';
 import { NavGraph } from '../src/world/NavGraph';
 import { distToBoxXZ, stairFrame, stairHeightAt, type Box } from '../src/world/MapData';
 import {
   AR_BARRIERS, AR_BOUNDS, AR_BOXES, AR_ENV_PROBE, AR_HULLS, AR_MENU_CAM, AR_PRACTICE, AR_SITES, AR_SPAWNS, AR_STAIRS, AR_WATER, arSurfaceAt,
-  arColShape, arZoneName, treeTrunk,
+  AR_ROCK_CORE, arColShape, arRockFaces, arZoneName, treeTrunk,
 } from '../src/world/maps/arunika/layout';
 import { emitArchitecture } from '../src/world/maps/arunika/visual/emit';
 import { emitCliffs, emitGround } from '../src/world/maps/arunika/visual/nature';
@@ -16,7 +16,7 @@ import { Geo } from '../src/world/maps/steelyard/visual/geo';
 import { emitTrees } from '../src/world/maps/arunika/visual/nature';
 import { QUERY } from '../src/physics/groups';
 import { AR_LANES, AR_NAV } from '../src/world/maps/arunika/nav';
-import { arunikaColliders } from '../src/world/maps/arunika/colliders';
+import { arRockCore, arunikaColliders } from '../src/world/maps/arunika/colliders';
 import { removeColliders } from '../src/world/maps/shared';
 import { XCFG } from '../src/config/extraConfig';
 import { PlayerController, type MoveIntent } from '../src/entities/PlayerController';
@@ -339,7 +339,9 @@ describe('Candi Arunika — area, permukaan, latihan', () => {
     expect(physics.world.colliders.len()).toBe(n);
     // bentuk khusus (arColShape) mengganti 1 balok dengan balok/hull sebanyak bagiannya
     const shapeExtra = AR_BOXES.reduce((n, b) => { const sh = arColShape(b); return n + (sh ? sh.boxes.length + sh.hulls.length - 1 : 0); }, 0);
-    expect(cols.length).toBe(AR_BOXES.length + shapeExtra + AR_STAIRS.length + AR_HULLS.length + AR_BARRIERS.length);
+    // tebing batas: balok utuh BARRIER + inti STATIC (2 collider, dulu 1 balok) + satu trimesh per muka batu
+    const rockExtra = new Set(arRockFaces().map(f => f.id)).size + arRockFaces().length;
+    expect(cols.length).toBe(AR_BOXES.length + shapeExtra + AR_STAIRS.length + AR_HULLS.length + AR_BARRIERS.length + rockExtra);
   });
 });
 
@@ -536,13 +538,60 @@ describe('Candi Arunika — properti: collider = visual (sinar muka depan vs Rap
       const d = new THREE.Vector3(-nA[0] + k * u[0], 0, -nA[1] + k * u[1]).normalize();
       const o = new THREE.Vector3(tx - d.x * 4, y, tz - d.z * 4);
       const r = pair(o, d, 12);
-      if (Math.abs(r.col - 4) > 0.05) continue;                        // benda lain di depan (tembok spawn di sudut luar blok)
+      if (r.col < 4 - 0.05) continue;                                   // benda lain di depan (tembok spawn di sudut luar blok)
       n++;
-      if (!Number.isFinite(r.vis) || (r.vis - r.col) * r.cos > 1.25) bad.push(`sudut ${c.at} y${y} s${s}: collider ${r.col.toFixed(2)} visual ${r.vis.toFixed(2)}`);
+      // sejak 2026-12-02 collider tebing = muka batu trimesh (dulu bidang balok 4 u, batu ≤ 1.25 u di belakangnya): sinar kena batu yang
+      // terlihat TEPAT di collider — sudut tidak bolong & tanpa lapisan bening
+      if (!Number.isFinite(r.vis) || Math.abs(r.vis - r.col) > 0.03) bad.push(`sudut ${c.at} y${y} s${s}: collider ${r.col.toFixed(2)} visual ${r.vis.toFixed(2)}`);
     }
     expect(n).toBeGreaterThan(100);
     expect(bad.slice(0, 10)).toEqual([]);
   }, 60000);
+  // Keputusan pengguna 2026-12-02 (QA #2 MAP-14, pola Lembah Lonceng): collider tebing batas dulu balok penuh → peluru berhenti & bekas
+  // peluru melayang 0.6–1.1 u di DEPAN batu yang terlihat. Kini muka batu = trimesh dari grid visual yang sama (layout.arRockGrid).
+  it('tebing batas: sinar dari area main ke muka batu kena collider TEPAT di batu yang terlihat (dulu balok rata 0.6–1.1 u di depannya)', () => {
+    const g = new Geo(), out: number[] = [];
+    emitCliffs(g, AR_BOXES);
+    const geo0 = g.geometry('rock')!, pos = geo0.attributes.position, idx = geo0.index!;
+    for (let t = 0; t < idx.count; t++) { const i = idx.getX(t); out.push(pos.getX(i), pos.getY(i), pos.getZ(i)); }
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(out, 3));
+    LOCAL = new THREE.Mesh(geo, mat); LOCAL.updateMatrixWorld(true);
+    const rocks = AR_BOXES.filter(b => arRockFaces().some(f => f.id === b.id));
+    // titik awal di dalam balok tebing lain (OUT_W/E di belakang BLK_SW/SE & OUT_S) / di luar batas = muka tak pernah terlihat → dilewati
+    const hidden = (q: THREE.Vector3) => Math.abs(q.x) > 60 || Math.abs(q.z) > 80
+      || rocks.some(b => q.x > b.min[0] && q.x < b.max[0] && q.z > b.min[2] && q.z < b.max[2]);
+    const bad: string[] = [];
+    let n = 0, front = 0;
+    for (const f of arRockFaces()) for (let s = 0.02; s < 1; s += 0.04) for (let t = 0.1; t < 0.97; t += 0.08) {
+      const o = new THREE.Vector3(f.o[0] + f.u[0] * s * f.L + f.n[0] * 1.5, t * f.H, f.o[2] + f.u[2] * s * f.L + f.n[2] * 1.5);
+      if (hidden(o)) continue;
+      const r = pair(o, new THREE.Vector3(-f.n[0], 0, -f.n[2]), 6);
+      if (r.col < 1.5 - 0.02) { front++; continue; }                     // properti yang menempel tebing di depannya (batu, pohon)
+      n++;
+      if (!Number.isFinite(r.vis) || Math.abs(r.vis - r.col) > 0.03) bad.push(`${f.id} s ${s.toFixed(2)} t ${t.toFixed(2)}: visual ${r.vis.toFixed(3)} collider ${r.col.toFixed(3)}`);
+    }
+    expect(n).toBeGreaterThan(800);
+    expect(front).toBeLessThan(n * 0.1);                               // candi perwara, reruntuhan, atap gua, tembok spawn Biru (±5%)
+    expect(bad.slice(0, 8)).toEqual([]);
+  }, 60000);
+  it('inti tebing hanya sepanjang muka batunya (OUT_S x −40…40), di belakang pahatan terdalam & di bawah takik bibir; gerak tetap BARRIER utuh', () => {
+    const S = arRockCore(AR_BOXES.find(b => b.id === 'OUT_S')!);
+    expect([S.min[0], S.max[0]]).toEqual([-40, 40]);
+    expect(S.max[2]).toBeCloseTo(-80 - AR_ROCK_CORE, 6);
+    for (const id of ['BLK_SW', 'BLK_SE', 'OUT_W', 'OUT_E']) {
+      const b = AR_BOXES.find(q => q.id === id)!, c = arRockCore(b);
+      expect(c.max[1], id).toBeCloseTo(b.max[1] - 1.3, 6);
+      for (const ax of [0, 2]) expect(c.max[ax] - c.min[ax], `${id} ${ax}`).toBeGreaterThan(2);
+    }
+    // kapsul pemain masih tertahan di bidang balok (BARRIER utuh): sapuan dari area main menuju tebing berhenti ±0.8 u sebelum bidang
+    const cap = new RAPIER.Capsule(1.7, 0.8), rot = { x: 0, y: 0, z: 0, w: 1 };
+    for (const f of arRockFaces().filter(q => q.id === 'OUT_W' || q.id === 'OUT_E' || q.id === 'OUT_S')) {
+      const o = { x: f.o[0] + f.u[0] * f.L * 0.5 + f.n[0] * 4, y: 2.6, z: f.o[2] + f.u[2] * f.L * 0.5 + f.n[2] * 4 };
+      const hit = physics.world.castShape(o, rot, { x: -f.n[0], y: 0, z: -f.n[2] }, cap, 0, 10, true, undefined, QUERY.WALK);
+      expect(hit, f.id).not.toBeNull();
+      expect(hit!.time_of_impact, f.id).toBeLessThanOrEqual(4 - 0.8 + 0.05);   // berhenti paling lambat di bidang balok
+    }
+  });
   it('tanah tergambar di sudut tapak pohon & batu (dulu petak di bawah balok besar dilewati → lubang ke bawah tanah)', () => {
     for (const b of AR_BOXES.filter(q => (q.style === 'a_trunk' || q.style === 'a_rock') && q.min[1] < 0.01)) {
       LOCAL = localMesh(b, 3);

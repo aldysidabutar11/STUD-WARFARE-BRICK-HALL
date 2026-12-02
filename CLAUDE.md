@@ -24,6 +24,8 @@
 - Cek signature API Three.js/Rapier di node_modules/**/*.d.ts sebelum memakainya.
 - localStorage hanya untuk settings (key: studwarfare.settings.v1). Pengecualian tunggal: sesi login akun `studwarfare.auth.v1`
   (dikelola Supabase Auth, wajib agar pemain tetap masuk; lihat "Akun & leaderboard").
+- Alat uji & debug (panel `, window.__game/__ctx, ?autostart, ?signal=local, ?netlag/?netjitter/?netloss) hanya lewat
+  `core/debugGate.DEBUG` = dev server atau `?debug=1` (keputusan pengguna 2026-12-02 demi keamanan; lihat "QA menyeluruh #2").
 
 ## Keputusan implementasi (menyimpang minimal dari teks PDF, dengan alasan)
 - Layout map Brick Hall = layout ORISINAL (bukan replika map game lain): aturan §4 tetap dipakai
@@ -678,14 +680,26 @@
     papan barikade. Steel Yard — tutup dalam ban mobil, peti atas tumpukan rata. Alat baru tests/geoCheck.ts (`zFights`).
   - Catatan pengukuran: smoke 2026-12-02 pertama "macet" 10 + 43 menit = laptop masuk Modern Standby (Event Log Kernel-Power 506/507,
     lid / baterai) → rAF berhenti; uji panjang perlu laptop tetap menyala (skrip lokal keepawake.ps1 = SetThreadExecutionState).
-  - KEPUTUSAN TERBUKA (dilaporkan ke pengguna, belum diubah): MODE-03 Bomb solo pemain selalu Biru = selalu bertahan (bot penyerang
-    menang ±30/33 ronde) → usul pilihan Peran di Atur Match; MODE-08 spawn kill TDM SY 15% / BH 9% ≤ 1.5 s setelah perlindungan;
-    SEN-12 bot menembak dada di balik cover saat hanya kepala terlihat (sesuai GDD §11.3/§11.4); MAP-14 collider tebing Arunika
-    0.6–1.1 u di depan batu (pola Lonceng?); MAPGERAK-03 atap & sayap VTOL Apex bisa dipijak lewat tumpukan kontainer; MAPGERAK-06
-    berdiri di atas pagar 1.2 (wajar); ONL-03 pembawa C4 terputus → C4 langsung dipungut lagi bot penggantinya; SEC-02-arch
-    autentikasi kanal signaling (welcome palsu masih bisa menang balapan ±3/8); SEC-06-prod panel debug & __game/?netlag di produksi;
-    SEC-12-infra CRON_SECRET wajib / TURN berumur pendek / cache leaderboard; SEN-01 jumlah peluru AUTO di akhir semprotan online beda
-    1 (±8% semprotan; jadwal tembak host memakai waktu host).
+  - Keputusan pengguna atas 11 butir terbuka (2026-12-02, sesudah push 58ff690): DIBIARKAN — MODE-03 Bomb solo pemain selalu Biru =
+    bertahan ("kalau mau Merah itu keputusan pemain", lewat Main Bareng), MODE-08 spawn kill TDM (SY 15% / BH 9% ≤ 1.5 s sesudah
+    perlindungan), SEN-12 bot menembak dada di balik cover saat hanya kepala terlihat (= GDD §11.3/§11.4), MAPGERAK-03 atap & sayap
+    VTOL Apex bisa dipijak lewat tumpukan kontainer, MAPGERAK-06 berdiri di atas pagar 1.2, SEN-01 jumlah peluru AUTO di akhir
+    semprotan online beda 1 (±8% semprotan; jadwal tembak host memakai waktu host). DIKERJAKAN — MAP-14 collider tebing Arunika pola
+    Lonceng (lihat bagian Candi Arunika), ONL-03 pembawa C4 terputus → C4 TETAP dibawa slotnya yang kini dimainkan bot
+    (`HostRep.onPeerLeft` tidak lagi menjatuhkan C4; `BombSystem.dropIfCarrier` dihapus; tests/netcode.test.ts), SEC-12-infra (CRON_SECRET
+    = pengguna mengisi env di Vercel — api/keepalive.js SUDAH menolak tanpa Bearer yang cocok begitu env ada, Vercel Cron mengirimnya
+    sendiri; TURN belum dipasang — ATURAN bila dipasang: kredensial berumur pendek dari fungsi serverless, BUKAN VITE_TURN_* statis di
+    bundle; cache leaderboard `lb_cache_*` di accounts.sql, lihat "Akun & leaderboard"). DISERAHKAN ke Claude — SEC-02-arch autentikasi
+    kanal signaling: mitigasi sekarang dipertahankan (penyerang harus sudah tahu kode room; host palsu hanya mendapat bukti terikat
+    id-nya sendiri, tidak bisa menyentuh match asli; autentikasi penuh butuh kanal privat Supabase / rahasia di link undangan).
+    DIKERJAKAN (opsi A, pengguna: "A saja demi keamanan game ini") — SEC-06-prod: `src/core/debugGate.ts` (`DEBUG` = dev server
+    `import.meta.env.DEV` atau URL `?debug=1` persis; `debugAllowed` murni) menggerbangi SEMUA alat uji di situs publik: panel debug `
+    (god mode, kamera noclip, label bot, slow-mo, Stress Test; baris "Panel debug" di layar Kontrol ikut disembunyikan), konsol
+    window.__game / __ctx (main.ts), simulator jaringan ?netlag/?netjitter/?netloss (Peer NETSIM), ?autostart (Game.boot) & ?signal=local
+    (Signaling.onlineConfigured) — dulu link room bisa disisipi &netloss=90 / &signal=local untuk merusak koneksi korban. F3, ?map= &
+    ?mobile= tetap untuk semua orang. Terukur di build produksi (vite preview): tanpa ?debug=1 6/6 tertutup, dengan ?debug=1 semua aktif;
+    tests/debugGate.test.ts (+ penjaga sumber: tiap pintu memakai DEBUG, satu-satunya debugPanel.toggle). ATURAN: alat uji / parameter
+    URL uji / global konsol BARU wajib lewat `DEBUG`.
   - Sisa lintas-grup & verifikasi (dikerjakan langsung sesudah workflow berhenti): tab yang digantikan → pesan 'replaced'; judul
     Loadout di Latihan "— langsung dipakai" (`MenuApi.loadoutNow`); catatan preset di Pengaturan → Grafik; REGRESI walkLine yang
     ditemukan smoke: bot di TENGAH tangga Brick Hall gagal cek ketat untuk semua kandidat (garis lurus keluar dari tepi tangga) →
@@ -1131,6 +1145,11 @@
     `buildReport` diterima). Browser (skrip lokal scratchpad/pw: acct_ui.js — build produksi + CSP + Supabase TIRUAN lewat route:
     XSS username tampil sebagai teks, masuk/daftar/lupa/reset password PKCE, Google authorize PKCE, hapus akun wajib konfirmasi;
     acct_online.js — 2 jendela, kiriman hasil per pemain dengan match_key/humans/durasi/statistik benar, tidak dobel; real_signal.js).
+  - Cache papan peringkat (QA #2 SEC-12, 2026-12-02): `get_leaderboard` (kini VOLATILE — panggil lewat `rpc()` POST, bukan GET) menyimpan
+    hasil LENGKAP per (papan, periode) di `lb_cache_rows` + `lb_cache_meta` (awal periode); trigger `lb_cache_clear` (statement-level
+    pada match_results & profiles) mengosongkan meta setiap data berubah → hasil selalu sama persis dengan menghitung langsung;
+    panggilan berulang anon tanpa perubahan data cukup membaca cache; hitung ulang bersamaan dicegah `pg_try_advisory_xact_lock` per
+    papan. Tabel cache: hak dicabut + RLS (dua kunci). PENGGUNA perlu menjalankan ulang supabase/accounts.sql. tests/accountsSql.test.ts.
   - Belum / batas: statistik dihitung browser pemain (P2P) → 2 akun yang berkomplot tetap bisa memalsukan (diperlambat batas + blokir);
     nama tamu di room tidak diverifikasi (papan memakai username akun); Tantangan Latihan (time trial) tidak dibuat (hasil solo tidak
     bisa dicek silang). Pengaturan Supabase (Redirect URLs, Confirm email, password 8 + huruf/angka, Google OAuth, SMTP) dilakukan
@@ -1273,8 +1292,8 @@
     C4 di tangan + klik; aksi `bomb` Digit6, setelan lama diisi otomatis) di zona = tanam 4 s; bertahan ≤ 3 u & menghadap ≤ 60° = jinak
     5 s (satu orang); gerak & tembak terkunci selama menanam/menjinakkan (`BombSystem.lockFor`, aturan sama di host & klien → 0 koreksi
     prediksi). C4 jatuh = body Rapier DEBRIS, dipungut penyerang ≤ 2.2 u; diam di tempat tak terjangkau → dipindah ke node terdekat;
-    pembawa keluar (online) → jatuh lalu langsung dipungut lagi slotnya yang kini dimainkan bot (QA #2 ONL-03, keputusan terbuka); AFK =
-    slotnya dimainkan bot, tetap membawa. Ledakan: round(250 × (1 − (r/32)²) × okklusi 3 titik),
+    pembawa keluar / terputus (online) → C4 TETAP dibawa slotnya yang kini dimainkan bot (keputusan pengguna 2026-12-02; dulu dijatuhkan
+    lalu 1 tick kemudian dipungut lagi slot yang sama); AFK = slotnya dimainkan bot, tetap membawa. Ledakan: round(250 × (1 − (r/32)²) × okklusi 3 titik),
     melukai SEMUA orang, tanpa kredit kill (TeamManager: senjata 'c4' tidak dikreditkan); tanam/jinak +200 & statistik plants/defuses.
     Matriks menang (+ keputusan pengguna): meledak/bertahan habis → penyerang; dijinakkan/penyerang habis sebelum tanam/waktu habis →
     bertahan; habis bersamaan → sebelum tanam bertahan, sesudah tanam penyerang. Suara (Recipes c4Keypad/c4Beep/c4DefuseClick/
@@ -1370,6 +1389,15 @@
     collider = batang visual" + "properti: collider = visual" (Raycaster muka depan vs Rapier dari 4 sisi + atas untuk SEMUA balok bergaya
     properti — sampel digeser dari tepi, hanya collider milik target, 4 sinar tetangga ±0.03 u menyaring tepi —, tanah di sudut pohon/batu,
     soffit rumah, lis genteng); kontrol negatif 15/15 (skrip lokal apex/negctl_ar.py + negctl_ar2.py).
+  - Tebing batas = pola Lembah Lonceng (keputusan pengguna 2026-12-02, QA #2 MAP-14): data & grid muka batu satu sumber
+    `layout.arRockFaces` / `arRockGrid` (visual nature.ts — titik identik bit per bit dengan rumus lama, kecuali takik bibir atas yang kini
+    ikut meruncing `AR_ROCK_TAPER` di ujung muka) → collider `colliders.arCliffColliders`: balok tebing utuh BARRIER (gerak & granat
+    tidak berubah) + inti STATIC `arRockCore` (AR_ROCK_CORE 1.35 di belakang bidang muka, sepanjang bentang muka, puncak di bawah takik)
+    + muka batu trimesh STATIC. Dulu balok STATIC penuh → peluru & bekas peluru 0.6–1.1 u di DEPAN batu (sapuan kedalaman: OUT_W ±433 ribu
+    titik / 738 tampilan, OUT_E ±358 ribu / 744 → 0). Ikut diperbaiki: sudut cembung atas BLK_SW (takik beda tinggi = "jendela", sinar
+    Rapier kena sisi belakang trimesh), muka bawah payung chattra & dasar ratna stupa induk (dari teras A langit tembus). Sisa sapuan:
+    ramp tangga (desain) + 3 tampilan 3–5 piksel di tepi lis tembok. Dijaga tests/arunika.test.ts (sinar ke tiap muka: collider = batu
+    ±0.03 u, sudut, inti, kapsul tertahan BARRIER; kontrol negatif: balok penuh → 2 tes gagal).
 
 - Map Lembah Lonceng + Bomb Mission di 3 map (permintaan pengguna 2026-11-29: "map baru lagi ide se-kreatif dan se-epic mungkin, unsur
   christmas dan winter/salju ... layak untuk bomb mission dengan ukuran seperti map candi"; desain & layout orisinal Claude, desa pegunungan
@@ -1541,7 +1569,7 @@
 
 ## Status
 - Fase selesai: 0–8 (MVP lengkap) + fitur pasca-MVP di atas.
-- Verifikasi otomatis: 1085 test Vitest / 57 file (test vector §16.1, validator map/nav v2 + spawn 2 lantai + atap ruang bawah, rebind/settings/
+- Verifikasi otomatis: 1093 test Vitest / 58 file (test vector §16.1, validator map/nav v2 + spawn 2 lantai + atap ruang bawah, rebind/settings/
   Eliminasi/medali, garis bidik ADS, tempo gerak/pegas/arah langkah, slot senjata/migrasi tombol/pisau/buang-ambil, keyframe pisau, kunci mouse/alt-tab/controller, crosshair kustom, bake cahaya,
   kehalusan frame/interpolasi fisika/material viewmodel, resolusi dinamis sadar refresh/batas FPS, room/lobby, codec jaringan/antrean
   perintah/interpolasi/validasi pesan host, multi-map (tests/maps.test.ts: tiap MapDef), Steel Yard (tests/steelyard.test.ts, Rapier:
@@ -1637,6 +1665,8 @@
   tests/loncengShapes.test.ts (tebing, katedral, lonceng, api unggun, ramp, ujung sungai, soffit, atap jembatan kayu, kuda), tests/meridian.test.ts
   (skylight, barikade); kontrol negatif 11/11 + 8/8 (skrip lokal negctl_round2.py / negctl_round3.py).
 - Uji otomatis tanpa pointer lock: http://localhost:5173/?autostart=1 (atau =elim / =practice) + `&map=steelyard|brickhall`
+  (dev server: alat uji selalu aktif; BUILD PRODUKSI / situs live / vite preview WAJIB `&debug=1` untuk __game, ?autostart, panel `,
+  ?signal=local & ?netlag — core/debugGate)
   (+ `&mobile=1` = paksa mode HP; sentuhan lewat CDP Input.dispatchTouchEvent, konteks Playwright isMobile + hasTouch);
   window.__ctx / window.__game tersedia (`__game.prepareMap(id)` ganti map di menu, `__game.mapId`). Catatan: Mulai room menyimpan aturan
   room (termasuk map) ke settings → setelah uji room, `?autostart` tanpa `&map=` bisa memuat map lain.

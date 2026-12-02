@@ -79,6 +79,45 @@ alter table public.profiles enable row level security;
 alter table public.match_results enable row level security;
 -- (tanpa FORCE: fungsi di bawah dimiliki pemilik tabel & memang harus bisa membaca/menulis — mereka satu-satunya pintu)
 
+-- ───────────────────────── cache papan peringkat (QA #2 2026-12-02: get_leaderboard boleh dipanggil anon tanpa batas → query
+-- konfirmasi berat tiap panggilan). Isi = hasil peringkat LENGKAP per (papan, periode) + awal periode saat dihitung; dikosongkan
+-- trigger lb_cache_clear setiap match_results / profiles berubah (kirim hasil, ganti nama, blokir, hapus akun) → hasil SELALU sama
+-- persis dengan menghitung langsung; panggilan berulang tanpa perubahan data cukup membaca cache. Dua kunci yang sama (tanpa hak, RLS).
+create table if not exists public.lb_cache_meta (
+  board text not null,
+  period text not null,
+  period_start timestamptz not null,
+  computed_at timestamptz not null default now(),
+  primary key (board, period)
+);
+create table if not exists public.lb_cache_rows (
+  board text not null,
+  period text not null,
+  user_id uuid not null references public.profiles (id) on delete cascade,
+  rk int not null,
+  uname text not null,
+  v real not null,
+  n int not null,
+  primary key (board, period, user_id)
+);
+create index if not exists lb_cache_rows_rank on public.lb_cache_rows (board, period, rk);
+revoke all on table public.lb_cache_meta, public.lb_cache_rows from public, anon, authenticated;
+alter table public.lb_cache_meta enable row level security;
+alter table public.lb_cache_rows enable row level security;
+
+create or replace function public.lb_cache_clear() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  delete from public.lb_cache_meta;          -- semua papan basi → dihitung ulang pada panggilan berikutnya
+  return null;
+end $$;
+drop trigger if exists lb_cache_clear on public.match_results;
+create trigger lb_cache_clear after insert or update or delete or truncate on public.match_results
+  for each statement execute function public.lb_cache_clear();
+drop trigger if exists lb_cache_clear on public.profiles;
+create trigger lb_cache_clear after insert or update or delete or truncate on public.profiles
+  for each statement execute function public.lb_cache_clear();
+
 -- ───────────────────────── nama terlarang (mirip staf / bot game)
 create or replace function public.sw_reserved(p_name text) returns boolean
 language sql immutable set search_path = '' as $$
@@ -179,11 +218,12 @@ end $$;
 -- bisa mengarang match sendirian. Akun yang diblokir tidak tampil. Mingguan = sejak Senin 00:00 WIB.
 create or replace function public.get_leaderboard(p_board text, p_period text, p_limit int default 20)
 returns table (rank int, username text, value real, matches int, is_me boolean)
-language plpgsql stable security definer set search_path = '' as $$
+language plpgsql volatile security definer set search_path = '' as $$
 declare
   since timestamptz;
   lim int := least(greatest(coalesce(p_limit, 20), 1), 50);
   min_matches int;
+  fresh boolean;
 begin
   if p_board is null or p_board not in ('points', 'kills', 'kd', 'wins', 'mvp', 'knife', 'nade', 'flash', 'streak', 'longest',
       'wins_brickhall', 'wins_steelyard', 'wins_boston', 'wins_meridian', 'wins_arunika', 'wins_lonceng', 'wins_apex') then
@@ -194,7 +234,12 @@ begin
   else raise exception 'bad_period' using errcode = '22023';
   end if;
   min_matches := case when p_board = 'kd' then (case when p_period = 'week' then 5 else 10 end) else 1 end;
-  return query
+  -- cache (lb_cache_*): dihitung ulang hanya bila data berubah sejak hitungan terakhir (trigger lb_cache_clear) atau periode berganti
+  -- (Senin 00:00 WIB). Dua panggilan bersamaan: hanya satu yang menghitung (kunci per papan); yang lain membaca hasil tersimpan terakhir.
+  select m.period_start = since into fresh from public.lb_cache_meta m where m.board = p_board and m.period = p_period;
+  if not coalesce(fresh, false) and pg_try_advisory_xact_lock(hashtext('sw.get_leaderboard'), hashtext(p_board || '|' || p_period)) then
+    delete from public.lb_cache_rows c where c.board = p_board and c.period = p_period;
+    insert into public.lb_cache_rows (board, period, user_id, rk, uname, v, n)
   with conf as (
     select r.* from public.match_results r
     join public.profiles pr on pr.id = r.user_id and not pr.banned
@@ -225,15 +270,18 @@ begin
         else count(*) filter (where c.won and c.map = 'apex')::real
       end)::real as v
     from conf c group by c.user_id
-  ), ranked as (
-    select a.user_id, a.v, a.n, (row_number() over (order by a.v desc, a.n asc, pr.username asc))::int as rk, pr.username as uname
-    from agg a join public.profiles pr on pr.id = a.user_id
-    where a.n >= min_matches and a.v > 0
   )
-  select x.rk, x.uname, x.v, x.n, coalesce(x.user_id = auth.uid(), false)
-  from ranked x
-  where x.rk <= lim or x.user_id = auth.uid()
-  order by x.rk;
+    select p_board, p_period, a.user_id, (row_number() over (order by a.v desc, a.n asc, pr.username asc))::int, pr.username, a.v, a.n
+    from agg a join public.profiles pr on pr.id = a.user_id
+    where a.n >= min_matches and a.v > 0;
+    insert into public.lb_cache_meta (board, period, period_start, computed_at) values (p_board, p_period, since, now())
+    on conflict (board, period) do update set period_start = excluded.period_start, computed_at = excluded.computed_at;
+  end if;
+  return query
+  select c.rk, c.uname, c.v, c.n, coalesce(c.user_id = auth.uid(), false)
+  from public.lb_cache_rows c
+  where c.board = p_board and c.period = p_period and (c.rk <= lim or c.user_id = auth.uid())
+  order by c.rk;
 end $$;
 
 -- ───────────────────────── hak eksekusi: cabut semua dulu (Supabase memberi EXECUTE ke anon/authenticated secara bawaan)
@@ -244,6 +292,7 @@ revoke all on function public.delete_my_account() from public, anon, authenticat
 revoke all on function public.submit_match(bigint, text, text, boolean, boolean, int, int, int, int, int, int, int, int, int, int, int, real, int, int)
   from public, anon, authenticated;
 revoke all on function public.get_leaderboard(text, text, int) from public, anon, authenticated;
+revoke all on function public.lb_cache_clear() from public, anon, authenticated;
 
 grant execute on function public.get_my_profile() to authenticated;
 grant execute on function public.set_username(text) to authenticated;

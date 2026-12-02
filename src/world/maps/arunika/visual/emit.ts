@@ -78,7 +78,7 @@ type Emit = (g: Geo, b: Box) => void;
 /** Balok dari ColBox (bentuk bersama collider). */
 function boxOf(g: Geo, k: K, c: ColBox, o?: Parameters<Geo['box']>[7]) { g.box(k, c.min[0], c.min[1], c.min[2], c.max[0], c.max[1], c.max[2], o); }
 /** Prisma tegak dari PrismDef (bentuk bersama collider). */
-function prismOf(g: Geo, k: K, p: PrismDef, o: { smooth?: boolean; top?: boolean; uvScale?: number; vScale?: number } = {}) {
+function prismOf(g: Geo, k: K, p: PrismDef, o: { smooth?: boolean; top?: boolean; bottom?: boolean; uvScale?: number; vScale?: number } = {}) {
   g.prismY(k, p.cx, p.cz, p.r0, p.y0, p.y1, p.n, { ...o, phase: p.phase ?? 0, rTop: p.r1 });
 }
 /** Quad yang PASTI menghadap `out` (urutan titik dibalik bila perlu) — muka terbalik = di-cull dari sisi yang terlihat = tembus pandang. */
@@ -632,8 +632,11 @@ EMIT.a_stupa = (g, b) => {
   }
   const [yasti, ...chattra] = stupaParts(b)!.prisms.slice(0, 4);    // yasti + chattra (payung bertumpuk) = collider; ratna di bawah
   g.color(COL.and); prismOf(g, 'stone', yasti);
-  for (const p of chattra) { g.color(COL.andLight); prismOf(g, 'stone', p); }
-  g.color(COL.gold); ratna(g, 'gold', cx, y1 - 0.4, cz, w * 0.5, 0.4);
+  // payung chattra & dasar ratna lebih lebar dari yasti di bawahnya → muka BAWAH terlihat dari teras (dulu terbuka: dari bawah langit
+  // tembus lewat cincin dasar ratna Y 14.6, padahal collider prisma pejal — sapuan kedalaman 2026-12-02)
+  for (const p of chattra) { g.color(COL.andLight); prismOf(g, 'stone', p, { bottom: true }); }
+  g.color(COL.gold);
+  ratnaPrisms(cx, y1 - 0.4, cz, w * 0.5, 0.4).forEach((p, i) => prismOf(g, 'gold', p, { bottom: i === 0 }));   // = ratna()
 };
 /** Lapik stupa kecil 3 × 3 (genta = hull kisi). */
 EMIT.a_stupaS = (g, b) => {

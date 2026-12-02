@@ -3,6 +3,7 @@
 // dan BroadcastChannel (antar-tab di browser yang sama — untuk uji lokal tanpa akun apa pun). Data gameplay TIDAK lewat sini (P2P).
 import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
 import { getSupabase, supabaseEnv } from './supabase';
+import { DEBUG } from '../core/debugGate';
 
 export type SignalKind = 'hello' | 'welcome' | 'deny' | 'offer' | 'answer' | 'ice' | 'bye' | 'host';
 export interface SignalMsg { from: string; to: string; kind: SignalKind; data?: unknown }
@@ -92,9 +93,10 @@ export class SupabaseSignaling implements Signaling {
   leave() { this.gen++; if (this.ch && this.client) { void this.client.removeChannel(this.ch); this.ch = null; } }
 }
 
-/** Apakah build ini bisa main lewat internet (Supabase dikonfigurasi & tidak dipaksa uji lokal lewat ?signal=local). */
+/** Apakah build ini bisa main lewat internet (Supabase dikonfigurasi & tidak dipaksa uji lokal lewat ?signal=local — paksaan itu hanya
+ *  di dev server / ?debug=1, core/debugGate: link yang disisipi &signal=local dulu membuat room korban "uji lokal" tanpa internet). */
 export function onlineConfigured(): boolean {
-  const forceLocal = typeof location !== 'undefined' && new URLSearchParams(location.search).get('signal') === 'local';
+  const forceLocal = DEBUG && typeof location !== 'undefined' && new URLSearchParams(location.search).get('signal') === 'local';
   return !!supabaseEnv() && !forceLocal;
 }
 

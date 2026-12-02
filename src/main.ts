@@ -3,6 +3,7 @@ import './ui/hud.css';
 import { blackbox } from './core/BlackBox';
 import { Game } from './game/Game';
 import { ctx } from './game/ctx';
+import { DEBUG } from './core/debugGate';
 
 // kotak hitam: error JS, tab tersembunyi, halaman berakhir, detak — sebelum apa pun dibangun
 blackbox.install();
@@ -14,7 +15,8 @@ blackbox.install();
   blackbox.log('boot', location.pathname + (qs ? `?${qs}` : ''));
 }
 const game = new Game();
-Object.assign(window as object, { __game: game, __ctx: ctx });
+// konsol uji (window.__game / __ctx): hanya dev server atau ?debug=1 (core/debugGate — di situs publik dulu bisa dipakai curang)
+if (DEBUG) Object.assign(window as object, { __game: game, __ctx: ctx });
 game.boot().catch((e) => {
   console.error(e);
   const msg = document.querySelector('.ld-msg');

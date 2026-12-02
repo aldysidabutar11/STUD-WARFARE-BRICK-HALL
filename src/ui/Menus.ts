@@ -2,6 +2,7 @@
 // + navigasi gamepad (D-pad/A/B) untuk semua menu. + multi-map: kartu pilihan map (denah prosedural, ui/MapThumb) di Atur Match
 // & setelan host room (Acak = diundi saat match dimulai); nama map di menu utama, layar hasil (dan banner awal match di Game).
 import { SKIN_IDS, SKIN_NAME, cleanVariant, type SkinId, type Variant } from '../entities/variants';
+import { DEBUG } from '../core/debugGate';
 
 /** Warna titik tombol karakter operator di Loadout (warna khas desainnya). */
 const SKIN_DOT: Record<SkinId, string> = {
@@ -117,7 +118,9 @@ const esc = (t: string) => t.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt
 const FIXED_KEYS: [string, string][] = [
   ['Klik kiri', 'Tembak / tebas pisau / masak granat → lempar jauh'], ['Klik kanan', 'ADS / tusuk pisau / masak granat → gelinding'],
   ['Scroll', 'Ganti senjata (1 → 5)'], ['Left Ctrl (tahan)', 'Jongkok tahan — hanya saat fullscreen + Keyboard Lock'],
-  ['Esc', 'Pause (melepas pointer lock)'], ['F3', 'Overlay statistik'], ['` (Backquote)', 'Panel debug'],
+  ['Esc', 'Pause (melepas pointer lock)'], ['F3', 'Overlay statistik'],
+  // panel debug hanya di dev server / ?debug=1 (core/debugGate)
+  ...(DEBUG ? [['` (Backquote)', 'Panel debug'] as [string, string]] : []),
 ];
 
 const el = (html: string) => { const d = document.createElement('div'); d.innerHTML = html.trim(); return d.firstElementChild as HTMLElement; };

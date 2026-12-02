@@ -657,7 +657,7 @@ describe('Sistem (FramePacing + resolusi dinamis) — laptop teman pengguna, lay
     const old = system({ refresh: R165, work: (s) => 10.3 * s * s, cpu: 3.8, secs: 600, seed: 43, legacy: true });
     expect(old.ctrl.scale).toBeLessThanOrEqual(0.8);
     expect(old.ctrl.changes).toBeLessThanOrEqual(13);
-  });
+  }, 30000);   // berat (simulasi ribuan tick); di bawah beban CPU lain > 5 s bawaan vitest
   it('iPhone Mode Daya Rendah (rAF 30 Hz, tanpa timer, tanpa menu 60 Hz): refresh tetap 60, lantai 33 ms, resolusi kembali 1.0', () => {
     const r = system({ refresh: R60, menu: false, work: () => 0, fixed: () => 2 * R60 + 0.05, cpu: 3, secs: 150, seed: 44 });
     expect(r.pc.refreshMs).toBeCloseTo(R60, 1);

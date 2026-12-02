@@ -8,7 +8,7 @@ import type { Geo, V3 } from '../../steelyard/visual/geo';
 import { hashStr } from '../../steelyard/visual/geo';
 import { makeRng, type Rng } from '../../../../core/Rng';
 import { vnoise } from '../../steelyard/visual/textures';
-import { AR_BOUNDS, AR_PALMS, AR_WATER, treeTrunk } from '../layout';
+import { AR_BOUNDS, AR_PALMS, AR_WATER, arRockFaces, arRockGrid, treeTrunk, type ArRockFace } from '../layout';
 import { COL, triOut } from './emit';
 import type { ArMat } from './materials';
 
@@ -80,22 +80,13 @@ export function emitGround(g: Geo, boxes: readonly Box[]) {
   // tepi dek dermaga: balok lis kayu di sisi Selatan (menempel tembok spawn) tidak perlu; jalur tengah dek = papan lebih terang
 }
 
-// ───────────────────────── tebing batu (dipahat ke dalam balok collider)
-/** Muka tebing: kisi berderau yang menjorok MASUK (−normal) maks `depth` u dari bidang muka. o = titik awal muka (bawah), u = arah
- *  sepanjang muka (satuan), n = normal keluar muka. */
-function rockFace(g: Geo, o: V3, u: V3, n: V3, L: number, H: number, depth: number, seed: number) {
-  const nA = vnoise(8, 4, seed), nB = vnoise(32, 12, seed + 1);
-  const nu = Math.max(2, Math.round(L / 1.4)), nv = Math.max(2, Math.round(H / 1.1));
+// ───────────────────────── tebing batu (dipahat ke dalam balok; permukaan = collider trimesh, layout.arRockGrid)
+/** Muka tebing: kisi berderau yang menjorok MASUK (−normal) maks `depth` u dari bidang muka (data & rumus layout.arRockFaces/arRockGrid —
+ *  satu sumber dengan collider). Ujung muka rata dengan rusuk balok (pahatan → 0 dalam AR_ROCK_TAPER dari ujung, QA 2026-12-02 MAP-13). */
+function rockFace(g: Geo, f: ArRockFace) {
+  const { nu, nv, at } = arRockGrid(f);
   g.color(0xcfc8b8);
-  g.grid('rock', nu, nv, (s, t) => {
-    const foot = Math.min(1, t / 0.06);                               // kaki tebing rata dengan tepi tanah (tanpa celah)
-    // ujung muka rata dengan rusuk balok (pahatan → 0 dalam ±1.4 u dari ujung): dulu muka OUT_S berakhir & muka blok BLK_SW/SE mulai di
-    // sudut, keduanya dipahat masuk 0.9–1.1 u tanpa menyempit → baji sudut tanpa visual, langit terlihat lewat sudut (QA 2026-12-02)
-    const end = Math.min(1, (s * L) / 1.4, ((1 - s) * L) / 1.4);
-    const d = (nA(s * L / 40, t) * 0.75 + nB(s * L / 12, t * 3) * 0.35) * depth * foot * foot * end;
-    const y = t * H - (t > 0.98 ? nB(s * 7, 0.3) * 1.2 : 0);
-    return [o[0] + u[0] * s * L - n[0] * d, y, o[2] + u[2] * s * L - n[2] * d];
-  }, (s, t) => [s * L, t * H]);
+  g.grid('rock', nu, nv, at, (s, t) => [s * f.L, t * f.H]);
 }
 /** Semak & pakis yang tumbuh di lis-lis tebing (kartu daun menempel muka, di atas kepala) + rumpun pakis di kaki tebing. */
 function cliffPlants(g: Geo, o: V3, u: V3, n: V3, L: number, H: number, rng: Rng) {
@@ -126,13 +117,7 @@ export function emitCliffs(g: Geo, boxes: readonly Box[]) {
   const rng = makeRng(4401);
   const by = (id: string) => boxes.find(b => b.id === id)!;
   const W = by('OUT_W'), E = by('OUT_E'), S = by('OUT_S'), SW = by('BLK_SW'), SE = by('BLK_SE');
-  rockFace(g, [-60, 0, 84], [0, 0, -1], [1, 0, 0], 164, W.max[1], 1.1, 4411);       // muka Timur tebing Barat (x = −60)
-  rockFace(g, [60, 0, -84], [0, 0, 1], [-1, 0, 0], 164, E.max[1], 1.1, 4413);       // muka Barat tebing Timur
-  rockFace(g, [-40, 0, -80], [1, 0, 0], [0, 0, 1], 80, S.max[1], 1.1, 4415);        // muka Utara tebing Selatan
-  rockFace(g, [-40, 0, -64], [0, 0, -1], [1, 0, 0], 16, SW.max[1], 0.9, 4417);      // blok SW: muka Timur & Utara
-  rockFace(g, [-60, 0, -64], [1, 0, 0], [0, 0, 1], 20, SW.max[1], 0.9, 4419);
-  rockFace(g, [40, 0, -80], [0, 0, 1], [-1, 0, 0], 16, SE.max[1], 0.9, 4421);
-  rockFace(g, [40, 0, -64], [1, 0, 0], [0, 0, 1], 20, SE.max[1], 0.9, 4423);
+  for (const f of arRockFaces()) rockFace(g, f);
   for (const b of [W, E, S, SW, SE]) cliffTop(g, b, rng);
   cliffPlants(g, [-60, 0, 84], [0, 0, -1], [1, 0, 0], 148, W.max[1], rng);
   cliffPlants(g, [60, 0, -64], [0, 0, 1], [-1, 0, 0], 148, E.max[1], rng);

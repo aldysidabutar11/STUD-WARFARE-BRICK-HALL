@@ -250,3 +250,50 @@ describe('QA 2026-12-02 (SEC-09): batas laju tahan RPC paralel & tabel keepalive
     expect(await count('select count(*)::int n from public.keepalive')).toBe(1);
   });
 });
+
+// QA #2 2026-12-02 (SEC-12, keputusan pengguna "gue ikuti lo"): get_leaderboard boleh dipanggil anon tanpa batas → query konfirmasi berat
+// tiap panggilan. Kini hasil lengkap disimpan di lb_cache_* & dikosongkan trigger setiap match_results / profiles berubah → hasil selalu
+// sama persis dengan menghitung langsung; panggilan berulang tanpa perubahan data cukup membaca cache.
+describe('QA #2 2026-12-02 (SEC-12): cache papan peringkat', () => {
+  const F = '00000000-0000-0000-0000-00000000000f', G = '00000000-0000-0000-0000-000000000010';
+  const meta = async (b: string, p: string) => (await db.query<{ at: string; ps: string }>(
+    'select computed_at::text as at, period_start::text as ps from public.lb_cache_meta where board = $1 and period = $2', [b, p])).rows[0] ?? null;
+  const top = (r: Res) => r.rows?.map(x => [x.rank, x.username, x.value, x.matches]);
+  beforeAll(async () => {
+    await sql(`insert into auth.users values ('${F}', 'f@x.test'), ('${G}', 'g@x.test') on conflict do nothing`);
+    for (const [u, n] of [[F, 'CacheF'], [G, 'CacheG']] as const) expect((await as('authenticated', u, 'select public.set_username($1)', [n])).err).toBeUndefined();
+  });
+  it('tabel cache & fungsi trigger terkunci untuk semua role publik', async () => {
+    for (const t of ['lb_cache_meta', 'lb_cache_rows']) for (const [role, uid] of [['anon', null], ['authenticated', F]] as const) {
+      for (const q of [`select * from public.${t}`, `delete from public.${t}`]) expect(denied(await as(role, uid, q)), `${role}: ${q}`).toBe(true);
+    }
+    expect((await as('anon', null, 'select public.lb_cache_clear()')).err).toBeTruthy();
+  });
+  it('tanpa perubahan data: panggilan berikutnya membaca cache; kiriman baru terkonfirmasi → cache dibersihkan & hasil baru tampil', async () => {
+    const b0 = await board('kills', 'all');
+    const m0 = await meta('kills', 'all');
+    expect(m0).not.toBeNull();
+    expect(top(await board('kills', 'all', F))).toEqual(top(b0));
+    expect(await meta('kills', 'all')).toEqual(m0);                                       // dibaca dari cache, tidak dihitung ulang
+    expect((await submit(F, report(7001, { kills: 30, score: 3000 }))).rows?.[0].r).toBe('ok');
+    expect(await meta('kills', 'all')).toBeNull();                                        // trigger lb_cache_clear
+    expect((await submit(G, report(7001, { kills: 1, hs_kills: 0, score: 100, knife_kills: 0, nade_kills: 0, best_streak: 1 }))).rows?.[0].r).toBe('ok');
+    const b1 = await board('kills', 'all', F);
+    expect(b1.rows?.[0]).toMatchObject({ rank: 1, username: 'CacheF', value: 30, is_me: true });
+    expect(b1.rows?.map(x => x.username)).toContain('CacheG');
+  });
+  it('awal periode berganti (Senin 00:00 WIB) → dihitung ulang walau data sama; blokir & hapus akun langsung berlaku', async () => {
+    await board('kills', 'week');
+    await sql(`update public.lb_cache_meta set period_start = period_start - interval '7 days' where board = 'kills' and period = 'week'`);
+    const old = await meta('kills', 'week');
+    await board('kills', 'week');
+    expect((await meta('kills', 'week'))!.ps).not.toBe(old!.ps);
+    await sql(`update public.profiles set banned = true where id = '${F}'`);
+    expect((await board('kills', 'all')).rows?.map(x => x.username)).not.toContain('CacheF');
+    await sql(`update public.profiles set banned = false where id = '${F}'`);
+    expect((await board('kills', 'all')).rows?.map(x => x.username)).toContain('CacheF');
+    expect((await as('authenticated', G, 'select public.delete_my_account()')).err).toBeUndefined();
+    expect(await count(`select count(*)::int n from public.lb_cache_rows where user_id = '${G}'`)).toBe(0);   // ikut terhapus (cascade)
+    expect((await board('kills', 'all')).rows?.map(x => x.username)).not.toContain('CacheF');                 // F kehilangan konfirmasinya
+  });
+});

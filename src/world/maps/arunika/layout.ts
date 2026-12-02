@@ -10,6 +10,7 @@
 import type { SurfaceMaterial } from '../../../core/EventBus';
 import { makeRng } from '../../../core/Rng';
 import { hashStr } from '../steelyard/visual/geo';
+import { vnoise } from '../steelyard/visual/textures';
 import { distToBoxXZ, stairFrame, stairHeightAt, type Box, type Cat, type SpawnFloor, type Stair, type Style } from '../../MapData';
 
 /** Baris balok: [id, kategori, gaya, x0, x1, y0, y1, z0, z1]. */
@@ -578,6 +579,46 @@ export function arColShape(b: Box): ColShape | null {
     case 'a_wall': { const cap = wallCap(b); return cap > 0 ? { boxes: [], hulls: [wallCapHullPts(b, cap)] } : null; }
   }
   return null;
+}
+
+/** Muka tebing batu di batas map (OUT_W/E/S + BLK_SW/SE), dipahat ke DALAM balok: o = kaki di ujung awal, u = arah sepanjang muka,
+ *  n = normal ke area main, depth × 1.1 = pahatan maks. SATU sumber visual (nature.ts emitCliffs) & collider (trimesh, colliders.ts) —
+ *  keputusan pengguna 2026-12-02 (QA #2 MAP-14, "ikuti saran lo"): dulu collider = balok penuh → bekas peluru melayang & peluru berhenti
+ *  0.6–1.1 u di DEPAN batu yang terlihat (OUT_W ±433 ribu piksel / 738 tampilan pada sapuan kedalaman). Pola Lembah Lonceng. */
+export interface ArRockFace {
+  id: string; o: [number, number, number]; u: [number, number, number]; n: [number, number, number]; L: number; H: number; depth: number; seed: number;
+}
+export function arRockFaces(): ArRockFace[] {
+  const H = (id: string) => AR_BOXES.find(b => b.id === id)!.max[1];
+  return [
+    { id: 'OUT_W', o: [-60, 0, 84], u: [0, 0, -1], n: [1, 0, 0], L: 164, H: H('OUT_W'), depth: 1.1, seed: 4411 },   // muka Timur tebing Barat
+    { id: 'OUT_E', o: [60, 0, -84], u: [0, 0, 1], n: [-1, 0, 0], L: 164, H: H('OUT_E'), depth: 1.1, seed: 4413 },   // muka Barat tebing Timur
+    { id: 'OUT_S', o: [-40, 0, -80], u: [1, 0, 0], n: [0, 0, 1], L: 80, H: H('OUT_S'), depth: 1.1, seed: 4415 },     // muka Utara tebing Selatan
+    { id: 'BLK_SW', o: [-40, 0, -64], u: [0, 0, -1], n: [1, 0, 0], L: 16, H: H('BLK_SW'), depth: 0.9, seed: 4417 },  // blok SW: Timur & Utara
+    { id: 'BLK_SW', o: [-60, 0, -64], u: [1, 0, 0], n: [0, 0, 1], L: 20, H: H('BLK_SW'), depth: 0.9, seed: 4419 },
+    { id: 'BLK_SE', o: [40, 0, -80], u: [0, 0, 1], n: [-1, 0, 0], L: 16, H: H('BLK_SE'), depth: 0.9, seed: 4421 },
+    { id: 'BLK_SE', o: [40, 0, -64], u: [1, 0, 0], n: [0, 0, 1], L: 20, H: H('BLK_SE'), depth: 0.9, seed: 4423 },
+  ];
+}
+/** Pahatan maks semua muka (0.75 + 0.35) × 1.1 = 1.21 u — inti collider STATIC di belakangnya. */
+export const AR_ROCK_CORE = 1.35;
+/** Pahatan → 0 dalam ±1.4 u dari kedua ujung muka: muka bertemu tepat di rusuk balok (sudut tidak bolong, QA 2026-12-02 MAP-13). */
+export const AR_ROCK_TAPER = 1.4;
+/** Grid muka tebing (= Geo.grid nu × nv, titik di (i/nu, j/nv), diagonal sel (i,j)–(i+1,j+1)). Angka = visual lama, kecuali takik bibir
+ *  yang kini meruncing di ujung muka. */
+export function arRockGrid(f: ArRockFace) {
+  const nA = vnoise(8, 4, f.seed), nB = vnoise(32, 12, f.seed + 1);
+  const nu = Math.max(2, Math.round(f.L / 1.4)), nv = Math.max(2, Math.round(f.H / 1.1));
+  const at = (s: number, t: number): [number, number, number] => {
+    const foot = Math.min(1, t / 0.06);                               // kaki tebing rata dengan tepi tanah (tanpa celah)
+    const end = Math.min(1, (s * f.L) / AR_ROCK_TAPER, ((1 - s) * f.L) / AR_ROCK_TAPER);
+    const d = (nA(s * f.L / 40, t) * 0.75 + nB(s * f.L / 12, t * 3) * 0.35) * f.depth * foot * foot * end;
+    // takik bibir atas ikut meruncing di ujung muka (= Lembah Lonceng): dulu di sudut cembung blok SW/SE kedua muka bertakik beda tinggi →
+    // "jendela" di sudut: dari teras A terlihat tembus, padahal sinar Rapier kena sisi belakang trimesh muka sebelah (sapuan 2026-12-02)
+    const y = t * f.H - (t > 0.98 ? nB(s * 7, 0.3) * 1.2 * end : 0);
+    return [f.o[0] + f.u[0] * s * f.L - f.n[0] * d, y, f.o[2] + f.u[2] * s * f.L - f.n[2] * d];
+  };
+  return { nu, nv, at };
 }
 
 /** Puncak pembatas tak terlihat di atas tebing batas (Y). */

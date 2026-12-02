@@ -200,7 +200,6 @@ export class BombSystem {
   }
 
   /** Pembawa keluar dari game (online: slotnya dimainkan bot) → C4 jatuh di posisinya. */
-  dropIfCarrier(id: number) { if (this.state === 'carried' && this.carrier === id) this.drop(ctx.byId.get(id)); }
 
   private drop(c: Entity | undefined) {
     const p = c ? c.pos : this.pos;

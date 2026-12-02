@@ -103,7 +103,7 @@ beforeEach(() => {
   ctx.entities = []; ctx.byId = new Map();
   ctx.match = { locked: false, mode: 'tdm', countdown: 0, state: 'PLAYING', winner: 'draw', roundWinner: null, roundReason: null,
     applyNet: vi.fn() } as unknown as Ctx['match'];
-  ctx.bomb = { lockFor: () => false, applyNet: vi.fn(), dropIfCarrier: vi.fn() } as unknown as Ctx['bomb'];
+  ctx.bomb = { lockFor: () => false, applyNet: vi.fn() } as unknown as Ctx['bomb'];
   ctx.hud = { toast: vi.fn() } as unknown as Ctx['hud'];
   ctx.settings = { difficulty: 'normal' } as unknown as Ctx['settings'];
   ctx.grenades = { netSet: vi.fn(), netPrune: vi.fn(), explodeFx: vi.fn(), flashFx: vi.fn(), clear: vi.fn() } as unknown as Ctx['grenades'];
@@ -723,6 +723,20 @@ describe('SEC-05b banjir AFK / ganti karakter dari satu klien', () => {
     expect(e.remote!.afk).toBe('');
     expect(notices()).toBe(5);
     expect(h.all.at(-1)).toMatchObject({ e: 'notice', text: 'P2 kembali' });
+  });
+
+  it('pembawa C4 terputus → C4 tetap dibawa slotnya (dimainkan bot), tidak dijatuhkan (keputusan pengguna 2026-12-02)', () => {
+    const e = fakeEnt(2, 'p2'), h = fakeHostNet();
+    const hr = makeHost([e], h.net);
+    const touched: string[] = [];
+    // BombSystem tiruan yang mencatat setiap anggota yang TIDAK ada (dulu onPeerLeft memanggil dropIfCarrier → C4 jatuh lalu langsung
+    // dipungut lagi oleh slot yang sama, kini dimainkan bot)
+    ctx.bomb = new Proxy({ lockFor: () => false, applyNet: vi.fn() } as Record<string, unknown>, {
+      get(t, k) { if (typeof k === 'string' && !(k in t)) touched.push(k); return t[k as string]; },
+    }) as unknown as Ctx['bomb'];
+    hr.onPeerLeft('p2');
+    expect(e.remote!.afk).toBe('gone');
+    expect(touched).toEqual([]);
   });
 
   it('setLoadout: pesan tanpa perubahan diabaikan; 300 ganti karakter bergantian → 1 setVariant per siaran', () => {
