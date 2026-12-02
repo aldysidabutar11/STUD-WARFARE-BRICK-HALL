@@ -56,6 +56,7 @@ describe('tombol slot di sekitar granat', () => {
       grenadeT: 0, cookT: 0, throwOver: true, throwAnimT: -1, nadeNext: null, protectT: 0,
       meleeT: -1, meleeCd: 0, meleeHit: false, meleeKind: 'butt', slashAlt: true, lastSlashT: -99, meleeQ: null, meleeQAt: -1e9, meleeQSlot: 'ar',
       adsWanted: false, yaw: 0, pitch: 0.3, pos: new THREE.Vector3(0, 3000, 0),
+      skins: { primary: 'obsidian', pistol: 'synthwave', melee: 'ronin', frag: 'venom', flash: 'arctic' },
       ctrl: { sprinting: false, eyeHeight: 4.4, vel: new THREE.Vector3(), grounded: true, velY: 0 },
       eye(out: THREE.Vector3) { return out.set(this.pos.x, this.pos.y + 4.4, this.pos.z); },
     };

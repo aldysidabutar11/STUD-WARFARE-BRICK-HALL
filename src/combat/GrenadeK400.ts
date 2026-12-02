@@ -16,7 +16,8 @@ import type { WeaponSystem } from './WeaponSystem';
 import { equipTimeOf } from './weaponStats';
 import { MELEES } from '../config/weaponsExtra';
 import { BodyLerp } from '../core/BodyLerp';
-import { WEAPON_MATERIAL, flashbangModel } from './WeaponModels';
+import { WEAPON_MATERIAL, flashbangModel, grenadeModel } from './WeaponModels';
+import { skinMat } from './skinMaterial';
 import { combineFlash, flashExposure, flashStrength, ownerFlash, type FlashExposure, type NadeKind } from './Flash';
 import { throwLaunch, type LaunchIn } from './throwArc';
 
@@ -75,20 +76,16 @@ export function bounceMaterial(map: MapDef, t: V3, prev: V3, v: V3, dt: number):
   return map.surfaceAt(t.x, t.y, t.z);
 }
 
-function grenadeMesh(): THREE.Group {
+/** Benda lempar di dunia = model yang sama dengan di tangan (K-400 / flashbang); material = skin pelempar saat diluncurkan. */
+function nadeMeshWorld(kind: NadeKind): THREE.Group {
   const g = new THREE.Group();
-  const olive = new THREE.MeshLambertMaterial({ color: 0x4f5d2f }), dark = new THREE.MeshLambertMaterial({ color: 0x222222 });
-  const body = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.5, 0.42), olive);
-  const cap = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.14, 0.22), dark); cap.position.y = 0.31;
-  const lever = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.36, 0.06), dark); lever.position.set(0.22, 0.12, 0);
-  g.add(body, cap, lever);
+  g.add(new THREE.Mesh(kind === 'flash' ? flashbangModel() : grenadeModel(), WEAPON_MATERIAL));
   return g;
 }
 
-function flashMeshWorld(): THREE.Group {
-  const g = new THREE.Group();
-  g.add(new THREE.Mesh(flashbangModel(), WEAPON_MATERIAL));
-  return g;
+/** Material skin benda lempar milik entitas (K-400 / flashbang); entitas tak dikenal → material dasar. */
+function nadeSkin(mesh: THREE.Group, owner: Entity | null | undefined, kind: NadeKind) {
+  (mesh.children[0] as THREE.Mesh).material = owner ? skinMat(kind === 'flash' ? owner.skins.flash : owner.skins.frag) : WEAPON_MATERIAL;
 }
 
 /** Granat dari snapshot host (klien online): tampilan saja. */
@@ -98,7 +95,6 @@ export class GrenadeManager {
   private live: Live[] = [];
   private pool: THREE.Group[] = [];
   private flashPool: THREE.Group[] = [];
-  readonly handMesh: THREE.Group;
   private nextId = 1;
   private readonly net = new Map<number, NetNade>();
   /** Pemain di layar ini kena flash (Game: layar putih + "bayangan" + telinga berdenging). s = kekuatan 0..1. */
@@ -107,9 +103,8 @@ export class GrenadeManager {
   noticed: ((bot: Entity, nadeId: number) => boolean) | null = null;
 
   constructor(scene: THREE.Scene) {
-    for (let i = 0; i < 8; i++) { const m = grenadeMesh(); m.visible = false; scene.add(m); this.pool.push(m); }
-    for (let i = 0; i < 6; i++) { const m = flashMeshWorld(); m.visible = false; scene.add(m); this.flashPool.push(m); }
-    this.handMesh = grenadeMesh();
+    for (let i = 0; i < 8; i++) { const m = nadeMeshWorld('frag'); m.visible = false; scene.add(m); this.pool.push(m); }
+    for (let i = 0; i < 6; i++) { const m = nadeMeshWorld('flash'); m.visible = false; scene.add(m); this.flashPool.push(m); }
   }
 
   get count() { return this.live.length; }
@@ -137,6 +132,7 @@ export class GrenadeManager {
       if (n) n.mesh.visible = false;
       const mesh = this.meshFor(kind);
       mesh.visible = true;
+      nadeSkin(mesh, ctx.byId.get(owner), kind);
       n = { mesh, x, y, z, fuse, owner, kind };
       this.net.set(id, n);
     }
@@ -250,6 +246,7 @@ export class GrenadeManager {
       .setDensity(GR.density).setCollisionGroups(EARLY_GROUPS), body);
     const mesh = this.meshFor(e.nadeKind);
     mesh.visible = true; mesh.position.copy(_a);
+    nadeSkin(mesh, e, e.nadeKind);
     this.live.push({ body, collider, mesh, fuse: fuseLeft, owner: e.id, prev: _b.clone(), early: 0.15, lerp: new BodyLerp().snap(body),
       id: this.nextId++, kind: e.nadeKind });
   }

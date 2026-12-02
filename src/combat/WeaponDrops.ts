@@ -10,7 +10,9 @@ import type { ScopeId, WeaponId } from '../config/weaponsData';
 import { bus } from '../core/EventBus';
 import type { Entity } from '../entities/Entity';
 import type { Team } from '../entities/BlockyCharacter';
-import { WEAPON_MATERIAL, createOpticMesh, weaponModel } from './WeaponModels';
+import { createOpticMesh, weaponModel } from './WeaponModels';
+import { skinMat } from './skinMaterial';
+import type { WeaponSkinId } from './weaponSkins';
 import { canPickUp } from './Slots';
 import { equipTimeFor } from './GrenadeK400';
 import { cancelMelee } from './Melee';
@@ -22,6 +24,8 @@ export interface DroppedWeapon {
   readonly team: Team; readonly ownerId: number;
   readonly weapon: WeaponId; readonly scope: ScopeId;
   readonly ammo: number; readonly reserve: number; readonly modeIdx: number;
+  /** Skin senjata (ikut ke pemungutnya). */
+  readonly skin: WeaponSkinId;
   readonly body: RAPIER.RigidBody; readonly mesh: THREE.Mesh; readonly lerp: BodyLerp;
   age: number;
 }
@@ -69,6 +73,7 @@ export class WeaponDrops {
     this.remove(i);
     if (w.hasPrimary) this.drop(e);
     if (!e.pendingLoadout) e.pendingLoadout = { ...e.loadout };
+    e.pickupSkin = { weapon: d.weapon, skin: d.skin };
     e.applyLoadout({ ...e.loadout, weapon: d.weapon, scope: d.scope });
     const g = w.primary;
     g.ammo = d.ammo; g.reserve = d.reserve; g.modeIdx = Math.min(d.modeIdx, g.def.modes.length - 1);
@@ -104,8 +109,8 @@ export class WeaponDrops {
   }
 
   private spawn(e: Entity, weapon: WeaponId, scope: ScopeId, ammo: number, reserve: number, modeIdx: number) {
-    const m = weaponModel(weapon, scope === 'iron');
-    const mesh = new THREE.Mesh(m.geometry, WEAPON_MATERIAL);
+    const m = weaponModel(weapon, scope === 'iron'), skin = e.skins.primary;
+    const mesh = new THREE.Mesh(m.geometry, skinMat(skin));
     const optic = createOpticMesh(scope);
     if (optic) { optic.position.z = m.opticMount.z; mesh.add(optic); }
     mesh.castShadow = this.castShadow;
@@ -133,7 +138,7 @@ export class WeaponDrops {
       .setTranslation((bb.max.x + bb.min.x) / 2, (bb.max.y + bb.min.y) / 2, (bb.max.z + bb.min.z) / 2)
       .setDensity(DR.density).setFriction(DR.friction).setRestitution(DR.restitution).setCollisionGroups(GROUPS.DEBRIS), body);
     mesh.position.set(px, py, pz); mesh.quaternion.copy(_q);
-    this.list.push({ team: e.team, ownerId: e.id, weapon, scope, ammo, reserve, modeIdx, body, mesh, lerp: new BodyLerp().snap(body), age: 0 });
+    this.list.push({ team: e.team, ownerId: e.id, weapon, scope, ammo, reserve, modeIdx, skin, body, mesh, lerp: new BodyLerp().snap(body), age: 0 });
     while (this.list.length > DR.max) this.remove(0);
     bus.emit('weapon:drop', { entityId: e.id, position: new THREE.Vector3(px, py, pz) });
   }

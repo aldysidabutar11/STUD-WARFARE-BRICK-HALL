@@ -9,7 +9,8 @@ import { SCOPES, WEAPONS, type ScopeId, type WeaponId } from '../config/weaponsD
 import { bus, type KillWeapon } from '../core/EventBus';
 import { adsTimeOf } from '../combat/weaponStats';
 import { BlockyCharacter, type AnimState, type Team } from '../entities/BlockyCharacter';
-import { WEAPON_MATERIAL, createOpticMesh, weaponModel } from '../combat/WeaponModels';
+import { PLACEHOLDER_GEO, WEAPON_MATERIAL, createOpticMesh, weaponModel } from '../combat/WeaponModels';
+import { skinMat } from '../combat/skinMaterial';
 import type { Entity } from '../entities/Entity';
 import { buttProgress, knifeProgress } from '../combat/Melee';
 import { heldOf, type Held } from '../combat/Slots';
@@ -237,10 +238,10 @@ export class Killcam {
     if (!g || g.team !== e.team) {
       if (g) { this.root.remove(g.char.root); g.char.dispose(); }   // material ghost lama (+ klon bayangan HIGH+) dilepas
       const char = new BlockyCharacter(-1000 - e.id, e.team, ctx.settings.preset === 'HIGH' || ctx.settings.preset === 'ULTRA', e.char.variant);
-      const gun = new THREE.Mesh(new THREE.BufferGeometry(), WEAPON_MATERIAL);
+      const gun = new THREE.Mesh(PLACEHOLDER_GEO, WEAPON_MATERIAL);
       gun.rotation.x = -Math.PI / 2;
       char.setGun(gun);
-      const pistol = new THREE.Mesh(new THREE.BufferGeometry(), WEAPON_MATERIAL);
+      const pistol = new THREE.Mesh(PLACEHOLDER_GEO, WEAPON_MATERIAL);
       pistol.rotation.x = -Math.PI / 2;
       char.setPistol(pistol);
       g = { char, gun, optic: null, pistol, poptic: null, key: '', team: e.team };
@@ -248,12 +249,14 @@ export class Killcam {
       this.ghosts.set(e.id, g);
     }
     g.char.setVariant(e.char.variant); // varian bisa berganti (pemain mengubah karakter)
-    const lo = e.loadout, key = `${lo.weapon}|${lo.scope}|${lo.pistol}|${lo.pscope}|${lo.melee}`;
+    const lo = e.loadout, sk = e.skins;
+    const key = `${lo.weapon}|${lo.scope}|${lo.pistol}|${lo.pscope}|${lo.melee}|${sk.primary}|${sk.pistol}|${sk.melee}|${sk.frag}|${sk.flash}`;
     if (g.key !== key) {
       g.key = key;
       g.optic = dressGun(g.gun, g.optic, lo.weapon, lo.scope);
       g.poptic = dressGun(g.pistol, g.poptic, lo.pistol, lo.pscope);
       g.char.setMelee(lo.melee);
+      g.char.setWeaponSkins(skinMat(sk.primary), skinMat(sk.pistol), skinMat(sk.melee), skinMat(sk.frag), skinMat(sk.flash));
     }
     return g;
   }
@@ -269,7 +272,8 @@ export class Killcam {
     this.adsInit = false; this.lensScope = null; this.dotScope = null;
     const k = this.killer!;
     ctx.viewmodel.setOutfit(k.team, k.char.variant);
-    ctx.viewmodel.setWeapon(k.loadout.weapon, k.loadout.scope);
+    ctx.viewmodel.setWeapon(k.loadout.weapon, k.loadout.scope, k.skins.primary);
+    ctx.viewmodel.setMelee(k.loadout.melee, k.skins.melee); ctx.viewmodel.setNadeSkins(k.skins.frag, k.skins.flash);
   }
 
   private stopReplay() {
@@ -281,7 +285,11 @@ export class Killcam {
     for (const e of ctx.entities) e.char.setVisible(e.alive);
     ctx.deathFx.root.visible = true;
     const p = ctx.player;
-    if (p) { ctx.viewmodel.setOutfit(p.team, p.char.variant); ctx.viewmodel.setWeapon(p.loadout.weapon, p.loadout.scope); }
+    if (p) {
+      ctx.viewmodel.setOutfit(p.team, p.char.variant);
+      ctx.viewmodel.setWeapon(p.loadout.weapon, p.loadout.scope, p.skins.primary);
+      ctx.viewmodel.setMelee(p.loadout.melee, p.skins.melee); ctx.viewmodel.setNadeSkins(p.skins.frag, p.skins.flash);
+    }
     ctx.viewmodel.setVisible(false);
     ctx.engine.showViewmodel = false;
   }
@@ -323,8 +331,8 @@ export class Killcam {
       this.adsInit = true;
       ctx.viewmodel.setVisible(!lens);
       ctx.engine.showViewmodel = !lens;
-      ctx.viewmodel.setWeapon(wid, sid);
-      ctx.viewmodel.setMelee(k.loadout.melee);
+      ctx.viewmodel.setWeapon(wid, sid, pistol ? k.skins.pistol : k.skins.primary);
+      ctx.viewmodel.setMelee(k.loadout.melee, k.skins.melee);
       const kn = decodeKnife(S[FKNIFE]);
       ctx.viewmodel.update(dt, { ads: this.adsP, sprint: S[FSPRINT] > 0.5, reload: reloadP(S[FRELOAD]), reloadEmpty: S[FRELOAD] >= 2,
         shell: WEAPONS[wid].reload === 'shell', speed: S[FSPEED],

@@ -70,7 +70,9 @@ export interface GameEvents {
     kind: 'hand' | 'slide' | 'eject' | 'clip'; count: number; step: THREE.Vector3;
     /** Topeng layer mesh senjata pengirim: pemain lokal (layer 1, tak terlihat kamera FPS) → benda jatuh ikut tersembunyi sebentar
      *  (viewmodel sudah menampilkan salinannya jatuh keluar layar), lalu jadi benda dunia biasa (layer 0). */
-    layers: number };
+    layers: number;
+    /** Material senjata pengirim (skin senjata) — benda yang jatuh berskin sama; kosong = material senjata dasar. */
+    material?: THREE.Material };
   /** Benda reload yang jatuh menumbuk lantai / dinding (bunyi). */
   'mag:land': { position: THREE.Vector3; speed: number; material: SurfaceMaterial; shell: boolean };
   /** Kokang pompa / bolt setelah tembakan (bunyi & animasi). */

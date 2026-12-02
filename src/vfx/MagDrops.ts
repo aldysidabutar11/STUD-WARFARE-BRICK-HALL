@@ -71,7 +71,7 @@ export class MagDrops {
         .setCcdEnabled(true).setLinearDamping(RC.linDamp).setAngularDamping(RC.angDamp));
       physics.world.createCollider(RAPIER.ColliderDesc.cuboid(Math.max(0.02, cg.h.x * sc), Math.max(0.02, cg.h.y * sc), Math.max(0.02, cg.h.z * sc))
         .setDensity(RC.density).setFriction(RC.friction).setRestitution(RC.restitution).setCollisionGroups(GROUPS.DEBRIS), body);
-      const mesh = new THREE.Mesh(cg.geo, WEAPON_MATERIAL);
+      const mesh = new THREE.Mesh(cg.geo, e.material ?? WEAPON_MATERIAL);
       mesh.castShadow = this.castShadow; mesh.receiveShadow = false;
       const own = e.layers !== DEFAULT_MASK;
       if (own) mesh.layers.mask = e.layers;

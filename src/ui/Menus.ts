@@ -31,6 +31,7 @@ import type { JoinFail } from '../net/Session';
 import { onlineConfigured } from '../net/Signaling';
 import { blackbox } from '../core/BlackBox';
 import { CharPreview } from './CharPreview';
+import { FIXED_WSKIN, WSKIN_NAME, WSKIN_SWATCH, type SkinItem } from '../combat/weaponSkins';
 import { templateUsed } from '../core/touchLayout';
 import { pickMvp, resultRowsHtml, statN } from './Hud';
 import { account, type LbRow } from '../net/Account';
@@ -134,6 +135,12 @@ const CLASS_TABS: readonly [WeaponClass, string][] = [['AR', 'Assault Rifle'], [
 function weaponBars(w: WeaponDef): [string, number][] {
   return [['Damage', norm(w.baseDamage * pelletsOf(w), 20, 150)], ['RPM', norm(w.rpm, 40, 1250)],
     ['Kontrol', norm(5 - w.recoilVert, 0, 4.4)], ['Gerak', norm(moveMultOf(w), 0.82, 1.06)], ['Jarak', norm(falloffOf(w)[0], 8, 90)]];
+}
+/** Label skin tetap sebuah benda di Loadout (titik warna khas + nama; combat/weaponSkins). Teks dari data tetap (bukan masukan). */
+function skinTag(item: SkinItem, label?: string) {
+  const s = FIXED_WSKIN[item];
+  return `<span class="wskin" style="--sk:${WSKIN_SWATCH[s]}" title="Skin ${WSKIN_NAME[s]} — menempel di benda ini">` +
+    `${label ? `<em>${label}</em>` : ''}${WSKIN_NAME[s]}</span>`;
 }
 const FOCUSABLE = 'button:not(:disabled), select, input[type=range], input.txt:not([readonly]), .wcard, .mode';
 /** Kartu div yang berperan sebagai tombol (Enter / Spasi = klik, seperti <button>). */
@@ -718,7 +725,9 @@ export class Menus {
           <div class="grid pgrid"></div><div class="scopes pscopes"></div>
           <div class="lo-sec">Jarak dekat <i>slot 3 · klik kiri ringan, klik kanan berat · dari belakang lebih mematikan</i></div>
           <div class="grid mgrid"></div>
-          <div class="lo-keys">1 utama · 2 pistol · 3 pisau · 4 K-400 · 5 flashbang · Q senjata sebelumnya</div>
+          <div class="lo-sec">Benda lempar <i>skin tetap</i></div>
+          <div class="lo-nades">${skinTag('frag', 'K-400')}${skinTag('flash', 'Flashbang')}</div>
+          <div class="lo-keys">1 utama · 2 pistol · 3 pisau · 4 K-400 · 5 flashbang · Q senjata sebelumnya · skin menempel di tiap senjata</div>
         </div>
       </div>
       <div class="row"><button class="primary" data-a="ok">Simpan</button><button data-a="back">Kembali</button></div></div>`);
@@ -727,7 +736,7 @@ export class Menus {
     // pratinjau karakter 3D (tim, pria/wanita, senjata + optik pilihan) — dirender hanya selama Loadout tampil
     const prev = this.preview ??= new CharPreview(), slot = m.querySelector('[data-prev]')!;
     slot.prepend(prev.el);
-    const showPrev = () => prev.set(tSel, this.vSel, this.wSel, this.sSel);
+    const showPrev = () => prev.set(tSel, this.vSel, this.wSel, this.sSel, FIXED_WSKIN[this.wSel]);
     showPrev();
     if (!prev.start()) slot.classList.add('fail');
     const vBtns = m.querySelectorAll<HTMLButtonElement>('.charsel button'), tBtns = m.querySelectorAll<HTMLButtonElement>('.lo-team button');
@@ -741,7 +750,7 @@ export class Menus {
     const classes = CLASS_TABS.filter(([c]) => primaries.some(id => classOf(WEAPONS[id]) === c));
     const card = (id: WeaponId, sel: boolean) => {
       const w = WEAPONS[id];
-      return `<div class="wcard ${sel ? 'sel' : ''}" data-w="${id}" tabindex="0" role="button"><b>${w.name}</b><span class="wmeta">${w.caliber} · ` +
+      return `<div class="wcard ${sel ? 'sel' : ''}" data-w="${id}" tabindex="0" role="button"><b>${w.name}</b>${skinTag(id)}<span class="wmeta">${w.caliber} · ` +
         `${w.modes.map(x => x.replace('BURST', 'B')).join('/')} · ${w.magSize} peluru</span>` +
         (w.role ? `<span class="wrole">${w.role}</span>` : '') +
         weaponBars(w).map(([n, v]) => `<div class="stat"><span>${n}</span><i><b style="width:${Math.round(v * 100)}%"></b></i></div>`).join('') + '</div>';
@@ -758,7 +767,7 @@ export class Menus {
       mgrid.innerHTML = MELEE_ORDER.map(id => {
         const d = MELEES[id], bars: [string, number][] = [['Ringan', norm(d.light.damage, 20, 70)], ['Berat', norm(d.heavy.damage, 40, 110)],
           ['Cepat', norm(1.1 - d.light.duration, 0.3, 0.8)], ['Jangkau', norm(d.reach, 2.6, 3.9)], ['Lari', norm(d.moveMult, 1.0, 1.12)]];
-        return `<div class="wcard ${id === this.mSel ? 'sel' : ''}" data-m="${id}" tabindex="0" role="button"><b>${d.name}</b>` +
+        return `<div class="wcard ${id === this.mSel ? 'sel' : ''}" data-m="${id}" tabindex="0" role="button"><b>${d.name}</b>${skinTag(id)}` +
           `<span class="wmeta">${d.light.damage} / ${d.heavy.damage} · belakang ${d.heavy.backDamage}</span><span class="wrole">${d.role}</span>` +
           bars.map(([n, v]) => `<div class="stat"><span>${n}</span><i><b style="width:${Math.round(v * 100)}%"></b></i></div>`).join('') + '</div>';
       }).join('');

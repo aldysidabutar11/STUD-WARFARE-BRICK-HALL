@@ -3,9 +3,11 @@ import * as THREE from 'three';
 import { c4Model } from '../combat/C4Bomb';
 import { XCFG } from '../config/extraConfig';
 import { SCOPES, type ScopeId, type WeaponId } from '../config/weaponsData';
-import { MELEE_SHAPE, VM_SCALE, VM_WEAPON_MATERIAL, createOpticMesh, flashbangModel, grenadeModel, knifeModel, meleeModel, weaponModel,
-  type WeaponModel } from '../combat/WeaponModels';
+import { MELEE_SHAPE, PLACEHOLDER_GEO, VM_SCALE, VM_WEAPON_MATERIAL, createOpticMesh, flashbangModel, grenadeModel, knifeModel, meleeModel,
+  weaponModel, type WeaponModel } from '../combat/WeaponModels';
 import type { MeleeId } from '../config/weaponsExtra';
+import { skinMat } from '../combat/skinMaterial';
+import type { WeaponSkinId } from '../combat/weaponSkins';
 import { TRAIL_WINDOW, VM_SLASH_A, VM_SLASH_B, VM_STAB, sampleKeys } from './knifeAnim';
 import type { Held } from '../combat/Slots';
 import { CFG } from '../config/gameConfig';
@@ -155,15 +157,15 @@ export class Viewmodel {
     // Bomb Mission: C4 di tangan (tombol 6 / saat menanam) — senjata disimpan
     const c4 = c4Model().group; c4.scale.setScalar(0.3); c4.position.set(-0.12, 0, 0);
     this.bombRig.add(c4); this.bombRig.visible = false; this.pivot.add(this.bombRig);
-    this.gun = new THREE.Mesh(new THREE.BufferGeometry(), VM_WEAPON_MATERIAL);
+    this.gun = new THREE.Mesh(PLACEHOLDER_GEO, VM_WEAPON_MATERIAL);
     this.gun.scale.setScalar(VM_SCALE);
     this.rifle.add(this.gun);
-    this.part = new THREE.Mesh(new THREE.BufferGeometry(), VM_WEAPON_MATERIAL);
+    this.part = new THREE.Mesh(PLACEHOLDER_GEO, VM_WEAPON_MATERIAL);
     this.part.visible = false;
     this.gun.add(this.part);
-    this.vmItem = new THREE.Mesh(new THREE.BufferGeometry(), VM_WEAPON_MATERIAL);
+    this.vmItem = new THREE.Mesh(PLACEHOLDER_GEO, VM_WEAPON_MATERIAL);
     this.vmItem.visible = false; this.gun.add(this.vmItem);
-    this.vmFall = new THREE.Mesh(new THREE.BufferGeometry(), VM_WEAPON_MATERIAL);
+    this.vmFall = new THREE.Mesh(PLACEHOLDER_GEO, VM_WEAPON_MATERIAL);
     this.vmFall.visible = false; this.vmFall.frustumCulled = false; this.root.add(this.vmFall);
     // lengan blocky: sarung tangan (jari kulit di ujung) di grip/handguard, manset/balutan, lengan menjauh ke bawah layar
     const arm = (len: number, hand: THREE.Vector3, dir: THREE.Vector3) => {
@@ -281,19 +283,35 @@ export class Viewmodel {
 
   private key = '';
   private meleeId: MeleeId = 'knife';
+  private meleeSkin: WeaponSkinId | null = null;
+  private fragMat: THREE.Material = VM_WEAPON_MATERIAL;
+  private flashMat: THREE.Material = VM_WEAPON_MATERIAL;
 
-  /** Senjata jarak dekat di kepalan (model, skala, titik jejak kilatan). */
-  setMelee(id: MeleeId) {
-    if (id === this.meleeId) return;
-    this.meleeId = id;
-    this.knifeMesh.geometry = meleeModel(id);
-    this.knifeMesh.scale.setScalar(MELEE_SHAPE[id].vmScale);
+  /** Senjata jarak dekat di kepalan (model, skala, titik jejak kilatan) + skinnya. */
+  setMelee(id: MeleeId, skin: WeaponSkinId | null = null) {
+    if (id === this.meleeId && skin === this.meleeSkin) return;
+    if (id !== this.meleeId) {
+      this.meleeId = id;
+      this.knifeMesh.geometry = meleeModel(id);
+      this.knifeMesh.scale.setScalar(MELEE_SHAPE[id].vmScale);
+    }
+    this.meleeSkin = skin;
+    this.knifeMesh.material = skinMat(skin, true);
   }
 
-  setWeapon(id: WeaponId, scope: ScopeId) {
-    if (this.key === id + scope) return;
-    this.key = id + scope;
+  /** Skin K-400 & flashbang di tangan (dipakai saat benda lempar dipegang). */
+  setNadeSkins(frag: WeaponSkinId | null, flash: WeaponSkinId | null) {
+    this.fragMat = skinMat(frag, true); this.flashMat = skinMat(flash, true);
+  }
+
+  /** Senjata api di tangan (model + optik + skin). No-op bila tidak berubah (dipanggil tiap frame). */
+  setWeapon(id: WeaponId, scope: ScopeId, skin: WeaponSkinId | null = null) {
+    const key = `${id}|${scope}|${skin ?? ''}`;
+    if (this.key === key) return;
+    this.key = key;
     const m = this.model = weaponModel(id, scope === 'iron');
+    const mat = skinMat(skin, true);
+    this.gun.material = mat; this.part.material = mat; this.vmItem.material = mat;
     this.gun.geometry = m.vmGeometry;
     this.vmItem.visible = false;
     if (m.item) this.vmItem.geometry = m.item.geometry;
@@ -368,7 +386,11 @@ export class Viewmodel {
       this.bombRig.position.set(0.08 - k * 0.05, -0.2 - k * 0.2, -0.4 - k * 0.06);
       this.bombRig.rotation.set(0.35 + k * 0.55, -0.45 + k * 0.3, 0.1);
     }
-    if (nadeHeld && this.nadeMesh) { const g = held === 'flash' ? flashbangModel() : grenadeModel(); if (this.nadeMesh.geometry !== g) this.nadeMesh.geometry = g; }
+    if (nadeHeld && this.nadeMesh) {
+      const g = held === 'flash' ? flashbangModel() : grenadeModel(), mt = held === 'flash' ? this.flashMat : this.fragMat;
+      if (this.nadeMesh.geometry !== g) this.nadeMesh.geometry = g;
+      if (this.nadeMesh.material !== mt) this.nadeMesh.material = mt;
+    }
     this.sprintT = damp(this.sprintT, s.sprint ? 1 : 0, 14, dt);
     // bob mengikuti irama langkah (fase PlayerController bila ada → sinkron suara langkah & ayunan kamera); memudar halus
     const moving = s.grounded && s.speed > 1;
@@ -533,7 +555,7 @@ export class Viewmodel {
     _m4.copy(this.root.matrixWorld).invert().multiply(this.vmItem.matrixWorld);
     this.vmItem.position.copy(_pv);
     _m4.decompose(this.vmFall.position, this.vmFall.quaternion, this.vmFall.scale);
-    this.vmFall.geometry = it.dropGeometry; this.vmFall.visible = true; this.fallT = 0;
+    this.vmFall.geometry = it.dropGeometry; this.vmFall.material = this.gun.material; this.vmFall.visible = true; this.fallT = 0;
     _d.copy(it.axis).transformDirection(_m4);                 // arah keluar benda di ruang root
     if (eject) { this.fallV.copy(_d).multiplyScalar(F.ejectSpeed); this.fallV.y += F.ejectUp; }
     else if (fromHand) this.fallV.set(-0.15, -0.1, 0.05);

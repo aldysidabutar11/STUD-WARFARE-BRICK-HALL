@@ -74,7 +74,7 @@ export class SpawnSystem {
 
   /** Hidupkan entitas di titik tertentu (host memilih slot; klien online menerapkan spawn dari host). */
   applySpawn(e: Entity, x: number, y: number, z: number, yaw: number, slot = 0) {
-    if (e.pendingLoadout) { e.applyLoadout(e.pendingLoadout); e.pendingLoadout = null; }
+    if (e.pendingLoadout) { e.pickupSkin = null; e.applyLoadout(e.pendingLoadout); e.pendingLoadout = null; }
     e.ctrl.setEnabled(true);
     e.ctrl.teleport(x, y + 0.05, z);
     e.yaw = yaw; e.pitch = 0;

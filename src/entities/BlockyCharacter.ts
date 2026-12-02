@@ -6,7 +6,7 @@ import { XCFG } from '../config/extraConfig';
 import type { HitPart } from '../core/EventBus';
 import { Spring, damp } from './moveFeel';
 import { characterArt, type Variant } from './CharacterArt';
-import { WEAPON_MATERIAL, grenadeModel, knifeModel, flashbangModel, meleeModel, type WeaponModel } from '../combat/WeaponModels';
+import { PLACEHOLDER_GEO, WEAPON_MATERIAL, grenadeModel, knifeModel, flashbangModel, meleeModel, type WeaponModel } from '../combat/WeaponModels';
 import { CUE, MS, cuesBetween, tpsArm, type ReloadCue } from '../combat/reloadAnim';
 import { ReloadPose, posePart } from './reloadPose';
 import { bus } from '../core/EventBus';
@@ -268,7 +268,7 @@ export class BlockyCharacter {
   private static reloadParts(mesh: THREE.Object3D) {
     if (!(mesh instanceof THREE.Mesh)) return null;
     const mk = () => {
-      const x = new THREE.Mesh(EMPTY_GEO, mesh.material);
+      const x = new THREE.Mesh(PLACEHOLDER_GEO, mesh.material);
       x.visible = false; x.castShadow = mesh.castShadow; x.layers.mask = mesh.layers.mask;
       mesh.add(x);
       return x;
@@ -278,6 +278,22 @@ export class BlockyCharacter {
 
   /** Model senjata jarak dekat di tangan (pisau / karambit / kukri / tomahawk). */
   setMelee(id: MeleeId) { const g = meleeModel(id); if (this.knifeMesh.geometry !== g) this.knifeMesh.geometry = g; }
+
+  private fragMat: THREE.Material = WEAPON_MATERIAL;
+  private flashMat: THREE.Material = WEAPON_MATERIAL;
+  /** Material skin benda di tangan (combat/skinMaterial): senapan & pistol (+ anak reload: magazen & bagian bergerak), senjata jarak
+   *  dekat, K-400, flashbang. Magazen yang jatuh (MagDrops) memakai material senjatanya saat dilepas. */
+  setWeaponSkins(gun: THREE.Material, pistol: THREE.Material, melee: THREE.Material, frag: THREE.Material, flash: THREE.Material) {
+    const put = (mesh: THREE.Object3D | null, x: { item: THREE.Mesh; part: THREE.Mesh } | null, m: THREE.Material) => {
+      if (!(mesh instanceof THREE.Mesh)) return;
+      mesh.material = m;
+      if (x) { x.item.material = m; x.part.material = m; }
+    };
+    put(this.gun, this.gunX, gun); put(this.pistol, this.pistolX, pistol);
+    this.knifeMesh.material = melee;
+    this.fragMat = frag; this.flashMat = flash;
+    this.nadeMesh.material = this.heldKind === 'flash' ? flash : frag;
+  }
 
   /** Pasang mesh pistol dunia di tangan kanan (Entity / ghost killcam). */
   setPistol(mesh: THREE.Object3D) {
@@ -296,7 +312,10 @@ export class BlockyCharacter {
     if (this.pistol) this.pistol.visible = h === 'pistol';
     this.knifeMesh.visible = h === 'knife';
     this.nadeMesh.visible = h === 'grenade' || h === 'flash';
-    if (h === 'grenade' || h === 'flash') this.nadeMesh.geometry = h === 'flash' ? flashbangModel() : grenadeModel();
+    if (h === 'grenade' || h === 'flash') {
+      this.nadeMesh.geometry = h === 'flash' ? flashbangModel() : grenadeModel();
+      this.nadeMesh.material = h === 'flash' ? this.flashMat : this.fragMat;
+    }
   }
 
   /** Ganti varian (pria/wanita) seketika: hanya geometri & atlas tampilan; hitbox tidak berubah. */
@@ -574,10 +593,9 @@ export class BlockyCharacter {
     _dd.copy(it.axis).transformDirection(mesh.matrixWorld);
     bus.emit('mag:drop', { entityId: this.entityId, geometry: it.dropGeometry, matrix: _dm, axis: _dd,
       kind: eject ? 'eject' : m.style === 'clip' ? 'clip' : fromHand ? 'hand' : 'slide', count: it.dropN, step: it.dropStep,
-      layers: mesh.layers.mask });
+      layers: mesh.layers.mask, material: mesh.material as THREE.Material });
   }
 }
-const EMPTY_GEO = new THREE.BufferGeometry();
 /** Kantong magazen di rompi untuk rig R6 (ruang model senjata TPS: kiri-bawah-belakang genggaman tangan kanan). */
 const VEST_TPS = new THREE.Vector3(-2.0, -1.7, 1.7);
 const _dp = new THREE.Vector3(), _dd = new THREE.Vector3(), _dm = new THREE.Matrix4();

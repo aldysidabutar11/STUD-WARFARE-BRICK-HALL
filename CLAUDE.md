@@ -1118,6 +1118,57 @@
     arah paling lapang; arah pandang = `camRig.yaw`/`pitch`, BUKAN player.yaw), pw/montage.py (lembar kontak), pw/qa_online/reload.js.
     Dijaga tests/reloadAnim.test.ts (40 senjata × iron/optik: benda & geometri; timeline semua gaya × tuas × kosong; komit; DROP = GONE;
     cue sekali; benda tidak melompat; bagian bergerak; bunyi per cue; WeaponSystem; snapshot & interpolasi; killcam).
+- Skin senjata (permintaan pengguna 2026-12-02; 10 desain pengguna "IDE SKIN SENJATA/*.png" — acuan saja, lokal, jangan di-commit —
+  + 14 desain Claude; keputusan pengguna: skin MENEMPEL permanen di tiap senjata (sudah terpasang saat dipilih di Loadout, tidak bisa
+  diganti), terlihat pemain lain, bot skin ACAK, SEMUA benda kebagian: 40 senjata api + 4 jarak dekat + K-400 + flashbang). Kosmetik
+  murni (tanpa angka gameplay), 100% prosedural.
+  - Data murni `combat/weaponSkins.ts`: `WSKIN_IDS` 24 (pengguna: Obsidian Gold, Titanium Prism, Venom Acid, Arctic Glacier, Crimson
+    Ronin, Cyber Pulse, Desert Tiger, Hazard Industrial, Molten Forge, Neon Synthwave; Claude: Batik Parang, Mega Mendung, Digital Urban,
+    Woodland, Carbon Strike, Damascus, Galaxy Nebula, Dragon Scale, Aurora Borealis, Royal Marble, Storm Surge, Sakura Bloom, Gold Rush,
+    Wasteland Rust), `WSKIN_NAME`, `WSKIN_SWATCH`, `SKIN_ITEMS` (46), `FIXED_WSKIN` (desain pengguna di senjata yang digambar di
+    acuannya: M416 obsidian, AUG prism, P90 venom, AWM arctic, AKM ronin, Vector cyber, SCAR-L tiger, SPAS-12 hazard, Beryl molten,
+    Desert Eagle synthwave; sisanya ±2 benda per skin, satu kelas tanpa kembar; pisau ronin, K-400 venom, flashbang arctic),
+    `botWeaponSkin(seed, id, item)` (hash seed match `ctx.net.seed` + id entitas + benda → host & klien sepakat TANPA paket baru),
+    `skinsFor(loadout, bot, seed, id, pickup)`. `Entity.skinBot` (bot & dummy; slot pemain AFK/terputus yang dimainkan bot tetap skin
+    manusianya) → `applyLoadout` menghitung `Entity.skins` → `BlockyCharacter.setWeaponSkins` (senjata dunia, pistol, benda reload,
+    pisau, granat di tangan). Senjata dipungut (offline) membawa skin pemilik lamanya (`Entity.pickupSkin`, hanya untuk jenis itu;
+    respawn ke loadout pilihan → dihapus); `WeaponDrops` menyimpan skin; magazen jatuh (`mag:drop` membawa material), granat dilempar
+    (`GrenadeManager`: host & klien dari skin pelempar `ctx.byId`), ghost killcam & lengan FPS (`Viewmodel`, material VM terpisah)
+    memakai skin yang sama.
+  - Pola `combat/skinArt.ts`: 24 pelukis kanvas 256² (`SKIN_TEX`) → per skin 2 lapis: warna (A = topeng menyala) & bantu (R logam,
+    G kilap, B derau aus bersama `noiseLayer`); `SKIN_LOOK` per skin (ubin, cat kedua + campuran, menyala, logam, garis tepi, aus,
+    iridesen, denyut / kilat / kerlip, `lower` = batas dua warna). `vnoise` memakai kisi hash per (periode, benih) (`hashGrid`,
+    identik byte per byte dengan hash langsung: 24/24 skin hash sama, lukis 308 → 246 ms).
+  - Shader `combat/skinMaterial.ts`: SATU DataArrayTexture 48 lapis (24 × warna + bantu; data 12.6 MB, ±16.8 MB GPU dengan mipmap),
+    diunggah sekali (data dipegang untuk konteks WebGL pulih) + suntikan onBeforeCompile ke MeshStandardMaterial senjata, kunci program
+    'wskin1' → semua skin berbagi SATU program per scene (beda skin = uniform). Triplanar di ruang model (tanpa UV); kelas cat per
+    verteks di atribut `skinC` (`modelKit.PAINT`: NONE optik / METAL laras, rel, detail kecil (`isMetalBox`) / MAIN / SEC = bagian jauh
+    lebih gelap (`paintClassifier`)), koordinat muka balok `skinF` (garis tepi menyala / list emas, tepi aus); dua warna (`lower`: cat
+    utama di bawah y model itu = cat kedua — Cyber Pulse, Neon Synthwave), motif menyala tetap utuh di cat kedua, aus dari derau
+    bersama, iridesen fresnel, emissive (ikut bloom HIGH+) dengan denyut / kilat petir / kerlip bintang dari `skinClock`. `SkinMaterials`
+    per material dasar: `WORLD_SKINS`, `VM_SKINS` (`skinMat(id, vm)`), pratinjau Loadout (CharPreview, pantulan studio sendiri).
+    Pemanasan `skinWarmMaterials()` (Engine.warmup, dunia + viewmodel) → 0 program baru saat match mulai.
+  - Pelukisan ±0.25 s total (Iris Xe; Aurora terberat 41 ms). Antrean menu idle `Game` diurutkan ulang: atlas karakter bot → karakter
+    pilihan pemain (operator / Venny) → skin senjata (`paintNextSkin`, beberapa per tick sampai 12 ms, jeda 16 ms) → templat Venny
+    sisanya (dulu 2 templat Venny ±350 ms lebih dulu → match yang dimulai ±2.5 s setelah menu membeku ±0.4 s saat klik Mulai); sisa yang
+    belum dilukis = sinkron saat tekstur pertama dibutuhkan (`skinTexture()`: play() / pratinjau Loadout).
+  - UI: kartu senjata & jarak dekat di Loadout menampilkan nama + titik warna skin tetapnya (`skinTag`), baris "Benda lempar — skin
+    tetap" (K-400 & flashbang), pratinjau karakter memegang senjata berskin; tanpa pemilih skin (keputusan pengguna).
+  - ATURAN: (1) benda baru WAJIB punya entri `FIXED_WSKIN` + model lewat `modelKit.Builder` (atribut skinC/skinF; geometri non-balok
+    mis. ekstrusi pakai `NO_EDGE`) — test mewajibkan. (2) Mesh TERSEMBUNYI bermaterial senjata/skin jangan bergeometri kosong
+    (`new BufferGeometry()`): `renderer.compile` (Engine.warmup) menelusuri objek tersembunyi juga, dan geometri tanpa posisi/normal =
+    varian program terpisah (flatShading, tanpa vertexNormals) yang baru dikompilasi saat match → pakai `WeaponModels.PLACEHOLDER_GEO`
+    (segitiga nol ber-normal). (3) Ubah pelukis → cek galeri (skrip lokal pw/skin_gallery.js); pola dilukis sekali, tanpa unggah
+    sebagian.
+  - Terukur (Iris Xe, MEDIUM): galeri studio 24 skin × M416 + 46 benda tetap (desain pengguna berdampingan dengan acuan); di game semua
+    slot FPS/TPS, dummy bot acak, magazen jatuh, granat dilempar, senjata dibuang & dipungut (skin bot ikut), Loadout 1366/800 px tanpa
+    luber, 0 error; match pertama halaman (A/B dengan HEAD a91a325 di port lain): antrean selesai ±1.2–1.8 s setelah menu tampil →
+    play() 44–49 ms (HEAD 46–53), frame pertama ±145 ms = sama dengan HEAD (fenomena lama); 2.5 s setelah menu play() 72 ms (HEAD 222);
+    program baru saat match mulai 0 (HEAD 1); online host + teman 10/10 (skin & material 10 entitas identik di kedua sisi, pistol &
+    granat teman berskin di host & layar teman, respawn tetap, 0 error); QA bot BH TDM / Lonceng Bomb / SY Eliminasi 0 anomali, frame
+    p50 11.1 / p95 ≤ 11.5 ms. Skrip lokal (scratchpad, bisa hilang): pw/skin_gallery.js [all|m416|fixed|user|items:id=skin,…],
+    wskin_game.js, wskin_pick.js, wskin_menu.js, wskin_progs.js, wskin_playtime.js, first_match.js <port> <tunggu,…>, wskin_hash.js,
+    wskin_online.js. Dijaga tests/weaponSkins.test.ts (+ skin di tests/weaponDrops.test.ts).
 - Bot manusiawi (permintaan pengguna 2026-11-25: "bot kurang realistis", ide dari obrolan Google AI mode; disetujui "gas kerjakan semua"
   untuk 3 paket bidikan / tempur / patroli & tim). Tabel kesulitan GDD §11.5 TIDAK diubah; semua angka baru di `XCFG.bots.human`
   (+ `human.diff` per kesulitan). FSM GDD §11.2 tetap, ditambah state `EVADE`.
@@ -1626,7 +1677,7 @@
 
 ## Status
 - Fase selesai: 0–8 (MVP lengkap) + fitur pasca-MVP di atas.
-- Verifikasi otomatis: 1107 test Vitest / 59 file (test vector §16.1, validator map/nav v2 + spawn 2 lantai + atap ruang bawah, rebind/settings/
+- Verifikasi otomatis: 1120 test Vitest / 60 file (test vector §16.1, validator map/nav v2 + spawn 2 lantai + atap ruang bawah, rebind/settings/
   Eliminasi/medali, garis bidik ADS, tempo gerak/pegas/arah langkah, slot senjata/migrasi tombol/pisau/buang-ambil, keyframe pisau, kunci mouse/alt-tab/controller, crosshair kustom, bake cahaya,
   kehalusan frame/interpolasi fisika/material viewmodel, resolusi dinamis sadar refresh/batas FPS, room/lobby, codec jaringan/antrean
   perintah/interpolasi/validasi pesan host, multi-map (tests/maps.test.ts: tiap MapDef), Steel Yard (tests/steelyard.test.ts, Rapier:
@@ -1675,7 +1726,8 @@
   sungai tanpa garis pandang di semua pita 0.1 u (tests/loncengShapes.test.ts), QA #2: pijakan/anti panjat (tests/climb.test.ts), alur game
   murni (tests/gameFlow.test.ts), loop tahan exception (tests/gameLoop.test.ts), epoch/tag tembakan/jatah perintah/validasi data host
   (tests/netcode.test.ts), animasi reload realistis (tests/reloadAnim.test.ts), sesi room aman (tests/session.test.ts), hasil match beku & god offline (tests/teamRules.test.ts), UI/reset
-  setelan/prompt (tests/uiQa.test.ts), buang/ambil senjata (tests/weaponDrops.test.ts), node awal jalur bot (tests/botTactics.test.ts)) hijau;
+  setelan/prompt (tests/uiQa.test.ts), buang/ambil senjata + skin ikut (tests/weaponDrops.test.ts), node awal jalur bot (tests/botTactics.test.ts),
+  skin senjata: 24 skin, skin tetap semua benda, bot deterministik per seed, pungutan, atribut cat model, satu program shader (tests/weaponSkins.test.ts)) hijau;
   typecheck & build hijau;
   di browser (slot senjata): 1/2/3/Q/scroll, tebas 45 & tusuk belakang membunuh dummy, lari pisau 8.91/12.62 u/s (×1.10), buang → jatuh &
   diam di lantai, ambil/tukar menjaga isi magazine, musuh tidak bisa mengambil, respawn kembali ke loadout pilihan, bot granat tetap normal;

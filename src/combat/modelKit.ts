@@ -15,22 +15,43 @@ export const IRON_Y = SCOPES.iron.sightHeight / VM_SCALE;
 export const RAIL_Y = 0.38;
 export const D2R = THREE.MathUtils.degToRad;
 
+/** Kelas cat skin senjata per verteks (atribut `skinC.x`, combat/skinMaterial): tanpa skin (warna asli), logam (laras, rel, detail
+ *  kecil — warna logam skin), cat utama (pola penuh), cat kedua (bagian gelap: gagang, magazen hitam — versi gelap skin). */
+export const PAINT = { NONE: 0, METAL: 1, MAIN: 2, SEC: 3 } as const;
+/** Muka tanpa tepi (geometri non-balok): koordinat muka "jauh" → efek tepi skin tidak pernah muncul. */
+export const NO_EDGE = 1000;
+
+/** Metadata balok untuk klasifikasi cat skin: warna, ukuran (unit model), kelas tetap (null = diklasifikasi finish()). */
+export interface BoxMeta { color: number; size: [number, number, number]; cls: number | null }
+
 export class Builder {
   geos: THREE.BufferGeometry[] = [];
+  readonly meta: BoxMeta[] = [];
   private c = new THREE.Color();
-  /** Balok dari dua sudut berlawanan; opsional diputar pada sumbu X di sekitar `pivot`. */
-  box(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, color: number, rotX = 0, pivot?: THREE.Vector3) {
-    const g = new THREE.BoxGeometry(Math.abs(x1 - x0), Math.abs(y1 - y0), Math.abs(z1 - z0));
+  /** Balok dari dua sudut berlawanan; opsional diputar pada sumbu X di sekitar `pivot`; `cls` = kelas cat skin tetap (PAINT). */
+  box(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, color: number, rotX = 0, pivot?: THREE.Vector3,
+    cls: number | null = null) {
+    const w = Math.abs(x1 - x0), h = Math.abs(y1 - y0), d = Math.abs(z1 - z0);
+    const g = new THREE.BoxGeometry(w, h, d);
+    // koordinat di muka (unit model) + ukuran muka → efek tepi skin (garis tepi menyala, aus, list emas). Urutan muka BoxGeometry:
+    // px, nx (u = z, v = y) · py, ny (u = x, v = z) · pz, nz (u = x, v = y); 4 verteks per muka.
+    const uv = g.getAttribute('uv'), n = uv.count, face = new Float32Array(n * 4), dims = [d, h, d, h, w, d, w, d, w, h, w, h];
+    for (let i = 0; i < n; i++) {
+      const f = Math.floor(i / 4) * 2, du = dims[f], dv = dims[f + 1];
+      face[i * 4] = uv.getX(i) * du; face[i * 4 + 1] = uv.getY(i) * dv; face[i * 4 + 2] = du; face[i * 4 + 3] = dv;
+    }
+    g.setAttribute('skinF', new THREE.BufferAttribute(face, 4));
     g.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
     if (rotX && pivot) {
       g.translate(-pivot.x, -pivot.y, -pivot.z); g.rotateX(rotX); g.translate(pivot.x, pivot.y, pivot.z);
     }
     this.c.setHex(color, THREE.SRGBColorSpace);
-    const n = g.attributes.position.count, col = new Float32Array(n * 3);
+    const col = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) { col[i * 3] = this.c.r; col[i * 3 + 1] = this.c.g; col[i * 3 + 2] = this.c.b; }
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
     g.deleteAttribute('uv');
     this.geos.push(g);
+    this.meta.push({ color, size: [w, h, d], cls });
   }
   /** Gagang pistol senapan (sama untuk semua senjata panjang): miring 14° di bawah akar. */
   grip(color: number, rakeDeg = 14) {
@@ -41,7 +62,45 @@ export class Builder {
     this.box(-0.025, -0.1, 0.02, 0.025, -0.06, front, color);
     this.box(-0.025, -0.1, front + 0.04, 0.025, 0.12, front, color);
   }
-  build() { const g = mergeGeometries(this.geos)!; g.computeBoundingSphere(); return g; }
+  /** Gabung semua balok jadi satu geometri; kelas cat per balok = kelas tetapnya, atau `classify` (finish: senjata), atau tanpa skin.
+   *  Atribut skinC = (kelas, benih acak per balok 0..1). */
+  build(classify?: (m: BoxMeta) => number) {
+    this.geos.forEach((g, i) => {
+      const m = this.meta[i], cls = m.cls ?? (classify ? classify(m) : PAINT.NONE), n = g.attributes.position.count;
+      const a = new Float32Array(n * 2), seed = ((i * 2654435761) >>> 0) / 4294967296;
+      for (let k = 0; k < n; k++) { a[k * 2] = cls; a[k * 2 + 1] = seed; }
+      g.setAttribute('skinC', new THREE.BufferAttribute(a, 2));
+    });
+    const g = mergeGeometries(this.geos)!; g.computeBoundingSphere(); return g;
+  }
+}
+
+/** Luminans linear warna hex sRGB. */
+function lum(hex: number) { _lc.setHex(hex, THREE.SRGBColorSpace); return 0.2126 * _lc.r + 0.7152 * _lc.g + 0.0722 * _lc.b; }
+const _lc = new THREE.Color();
+
+/** Bagian logam senjata (warna logam skin, bukan pola): laras / tabung / batang (memanjang di Z, penampang ≤ 0.13), detail kecil
+ *  (sekrup, tiang bidik: sisi terpanjang ≤ 0.09), keping tipis kecil (gigi rel, pin: tebal ≤ 0.045 & lebar ≤ 0.14). */
+export function isMetalBox(m: BoxMeta) {
+  const [a, b, c] = [...m.size].sort((x, y) => x - y);
+  if (c <= 0.09) return true;
+  if (b <= 0.13 && c >= 0.3 && c >= 2.5 * b && m.size[2] === c) return true;
+  return a <= 0.045 && b <= 0.14;
+}
+
+/** Klasifikasi cat skin satu model senjata: logam (isMetalBox), cat utama = warna yang luminansnya ≥ 60% warna dominan (luas terbesar
+ *  di antara bagian non-logam), sisanya cat kedua (bagian jauh lebih gelap: gagang, magazen hitam, receiver hitam di senapan kayu). */
+export function paintClassifier(builders: Builder[]): (m: BoxMeta) => number {
+  const area = new Map<number, number>();
+  for (const b of builders) for (const m of b.meta) {
+    if (isMetalBox(m)) continue;
+    const [w, h, d] = m.size;
+    area.set(m.color, (area.get(m.color) ?? 0) + 2 * (w * h + h * d + w * d));
+  }
+  let dom = 0x404040, best = -1;
+  for (const [c, a] of area) if (a > best) { best = a; dom = c; }
+  const dl = lum(dom);
+  return (m) => (isMetalBox(m) ? PAINT.METAL : lum(m.color) >= 0.6 * dl ? PAINT.MAIN : PAINT.SEC);
 }
 
 /** Bagian bergerak (viewmodel): pompa / bolt / slide / tutup pengumpan (M249, berengsel di pivot) / laras patah (S686, berengsel di
@@ -109,12 +168,14 @@ const merge = (gs: THREE.BufferGeometry[]) => { const g = mergeGeometries(gs)!; 
 export function finish(base: Builder, part: { b: Builder; kind: MovingPart['kind']; pivot: THREE.Vector3; travel: number } | null,
   o: { muzzle: THREE.Vector3; ejectPort: THREE.Vector3; opticMount: THREE.Vector3; leftHand: THREE.Vector3; pistol?: boolean; length: number;
     item?: ItemSpec }): WeaponModel {
-  const baseG = base.build();
-  const it = o.item ?? null, itemG = it ? it.b.build() : null, inGun = !!(it && it.inGun && itemG);
+  const it = o.item ?? null;
+  const cls = paintClassifier([base, ...(part ? [part.b] : []), ...(it ? [it.b] : [])]);
+  const baseG = base.build(cls);
+  const itemG = it ? it.b.build(cls) : null, inGun = !!(it && it.inGun && itemG);
   const vmGeometry = inGun ? merge([baseG, itemG!]) : baseG;
   let geometry = vmGeometry, geometryNoMag = baseG, mp: MovingPart | null = null;
   if (part) {
-    const pg = part.b.build();
+    const pg = part.b.build(cls);
     geometry = merge([vmGeometry, pg]);
     geometryNoMag = inGun ? merge([baseG, pg]) : geometry;
     const local = pg.clone(); local.translate(-part.pivot.x, -part.pivot.y, -part.pivot.z); local.computeBoundingSphere();
@@ -134,7 +195,7 @@ export function finish(base: Builder, part: { b: Builder; kind: MovingPart['kind
     const pos = local.getAttribute('position'), v = new THREE.Vector3();
     let reach = 0;
     for (let i = 0; i < pos.count; i++) reach = Math.max(reach, v.fromBufferAttribute(pos, i).dot(axis));
-    item = { geometry: local, pivot: it.pivot.clone(), axis, len: it.len, inGun, dropGeometry: it.drop ? toLocal(it.drop.build()) : local,
+    item = { geometry: local, pivot: it.pivot.clone(), axis, len: it.len, inGun, dropGeometry: it.drop ? toLocal(it.drop.build(cls)) : local,
       dropN: it.dropN ?? 1, dropStep: it.dropStep ? it.dropStep.clone() : new THREE.Vector3(),
       grip: it.grip ? it.grip.clone() : axis.clone().multiplyScalar(reach + 0.12).add(new THREE.Vector3(-0.04, 0, 0)) };
   }

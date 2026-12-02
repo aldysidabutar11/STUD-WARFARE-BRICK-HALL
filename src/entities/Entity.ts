@@ -18,6 +18,9 @@ import type { MeleeKind } from '../core/EventBus';
 import type { FlashExposure, NadeKind } from '../combat/Flash';
 import type { Slot } from '../combat/Slots';
 import type { MeleeReq } from '../combat/Melee';
+import { skinsFor, type EntitySkins, type WeaponSkinId } from '../combat/weaponSkins';
+import { skinMat } from '../combat/skinMaterial';
+import { ctx } from '../game/ctx';
 
 export interface Stats {
   kills: number; deaths: number; assists: number; score: number; shots: number; hits: number; hsHits: number; hsKills: number;
@@ -80,6 +83,13 @@ export class Entity {
   loadout: Loadout = { ...DEFAULT_LOADOUT };
   pendingLoadout: Loadout | null = null;
   bot: TacticalBot | null = null;
+  /** Skin senjata ACAK (bot, dummy) — false = skin tetap tiap senjata (manusia). Diisi sebelum applyLoadout pertama; online dari
+   *  NetStart (slot bot) → host & klien sepakat. Pemain yang AFK / terputus tetap manusia (skinnya tidak berubah). */
+  skinBot = false;
+  /** Senjata utama hasil pungutan (offline, WeaponDrops) membawa skin pemilik lamanya; dilepas saat loadout pilihan kembali. */
+  pickupSkin: { weapon: WeaponId; skin: WeaponSkinId } | null = null;
+  /** Skin benda-benda yang dibawa (combat/weaponSkins): utama, pistol, jarak dekat, K-400, flashbang. */
+  skins: EntitySkins = skinsFor(DEFAULT_LOADOUT, false, 0, 0);
   /** ADS yang diinginkan pemilik input (tahan/toggle sudah di-resolve) — PlayerActions. */
   adsWanted = false;
   /** Sisa perintah (tick) sesudah klik kiri yang masih menahan sprint (FIRE_PEND_TICKS) — pemain lokal & remote di host, dihitung per
@@ -118,14 +128,18 @@ export class Entity {
     this.char.setVisible(false);
   }
 
-  /** Loadout (senjata utama + pistol) ke sistem senjata & model dunia di tangan karakter. */
+  /** Loadout (senjata utama + pistol) ke sistem senjata & model dunia di tangan karakter; skin benda (tetap / acak bot dari seed
+   *  match ctx.net.seed + id) ke material senjata dunia, pisau & benda lempar. */
   applyLoadout(l: Loadout) {
     this.loadout = { ...l };
+    if (this.pickupSkin && this.pickupSkin.weapon !== l.weapon) this.pickupSkin = null;
+    const sk = this.skins = skinsFor(l, this.skinBot, ctx.net.seed, this.id, this.pickupSkin);
     this.weapon.setLoadout(l.weapon, l.scope);
     this.weapon.setPistol(l.pistol, l.pscope);
     this.weapon.melee = l.melee; this.char.setMelee(l.melee);
     this.worldOptic = Entity.dress(this.worldGun, this.worldOptic, l.weapon, l.scope);
     this.pistolOptic = Entity.dress(this.worldPistol, this.pistolOptic, l.pistol, l.pscope);
+    this.char.setWeaponSkins(skinMat(sk.primary), skinMat(sk.pistol), skinMat(sk.melee), skinMat(sk.frag), skinMat(sk.flash));
   }
 
   /** Pasang geometri senjata + optik (lama dilepas) pada mesh dunia; mengembalikan mesh optik baru. */

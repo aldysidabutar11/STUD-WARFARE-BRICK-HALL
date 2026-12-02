@@ -115,7 +115,7 @@ export class Engine {
    *  jejak pisau, ...) — sebelum match. Tanpa ini program shader dibuat saat efek pertama kali muncul → satu frame macet
    *  ±40 ms (terukur: lemparan granat pertama). extra = material yang meshnya baru dibuat belakangan (balok tubuh mati).
    *  Panggil SETELAH lampu, kabut, dan peta lingkungan final (kunci program bergantung pada keadaan scene). */
-  warmup(extra: Iterable<THREE.Material> = []) {
+  warmup(extra: Iterable<THREE.Material> = [], vmExtra: Iterable<THREE.Material> = []) {
     if (this.contextLost) return;
     const r = this.renderer, prev = r.getRenderTarget();
     // pasca-proses merender ke target HDR (tanpa tone mapping, ruang warna linear) → kompilasi untuk target yang sama
@@ -126,7 +126,12 @@ export class Engine {
     this.scene.add(tmp);
     r.compile(this.scene, this.camera);
     this.scene.remove(tmp);
+    // viewmodel: + material yang meshnya belum ada di scene viewmodel (mis. skin senjata — satu program untuk semua skin)
+    const vmTmp = new THREE.Group();
+    for (const m of vmExtra) vmTmp.add(new THREE.Mesh(WARM_GEO, m));
+    this.vmScene.add(vmTmp);
     r.compile(this.vmScene, this.vmCamera);
+    this.vmScene.remove(vmTmp);
     r.setRenderTarget(prev);
     // gambar pemanasan (varian bayangan & gambar pertama) di awal frame render berikutnya — lihat warmDraw
     if (this.warmPending) for (const m of mats) this.warmPending.add(m); else this.warmPending = mats;

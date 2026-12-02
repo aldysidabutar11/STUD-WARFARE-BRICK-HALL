@@ -8,6 +8,8 @@ import type { ScopeId, WeaponId } from '../config/weaponsData';
 import { BlockyCharacter, type AnimState, type Team } from '../entities/BlockyCharacter';
 import type { Variant } from '../entities/CharacterArt';
 import { WEAPON_MATERIAL, createOpticMesh, weaponModel } from '../combat/WeaponModels';
+import { SkinMaterials } from '../combat/skinMaterial';
+import type { WeaponSkinId } from '../combat/weaponSkins';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { opaqueSort } from '../core/renderSort';
 
@@ -40,6 +42,8 @@ export class CharPreview {
   /** Material senjata khusus pratinjau dengan pantulan studio sendiri. Dulu lewat scene.environment — three r186 ikut
    *  menerapkannya ke material Lambert karakter (warna × cahaya ruang studio) → kulit & kain tampak pucat/putih. */
   private readonly gunMat = WEAPON_MATERIAL.clone();
+  /** Material skin senjata pratinjau (turunan gunMat → pantulan studio yang sama). */
+  private readonly skins = new SkinMaterials(this.gunMat);
 
   constructor() {
     this.el.className = 'char-preview';
@@ -66,8 +70,8 @@ export class CharPreview {
     c.addEventListener('dblclick', () => { this.zoom = this.zoom > 0.5 ? 0 : 1; this.idleAt = performance.now(); });
   }
 
-  /** Karakter yang ditampilkan: tim (pakaian), varian (pria/wanita), senjata + optik di tangan. */
-  set(team: Team, variant: Variant, weapon: WeaponId, scope: ScopeId) {
+  /** Karakter yang ditampilkan: tim (pakaian), varian (pria/wanita), senjata + optik + skin di tangan. */
+  set(team: Team, variant: Variant, weapon: WeaponId, scope: ScopeId, skin: WeaponSkinId | null = null) {
     let rig = this.rigs.get(team);
     if (!rig) {
       const char = new BlockyCharacter(-1, team, false, variant);
@@ -78,6 +82,7 @@ export class CharPreview {
       this.rigs.set(team, rig);
     }
     rig.char.setVariant(variant);
+    rig.gun.material = this.skins.get(skin);
     const gk = weapon + '|' + scope;
     if (gk !== rig.gunKey) {
       rig.gunKey = gk;
@@ -119,6 +124,7 @@ export class CharPreview {
       // pantulan lingkungan studio HANYA untuk material senjata PBR (logam tanpa lingkungan tampak hitam); bukan scene.environment
       const pm = new THREE.PMREMGenerator(r);
       this.gunMat.envMap = pm.fromScene(new RoomEnvironment(), 0.04).texture; this.gunMat.needsUpdate = true;
+      this.skins.forEach(m => { m.envMap = this.gunMat.envMap; m.needsUpdate = true; });   // dibuat sebelum renderer ada
       pm.dispose();
       this.renderer = r;
       return true;

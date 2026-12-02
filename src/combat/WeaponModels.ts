@@ -7,7 +7,7 @@ import type { ArId, ScopeId, WeaponId } from '../config/weaponsData';
 import type { MeleeId } from '../config/weaponsExtra';
 import { SCOPES } from '../config/weaponsData';
 import { XCFG } from '../config/extraConfig';
-import { BORE_Y, Builder, IRON_Y, VM_SCALE, finish, magAxis, type WeaponModel } from './modelKit';
+import { BORE_Y, Builder, IRON_Y, NO_EDGE, PAINT, VM_SCALE, finish, magAxis, type WeaponModel } from './modelKit';
 import { X_MODELS } from './weaponModelsX';
 import { RELOAD_OF } from './reloadAnim';
 
@@ -172,6 +172,17 @@ export const OPTIC_GLASS_MATERIAL = new THREE.MeshBasicMaterial({ color: 0xbfe4f
 export const VM_WEAPON_MATERIAL = WEAPON_MATERIAL.clone();
 export const VM_OPTIC_GLASS_MATERIAL = OPTIC_GLASS_MATERIAL.clone();
 
+/** Geometri pengganti mesh senjata yang belum / tidak punya bentuk (anak reload & bagian bergerak, salinan magazen jatuh viewmodel,
+ *  senjata ghost killcam sebelum dipasang): satu segitiga ber-posisi & ber-normal. renderer.compile (Engine.warmup) menelusuri SEMUA
+ *  objek termasuk yang tersembunyi — geometri KOSONG (tanpa posisi & normal) = varian program shader sendiri yang tak pernah dipakai
+ *  menggambar (skin senjata: 2 program baru ±0.55 s saat match pertama mulai). Ber-normal → kunci program = geometri senjata asli. */
+export const PLACEHOLDER_GEO = (() => {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(9), 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0], 3));
+  return g;
+})();
+
 /** Mesh optik siap pasang: badan (WEAPON_MATERIAL) + anak kaca bening. null untuk iron sight. vm = untuk scene viewmodel. */
 export function createOpticMesh(id: ScopeId, vm = false): THREE.Mesh | null {
   const m = opticModel(id);
@@ -192,13 +203,22 @@ let knifeGeo: THREE.BufferGeometry | null = null, nadeGeo: THREE.BufferGeometry 
 // punggung bergerigi, pelindung silang, gagang karet beralur jari, pommel. Semua geometri non-indexed + vertex color (1 draw call).
 const _kc = new THREE.Color();
 /** Beri warna per verteks (fungsi posisi & normal), buang uv. */
-function tint(g: THREE.BufferGeometry, fn: (x: number, y: number, z: number, nx: number, ny: number, nz: number) => number) {
+type VFn = (x: number, y: number, z: number, nx: number, ny: number, nz: number) => number;
+/** Warna per verteks + atribut skin senjata (combat/skinMaterial): kelas cat per verteks (PAINT; angka tetap atau fungsi), tanpa efek
+ *  tepi (geometri non-balok). */
+function tint(g: THREE.BufferGeometry, fn: VFn, cls: number | VFn = PAINT.NONE) {
   const p = g.attributes.position, n = g.attributes.normal, col = new Float32Array(p.count * 3);
+  const face = new Float32Array(p.count * 4), sc = new Float32Array(p.count * 2), seed = Math.random();
   for (let i = 0; i < p.count; i++) {
-    _kc.setHex(fn(p.getX(i), p.getY(i), p.getZ(i), n.getX(i), n.getY(i), n.getZ(i)), THREE.SRGBColorSpace);
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i), nx = n.getX(i), ny = n.getY(i), nz = n.getZ(i);
+    _kc.setHex(fn(x, y, z, nx, ny, nz), THREE.SRGBColorSpace);
     col[i * 3] = _kc.r; col[i * 3 + 1] = _kc.g; col[i * 3 + 2] = _kc.b;
+    face[i * 4] = NO_EDGE; face[i * 4 + 1] = NO_EDGE; face[i * 4 + 2] = 2 * NO_EDGE; face[i * 4 + 3] = 2 * NO_EDGE;
+    sc[i * 2] = typeof cls === 'number' ? cls : cls(x, y, z, nx, ny, nz); sc[i * 2 + 1] = seed;
   }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.setAttribute('skinF', new THREE.BufferAttribute(face, 4));
+  g.setAttribute('skinC', new THREE.BufferAttribute(sc, 2));
   if (g.attributes.uv) g.deleteAttribute('uv');
   return g;
 }
@@ -211,12 +231,14 @@ function extrude(shape: THREE.Shape, depth: number, bevel: number, z0: number, d
   return g;
 }
 /** Balok non-indexed berwarna (opsional diputar pada sumbu X di sekitar pusatnya). */
-function boxNI(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, color: number, rotX = 0) {
+function boxNI(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, color: number, rotX = 0, cls: number = PAINT.NONE) {
   const g = new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0).toNonIndexed();
   if (rotX) g.rotateX(rotX);
   g.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
-  return tint(g, () => color);
+  return tint(g, () => color, cls);
 }
+/** Bilah: muka datar = cat utama skin, bevel tajam (sisi bawah) tetap baja berkilat. */
+const bladeCls = (edgeY: number): VFn => (_x, y, _z, nx) => (Math.abs(nx) > 0.9 || y > edgeY ? PAINT.MAIN : PAINT.METAL);
 
 /** Pisau komando realistis: akar (0,0,0) = tengah genggaman, bilah ke −Z, sisi tajam ke −Y. Panjang total ±1.25 unit model. */
 export function knifeModel(): THREE.BufferGeometry {
@@ -233,15 +255,16 @@ export function knifeModel(): THREE.BufferGeometry {
   b.lineTo(0, 0.088);
   b.closePath();
   geos.push(tint(extrude(b, 0.026, 0.013, Z0, -1), (_x, y, _z, nx) =>
-    Math.abs(nx) > 0.9 ? 0xa8b0b9 : y < -0.06 ? 0xf2f5f8 : 0xd4dae1));          // muka satin, bevel tajam berkilat
-  for (const sx of [-1, 1]) geos.push(boxNI(sx > 0 ? 0.0262 : -0.029, 0.022, Z0 - 0.46, sx > 0 ? 0.029 : -0.0262, 0.047, Z0 - 0.07, 0x6a727c)); // alur bilah
+    Math.abs(nx) > 0.9 ? 0xa8b0b9 : y < -0.06 ? 0xf2f5f8 : 0xd4dae1, bladeCls(-0.06)));   // muka satin, bevel tajam berkilat
+  for (const sx of [-1, 1]) geos.push(boxNI(sx > 0 ? 0.0262 : -0.029, 0.022, Z0 - 0.46, sx > 0 ? 0.029 : -0.0262, 0.047, Z0 - 0.07, 0x6a727c,
+    0, PAINT.SEC));                                                              // alur bilah
   for (let i = 0; i < 6; i++) {                                                  // punggung bergerigi (sawback)
     const zc = Z0 - 0.07 - i * 0.042;
-    geos.push(boxNI(-0.016, 0.09, zc - 0.018, 0.016, 0.118, zc + 0.018, 0x8b939d, 0.6));
+    geos.push(boxNI(-0.016, 0.09, zc - 0.018, 0.016, 0.118, zc + 0.018, 0x8b939d, 0.6, PAINT.METAL));
   }
   // pelindung silang + ujung bawah
-  geos.push(boxNI(-0.048, -0.15, Z0, 0.048, 0.14, Z0 + 0.035, 0x2c2f33));
-  geos.push(boxNI(-0.04, -0.175, Z0 - 0.012, 0.04, -0.14, Z0 + 0.03, 0x2c2f33));
+  geos.push(boxNI(-0.048, -0.15, Z0, 0.048, 0.14, Z0 + 0.035, 0x2c2f33, 0, PAINT.METAL));
+  geos.push(boxNI(-0.04, -0.175, Z0 - 0.012, 0.04, -0.14, Z0 + 0.03, 0x2c2f33, 0, PAINT.METAL));
   // gagang: alur jari di bawah, menggembung di telapak, melebar ke pommel
   const h = new THREE.Shape();
   h.moveTo(0, -0.07);
@@ -254,9 +277,9 @@ export function knifeModel(): THREE.BufferGeometry {
   h.closePath();
   const HZ = Z0 + 0.035;
   geos.push(tint(extrude(h, 0.064, 0.017, HZ, 1), (_x, y, z) =>
-    Math.floor((z - HZ) / 0.05) % 2 === 0 ? (y > 0.05 ? 0x2b2e31 : 0x222427) : (y > 0.05 ? 0x25282b : 0x1c1e20)));   // karet bertekstur
-  geos.push(boxNI(-0.05, -0.088, HZ + 0.35, 0.05, 0.082, HZ + 0.405, 0x59606a));   // pommel baja
-  geos.push(boxNI(-0.03, -0.03, HZ + 0.405, 0.03, 0.03, HZ + 0.43, 0x3d4248));
+    Math.floor((z - HZ) / 0.05) % 2 === 0 ? (y > 0.05 ? 0x2b2e31 : 0x222427) : (y > 0.05 ? 0x25282b : 0x1c1e20), PAINT.SEC));   // karet bertekstur
+  geos.push(boxNI(-0.05, -0.088, HZ + 0.35, 0.05, 0.082, HZ + 0.405, 0x59606a, 0, PAINT.METAL));   // pommel baja
+  geos.push(boxNI(-0.03, -0.03, HZ + 0.405, 0.03, 0.03, HZ + 0.43, 0x3d4248, 0, PAINT.METAL));
   knifeGeo = mergeGeometries(geos)!;
   knifeGeo.computeBoundingSphere();
   return knifeGeo;
@@ -300,16 +323,17 @@ function karambitGeo() {
   s.quadraticCurveTo(0.14, -0.03, 0, -0.045);
   s.closePath();
   geos.push(tint(extrude(s, 0.022, 0.01, Z0, -1), (_x, y, z, nx) =>
-    Math.abs(nx) > 0.9 ? 0x4c535b : (y < -0.02 && z < Z0 - 0.12 ? 0xe9edf1 : 0x6d757e)));   // bilah hitam, sisi tajam berkilat
-  geos.push(boxNI(-0.04, -0.07, Z0, 0.04, 0.08, Z0 + 0.03, 0x2b2e31));             // pelindung
+    Math.abs(nx) > 0.9 ? 0x4c535b : (y < -0.02 && z < Z0 - 0.12 ? 0xe9edf1 : 0x6d757e),
+    (_x, y, z, nx) => (Math.abs(nx) > 0.9 || !(y < -0.02 && z < Z0 - 0.12) ? PAINT.MAIN : PAINT.METAL)));   // bilah hitam, sisi tajam berkilat
+  geos.push(boxNI(-0.04, -0.07, Z0, 0.04, 0.08, Z0 + 0.03, 0x2b2e31, 0, PAINT.METAL));   // pelindung
   const h = new THREE.Shape();
   h.moveTo(0, -0.06); h.quadraticCurveTo(0.12, -0.08, 0.24, -0.04); h.lineTo(0.26, 0.05);
   h.quadraticCurveTo(0.13, 0.07, 0, 0.055); h.closePath();
   const HZ = Z0 + 0.03;
-  geos.push(tint(extrude(h, 0.056, 0.014, HZ, 1), (_x, _y, z) => (Math.floor((z - HZ) / 0.04) % 2 === 0 ? 0x4a5236 : 0x3e452d)));
+  geos.push(tint(extrude(h, 0.056, 0.014, HZ, 1), (_x, _y, z) => (Math.floor((z - HZ) / 0.04) % 2 === 0 ? 0x4a5236 : 0x3e452d), PAINT.SEC));
   const ring = new THREE.TorusGeometry(0.07, 0.02, 6, 14).toNonIndexed();
   ring.rotateY(Math.PI / 2); ring.translate(0, 0.0, HZ + 0.33);
-  geos.push(tint(ring, () => 0x2f3236));
+  geos.push(tint(ring, () => 0x2f3236, PAINT.METAL));
   return mergeGeometries(geos)!;
 }
 
@@ -326,22 +350,23 @@ function kukriGeo() {
   s.lineTo(0, -0.075);
   s.closePath();
   geos.push(tint(extrude(s, 0.03, 0.012, Z0, -1), (_x, y, z, nx) =>
-    Math.abs(nx) > 0.9 ? 0x9aa2ab : (y < -0.1 && z < Z0 - 0.3 ? 0xf0f3f6 : 0xc3c9d0)));
-  geos.push(boxNI(-0.045, -0.1, Z0, 0.045, 0.1, Z0 + 0.05, 0xb58a3c));            // bolster kuningan
+    Math.abs(nx) > 0.9 ? 0x9aa2ab : (y < -0.1 && z < Z0 - 0.3 ? 0xf0f3f6 : 0xc3c9d0),
+    (_x, y, z, nx) => (Math.abs(nx) > 0.9 || !(y < -0.1 && z < Z0 - 0.3) ? PAINT.MAIN : PAINT.METAL)));
+  geos.push(boxNI(-0.045, -0.1, Z0, 0.045, 0.1, Z0 + 0.05, 0xb58a3c, 0, PAINT.METAL));            // bolster kuningan
   const h = new THREE.Shape();
   h.moveTo(0, -0.07); h.quadraticCurveTo(0.16, -0.06, 0.3, -0.085); h.lineTo(0.36, -0.1); h.lineTo(0.36, 0.08);
   h.quadraticCurveTo(0.18, 0.06, 0, 0.065); h.closePath();
   const HZ = Z0 + 0.05;
-  geos.push(tint(extrude(h, 0.06, 0.016, HZ, 1), (_x, _y, z) => (Math.floor((z - HZ) / 0.06) % 2 === 0 ? 0x5a3a22 : 0x4c311c)));
-  geos.push(boxNI(-0.05, -0.11, HZ + 0.36, 0.05, 0.09, HZ + 0.4, 0xb58a3c));        // tutup pommel
+  geos.push(tint(extrude(h, 0.06, 0.016, HZ, 1), (_x, _y, z) => (Math.floor((z - HZ) / 0.06) % 2 === 0 ? 0x5a3a22 : 0x4c311c), PAINT.SEC));
+  geos.push(boxNI(-0.05, -0.11, HZ + 0.36, 0.05, 0.09, HZ + 0.4, 0xb58a3c, 0, PAINT.METAL));        // tutup pommel
   return mergeGeometries(geos)!;
 }
 
 /** Tomahawk: gagang G10 panjang, kepala kapak di ujung (mata melengkung ke depan-bawah), paku di punggung. */
 function tomahawkGeo() {
   const geos: THREE.BufferGeometry[] = [];
-  geos.push(boxNI(-0.035, -0.05, -0.86, 0.035, 0.05, 0.3, 0x2c2f33));            // gagang
-  for (let z = -0.2; z < 0.25; z += 0.09) geos.push(boxNI(-0.038, -0.053, z, 0.038, 0.053, z + 0.04, 0x1d1f22));   // lilitan cengkeram
+  geos.push(boxNI(-0.035, -0.05, -0.86, 0.035, 0.05, 0.3, 0x2c2f33, 0, PAINT.SEC));            // gagang
+  for (let z = -0.2; z < 0.25; z += 0.09) geos.push(boxNI(-0.038, -0.053, z, 0.038, 0.053, z + 0.04, 0x1d1f22, 0, PAINT.METAL));   // lilitan cengkeram
   const s = new THREE.Shape();                                                   // kepala (u = maju, v = atas)
   s.moveTo(0.66, 0.06); s.lineTo(0.92, 0.06);
   s.lineTo(0.95, -0.08);
@@ -351,10 +376,11 @@ function tomahawkGeo() {
   s.lineTo(0.66, -0.05);
   s.closePath();
   geos.push(tint(extrude(s, 0.03, 0.01, 0, -1), (_x, y, z, nx) =>
-    Math.abs(nx) > 0.9 ? 0x5b6168 : (z < -0.93 && y < 0 ? 0xeef1f4 : 0x7d858e)));
+    Math.abs(nx) > 0.9 ? 0x5b6168 : (z < -0.93 && y < 0 ? 0xeef1f4 : 0x7d858e),
+    (_x, y, z, nx) => (Math.abs(nx) > 0.9 || !(z < -0.93 && y < 0) ? PAINT.MAIN : PAINT.METAL)));
   const sp = new THREE.Shape();                                                  // paku punggung
   sp.moveTo(0.7, 0.06); sp.lineTo(0.84, 0.06); sp.lineTo(0.76, 0.22); sp.closePath();
-  geos.push(tint(extrude(sp, 0.026, 0.006, 0, -1), () => 0x5b6168));
+  geos.push(tint(extrude(sp, 0.026, 0.006, 0, -1), () => 0x5b6168, PAINT.MAIN));
   return mergeGeometries(geos)!;
 }
 
@@ -366,17 +392,18 @@ export function flashbangModel(): THREE.BufferGeometry {
   if (flashGeo) return flashGeo;
   const b = new Builder();
   const body = 0xa9b0b9, hole = 0x1d1f22, band = 0xe9e3d1, dark = 0x2a2c30;
-  b.box(-0.17, -0.3, -0.17, 0.17, 0.3, 0.17, body);
-  b.box(-0.178, 0.13, -0.178, 0.178, 0.21, 0.178, band);              // pita atas
+  const { MAIN, SEC, METAL } = PAINT;
+  b.box(-0.17, -0.3, -0.17, 0.17, 0.3, 0.17, body, 0, undefined, MAIN);
+  b.box(-0.178, 0.13, -0.178, 0.178, 0.21, 0.178, band, 0, undefined, SEC);              // pita atas
   for (const y of [-0.2, -0.04]) {                                     // lubang di 4 sisi
-    b.box(-0.06, y, 0.165, 0.06, y + 0.1, 0.182, hole);
-    b.box(-0.06, y, -0.182, 0.06, y + 0.1, -0.165, hole);
-    b.box(0.165, y, -0.06, 0.182, y + 0.1, 0.06, hole);
-    b.box(-0.182, y, -0.06, -0.165, y + 0.1, 0.06, hole);
+    b.box(-0.06, y, 0.165, 0.06, y + 0.1, 0.182, hole, 0, undefined, METAL);
+    b.box(-0.06, y, -0.182, 0.06, y + 0.1, -0.165, hole, 0, undefined, METAL);
+    b.box(0.165, y, -0.06, 0.182, y + 0.1, 0.06, hole, 0, undefined, METAL);
+    b.box(-0.182, y, -0.06, -0.165, y + 0.1, 0.06, hole, 0, undefined, METAL);
   }
-  b.box(-0.1, 0.3, -0.1, 0.1, 0.43, 0.1, dark);                        // sumbu
-  b.box(0.14, -0.04, -0.03, 0.22, 0.37, 0.03, dark);                   // tuas
-  b.box(-0.19, 0.35, -0.02, -0.1, 0.41, 0.02, 0x9aa0a8);               // ring pin
+  b.box(-0.1, 0.3, -0.1, 0.1, 0.43, 0.1, dark, 0, undefined, METAL);                        // sumbu
+  b.box(0.14, -0.04, -0.03, 0.22, 0.37, 0.03, dark, 0, undefined, METAL);                   // tuas
+  b.box(-0.19, 0.35, -0.02, -0.1, 0.41, 0.02, 0x9aa0a8, 0, undefined, METAL);               // ring pin
   flashGeo = b.build();
   return flashGeo;
 }
@@ -385,10 +412,10 @@ export function grenadeModel(): THREE.BufferGeometry {
   if (nadeGeo) return nadeGeo;
   const b = new Builder();
   const olive = 0x4f5d2f, dark = 0x222222;
-  b.box(-0.21, -0.25, -0.21, 0.21, 0.25, 0.21, olive);
-  b.box(-0.11, 0.25, -0.11, 0.11, 0.39, 0.11, dark);             // tutup sumbu
-  b.box(0.18, -0.06, -0.03, 0.26, 0.3, 0.03, dark);              // tuas
-  b.box(-0.2, 0.31, -0.02, -0.11, 0.37, 0.02, 0x9aa0a8);         // ring pin
+  b.box(-0.21, -0.25, -0.21, 0.21, 0.25, 0.21, olive, 0, undefined, PAINT.MAIN);
+  b.box(-0.11, 0.25, -0.11, 0.11, 0.39, 0.11, dark, 0, undefined, PAINT.METAL);             // tutup sumbu
+  b.box(0.18, -0.06, -0.03, 0.26, 0.3, 0.03, dark, 0, undefined, PAINT.METAL);              // tuas
+  b.box(-0.2, 0.31, -0.02, -0.11, 0.37, 0.02, 0x9aa0a8, 0, undefined, PAINT.METAL);         // ring pin
   nadeGeo = b.build();
   return nadeGeo;
 }

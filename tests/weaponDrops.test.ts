@@ -12,6 +12,8 @@ import { WeaponSystem, type TriggerInput } from '../src/combat/WeaponSystem';
 import { DEFAULT_LOADOUT, type Loadout } from '../src/combat/Loadout';
 import { XCFG } from '../src/config/extraConfig';
 import { bus } from '../src/core/EventBus';
+import { FIXED_WSKIN, botWeaponSkin, skinsFor, type WeaponSkinId } from '../src/combat/weaponSkins';
+import { skinMat } from '../src/combat/skinMaterial';
 import type { WeaponId } from '../src/config/weaponsData';
 import type { Entity } from '../src/entities/Entity';
 import type { Team } from '../src/entities/BlockyCharacter';
@@ -20,23 +22,32 @@ const DT = 1 / 60;
 const trig = (o: Partial<TriggerInput> = {}): TriggerInput =>
   ({ pressed: false, held: false, reload: false, modeSwitch: false, ads: false, sprinting: false, ...o });
 
-/** Entitas tiruan secukupnya untuk WeaponDrops (applyLoadout = Entity.applyLoadout tanpa model dunia). */
-function fakeEnt(id: number, team: Team, weapon: WeaponId = 'm416'): Entity {
+/** Seed match tiruan (skin acak bot). */
+const SEED = 777;
+/** Entitas tiruan secukupnya untuk WeaponDrops (applyLoadout = Entity.applyLoadout tanpa model dunia, termasuk aturan skin). */
+function fakeEnt(id: number, team: Team, weapon: WeaponId = 'm416', skinBot = false): Entity {
   const w = new WeaponSystem(id);
   const e = {
     id, team, yaw: 0, pitch: 0, pos: new THREE.Vector3(0, 0, 0), weapon: w,
     loadout: { ...DEFAULT_LOADOUT, weapon } as Loadout, pendingLoadout: null as Loadout | null, meleeT: -1, meleeCd: 0,
     ctrl: { vel: new THREE.Vector3(), eyeHeight: 4.4 },
+    skinBot, pickupSkin: null as { weapon: WeaponId; skin: WeaponSkinId } | null, skins: skinsFor(DEFAULT_LOADOUT, skinBot, SEED, id),
     eye(out: THREE.Vector3) { return out.set(this.pos.x, this.pos.y + 4.4, this.pos.z); },
-    applyLoadout(l: Loadout) { this.loadout = { ...l }; w.setLoadout(l.weapon, l.scope); w.setPistol(l.pistol, l.pscope); w.melee = l.melee; },
+    applyLoadout(l: Loadout) {
+      this.loadout = { ...l };
+      if (this.pickupSkin && this.pickupSkin.weapon !== l.weapon) this.pickupSkin = null;
+      this.skins = skinsFor(l, this.skinBot, SEED, id, this.pickupSkin);
+      w.setLoadout(l.weapon, l.scope); w.setPistol(l.pistol, l.pscope); w.melee = l.melee;
+    },
   };
   e.applyLoadout(e.loadout);
   w.refill();
   return e as unknown as Entity;
 }
-/** Respawn: loadout pilihan (pendingLoadout bila ada) + amunisi penuh, senjata utama di tangan. */
+/** Respawn: loadout pilihan (pendingLoadout bila ada → skin pungutan dilepas, = SpawnSystem) + amunisi penuh, senjata utama di tangan. */
 function respawn(e: Entity, weapon?: WeaponId) {
   const l = e.pendingLoadout ?? e.loadout;
+  if (e.pendingLoadout) e.pickupSkin = null;
   e.pendingLoadout = null;
   e.applyLoadout({ ...l, ...(weapon ? { weapon } : {}) });
   e.weapon.refill();
@@ -97,6 +108,32 @@ describe('ambil / tukar senjata yang dibuang', () => {
     const r = fakeEnt(7, 'red');
     expect(drops.pickup(r, drops.list[0])).toBe(false);
     expect(drops.pickup(b, d)).toBe(false);
+    drops.clear();
+  });
+
+  it('skin ikut senjata: dibuang membawa skin pemiliknya, dipungut rekan → skin itu, respawn → skin tetap sendiri lagi', () => {
+    const drops = new WeaponDrops(new THREE.Scene(), false);
+    const bot = fakeEnt(21, 'blue', 'm416', true), p = fakeEnt(22, 'blue', 'm416');
+    bot.applyLoadout(bot.loadout);
+    // id bot dipilih agar skin acaknya beda dari skin tetap M416 (deterministik: seed + id + benda)
+    expect(bot.skins.primary).toBe(botWeaponSkin(SEED, 21, 'm416'));
+    expect(bot.skins.primary).not.toBe(FIXED_WSKIN.m416);
+    bot.pos.set(30, 1000, 0); p.pos.set(30, 1000, 1);
+    drops.drop(bot);
+    const d = drops.list[0];
+    expect(d.skin).toBe(bot.skins.primary);
+    expect(d.mesh.material).toBe(skinMat(d.skin));
+    respawn(p, 'm416');
+    expect(p.skins.primary).toBe(FIXED_WSKIN.m416);
+    expect(drops.pickup(p, d)).toBe(true);                // M416 sendiri (skin tetap) tergeletak, M416 bot di tangan
+    expect(p.skins.primary).toBe(d.skin);
+    expect(drops.list[0].skin).toBe(FIXED_WSKIN.m416);
+    // pistol / pisau / benda lempar tetap skin pemain
+    expect([p.skins.pistol, p.skins.melee, p.skins.frag, p.skins.flash])
+      .toEqual([FIXED_WSKIN[p.loadout.pistol], FIXED_WSKIN[p.loadout.melee], FIXED_WSKIN.frag, FIXED_WSKIN.flash]);
+    respawn(p);                                            // loadout pilihan kembali (jenis senjata sama!) → skin tetap sendiri
+    expect(p.skins.primary).toBe(FIXED_WSKIN.m416);
+    expect(p.pickupSkin).toBe(null);
     drops.clear();
   });
 

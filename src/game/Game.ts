@@ -33,6 +33,7 @@ import { botVariant, characterArt, type Variant } from '../entities/CharacterArt
 import { isSkin } from '../entities/variants';
 import { vennyTemplate } from '../entities/venny/rig';
 import { BlockyCharacter, type Team } from '../entities/BlockyCharacter';
+import { paintNextSkin, skinClock, skinWarmMaterials } from '../combat/skinMaterial';
 import { ScopeSystem } from '../combat/ScopeSystem';
 import { fireOne } from '../combat/Ballistics';
 import { GrenadeManager, fuseOf, type GrenadeInput } from '../combat/GrenadeK400';
@@ -518,18 +519,30 @@ export class Game {
     document.getElementById('loading')!.classList.add('hidden');
     this.menus.showMain();
     this.loop.start();
-    // siapkan atlas karakter (±40 ms/varian) saat menu idle → tanpa jeda saat klik Mulai
-    const warm: [Team, Variant][] = [['blue', 'm'], ['red', 'm'], ['blue', 'f'], ['red', 'f'], ['blue', 'v'], ['red', 'v']];
-    // karakter operator pilihan pemain (atlas dibuat sekali, ±50 ms) — karakter operator lain dibuat saat pertama dipakai
-    if (isSkin(this.settings.charVariant)) warm.push(['blue', this.settings.charVariant], ['red', this.settings.charVariant]);
-    // tiap item sinkron (atlas ±40 ms, templat Venny ±350 ms) → ditunda selama match: dulu match yang dimulai ±2 s setelah boot
-    // (autostart / pemain cepat) mendapat 2 frame beku 344–389 ms di detik pertamanya. Karakter yang dibutuhkan match dibangun saat
-    // entitasnya dibuat (layar muat); sisanya disiapkan lagi begitu kembali ke menu.
+    // siapkan saat menu idle → tanpa jeda saat klik Mulai. Urutan = pasti dibutuhkan match berikutnya dulu: atlas karakter bot
+    // (±40 ms/varian; bot selalu ada) → karakter pilihan pemain (operator ±50 ms, templat Venny ±350 ms) → pola skin senjata
+    // (combat/skinMaterial; semua benda semua entitas berskin, ±3–40 ms per skin, beberapa per tick sampai ±12 ms; sisa yang belum
+    // dilukis dikerjakan sinkron saat tekstur skin pertama dibutuhkan = di dalam play() / pratinjau Loadout — dulu antrean menunggu
+    // 2 templat Venny dulu → match yang dimulai ±2.5 s setelah boot membeku ±0.4 s saat klik Mulai) → templat Venny sisanya
+    // (hanya bila teman online / pratinjau memilih Venny). Karakter operator lain dibuat saat pertama dipakai.
+    // Tiap item sinkron → ditunda selama match: dulu match yang dimulai ±2 s setelah boot (autostart / pemain cepat) mendapat 2 frame
+    // beku 344–389 ms di detik pertamanya. Karakter yang dibutuhkan match dibangun saat entitasnya dibuat (layar muat); sisanya
+    // disiapkan lagi begitu kembali ke menu.
+    const cv = this.settings.charVariant;
+    const warm: [Team, Variant][] = [['blue', 'm'], ['red', 'm'], ['blue', 'f'], ['red', 'f']];
+    if (cv === 'v' || isSkin(cv)) warm.push(['blue', cv], ['red', cv]);
+    const late: Team[] = cv === 'v' ? [] : ['blue', 'red'];
     const warmNext = () => {
       if (this.inMatch) { setTimeout(warmNext, 1000); return; }
-      const w = warm.shift(); if (!w) return;
-      if (w[1] === 'v') vennyTemplate(w[0]); else characterArt(w[0], w[1]);
-      setTimeout(warmNext, 120);
+      const w = warm.shift();
+      if (w) { if (w[1] === 'v') vennyTemplate(w[0]); else characterArt(w[0], w[1]); setTimeout(warmNext, 50); return; }
+      if (paintNextSkin()) {
+        const t0 = performance.now();
+        while (performance.now() - t0 < 12 && paintNextSkin()) { /* skin ringan berikutnya di tick yang sama */ }
+        setTimeout(warmNext, 16); return;
+      }
+      const v = late.shift();
+      if (v) { vennyTemplate(v); setTimeout(warmNext, 120); }
     };
     setTimeout(warmNext, 400);
     // ?autostart=1|tdm|elim|practice untuk uji otomatis (tanpa pointer lock) — hanya dev server / ?debug=1 (core/debugGate)
@@ -647,6 +660,7 @@ export class Game {
       for (const d of net.ents) {
         const me = !!d.pid && d.pid === this.roomMe;
         const e = new Entity(d.id, d.name, d.team, me, shadows, d.variant);
+        e.skinBot = !!d.bot;
         e.applyLoadout(loadoutOf(d));
         if (me) { e.char.setLayer(1); ctx.player = e; }
         else if (ctx.net.role === 'client') e.puppet = true;
@@ -655,7 +669,7 @@ export class Game {
         this.addEntity(e);
       }
       const p = ctx.player;
-      if (p) { ctx.viewmodel.setOutfit(p.team, p.char.variant); ctx.viewmodel.setWeapon(p.loadout.weapon, p.loadout.scope); }
+      if (p) { ctx.viewmodel.setOutfit(p.team, p.char.variant); this.vmSkins(p); }
       return;
     }
     const pTeam: Team = mode !== 'practice' && roster ? roster.playerTeam : 'blue';
@@ -668,7 +682,7 @@ export class Game {
       let mover = 0;
       currentMap().practice.forEach(([x, y, z, moving], i) => {
         const e = new Entity(100 + i, moving ? `Target Gerak ${++mover}` : `Dummy ${i + 1}`, 'red', false, shadows, botVariant(i));
-        e.applyLoadout(DUMMY_LOADOUT);
+        e.skinBot = true; e.applyLoadout(DUMMY_LOADOUT);
         e.dummyAt = new THREE.Vector3(x, y, z);
         this.addEntity(e); this.dummies.push(e);
         if (moving) this.movers.set(e, i % 2 ? 1 : -1);
@@ -679,21 +693,28 @@ export class Game {
       for (const team of ['blue', 'red'] as const) roster[team].forEach((r, i) => {
         if (r.kind === 'you') return;
         const e = new Entity(id++, r.name, team, false, shadows, botVariant(i));
-        e.applyLoadout(this.randomLoadout()); e.bot = new TacticalBot(e, s.difficulty, bi++); this.addEntity(e);
+        e.skinBot = true; e.applyLoadout(this.randomLoadout()); e.bot = new TacticalBot(e, s.difficulty, bi++); this.addEntity(e);
       });
     } else {
       // campuran pria/wanita per tim (desain karakter: Biru taktis, Merah gerilyawan)
       for (let i = 0; i < s.allies; i++) {
         const e = new Entity(2 + i, names[i], 'blue', false, shadows, botVariant(i + 1));
-        e.applyLoadout(this.randomLoadout()); e.bot = new TacticalBot(e, s.difficulty, i + 1); this.addEntity(e);
+        e.skinBot = true; e.applyLoadout(this.randomLoadout()); e.bot = new TacticalBot(e, s.difficulty, i + 1); this.addEntity(e);
       }
       for (let i = 0; i < s.enemies; i++) {
         const e = new Entity(6 + i, names[4 + i], 'red', false, shadows, botVariant(i));
-        e.applyLoadout(this.randomLoadout()); e.bot = new TacticalBot(e, s.difficulty, i + 5); this.addEntity(e);
+        e.skinBot = true; e.applyLoadout(this.randomLoadout()); e.bot = new TacticalBot(e, s.difficulty, i + 5); this.addEntity(e);
       }
     }
     ctx.viewmodel.setOutfit(player.team, player.char.variant);
-    ctx.viewmodel.setWeapon(player.loadout.weapon, player.loadout.scope);
+    this.vmSkins(player);
+  }
+
+  /** Viewmodel = senjata utama, jarak dekat & benda lempar pemain beserta skinnya. */
+  private vmSkins(p: Entity) {
+    const vm = ctx.viewmodel;
+    vm.setWeapon(p.loadout.weapon, p.loadout.scope, p.skins.primary); vm.setMelee(p.loadout.melee, p.skins.melee);
+    vm.setNadeSkins(p.skins.frag, p.skins.flash);
   }
 
   // ───────────────────────────────── map (multi-map)
@@ -2331,7 +2352,8 @@ export class Game {
     // kompilasi shader sekarang (kabut/pantulan sudah final), bukan saat efek pertama kali muncul di tengah match
     // (garis lintasan granat: tampil sementara agar varian instancing-nya ikut terkompilasi)
     this.arc.prepareWarm(true);
-    this.engine.warmup([...ctx.entities.map(e => e.char.debrisMaterial), ...BlockyCharacter.warmMaterials()]);
+    const sw = skinWarmMaterials();
+    this.engine.warmup([...ctx.entities.map(e => e.char.debrisMaterial), ...BlockyCharacter.warmMaterials(), sw.world], [sw.vm]);
     this.arc.prepareWarm(false);
     if (ctx.map) this.engine.verifyPost();                    // ekor pasca-proses gabungan dipakai hanya bila identik di perangkat ini
   }
@@ -2357,10 +2379,11 @@ export class Game {
    *  granat yang sedang berjalan dibatalkan). HP, posisi & perlindungan tidak disentuh. Viewmodel & optik dipasang sekarang
    *  (playerWeapon mengikutinya tiap frame). */
   private equipNow(p: Entity, lo: Loadout) {
+    p.pickupSkin = null;
     p.applyLoadout(lo);
     p.weapon.refill(); p.recoil.reset();
     p.grenadeState = 'NONE'; p.cookT = 0; p.throwAnimT = -1; p.meleeT = -1; p.meleeCd = 0; p.meleeKind = 'butt'; p.adsWanted = false;
-    ctx.viewmodel.setWeapon(lo.weapon, lo.scope); ctx.viewmodel.setMelee(lo.melee);
+    this.vmSkins(p);
   }
 
   private onKey(code: string) {
@@ -2650,6 +2673,7 @@ export class Game {
     // remote di host) di fixedUpdate frame berikutnya membaca matrixWorld hitbox langsung → dihitung di sini dengan pose animasi
     // frame ini, persis seperti dulu (scene.updateMatrixWorld three menghitung semua node)
     for (const e of ctx.entities) if (e.alive && !e.char.root.visible) e.char.root.updateMatrixWorld(true);
+    skinClock(performance.now() / 1000);                    // denyut / kilat / kerlip bagian menyala skin senjata
     this.engine.render();
     ctx.hud.snapFlash(this.engine.renderer.domElement);   // "bayangan" layar saat kena flash (salin kanvas tepat setelah render)
   }
@@ -2775,9 +2799,10 @@ export class Game {
     }
     if (near && !res.meleeing && !bombBusy && (padPick || (active && inp.actPressed('pickup')))) { ctx.drops.pickup(p, near); p.adsWanted = false; }
     // senjata api yang dipegang (utama / pistol); no-op bila tidak berubah
-    if (w.slot === 'pistol') ctx.viewmodel.setWeapon(p.loadout.pistol, p.loadout.pscope);
-    else ctx.viewmodel.setWeapon(p.loadout.weapon, p.loadout.scope);
-    ctx.viewmodel.setMelee(p.loadout.melee);
+    if (w.slot === 'pistol') ctx.viewmodel.setWeapon(p.loadout.pistol, p.loadout.pscope, p.skins.pistol);
+    else ctx.viewmodel.setWeapon(p.loadout.weapon, p.loadout.scope, p.skins.primary);
+    ctx.viewmodel.setMelee(p.loadout.melee, p.skins.melee);
+    ctx.viewmodel.setNadeSkins(p.skins.frag, p.skins.flash);
   }
 
   /**
@@ -2852,7 +2877,7 @@ export class Game {
     let id = 200 + this.dummies.length * 3;
     for (const d of [10, 40, 70]) {
       const e = new Entity(id, `Dummy ${d}u`, 'red', false, false, botVariant(id++));
-      e.applyLoadout(DUMMY_LOADOUT);
+      e.skinBot = true; e.applyLoadout(DUMMY_LOADOUT);
       e.dummyAt = new THREE.Vector3(-8, 10, -35.5 + d);
       this.addEntity(e); this.dummies.push(e);
       ctx.spawns.spawn(e);
@@ -2875,14 +2900,14 @@ export class Game {
   private startStress() {
     if (!this.inMatch || this.stress || !this.debugMapOk()) return;
     const target = new Entity(150, 'Target', 'blue', false, false);
-    target.applyLoadout(DUMMY_LOADOUT);
+    target.skinBot = true; target.applyLoadout(DUMMY_LOADOUT);
     target.dummyAt = new THREE.Vector3(0, 0, -20);
     this.addEntity(target); ctx.spawns.spawn(target); target.protectT = 1e9;
     const shooters: Entity[] = [];
     for (let i = 0; i < 10; i++) {
       const a = (i / 10) * Math.PI * 2;
       const e = new Entity(160 + i, `Stress${i}`, 'red', false, isHigh(this.settings.preset), botVariant(i));
-      e.applyLoadout(this.randomLoadout());
+      e.skinBot = true; e.applyLoadout(this.randomLoadout());
       e.dummyAt = new THREE.Vector3(Math.sin(a) * 9, 0, -20 + Math.cos(a) * 9);
       this.addEntity(e); ctx.spawns.spawn(e); e.protectT = 1e9;
       shooters.push(e);
