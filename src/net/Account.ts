@@ -5,6 +5,7 @@
 import type { Session, SupabaseClient } from '@supabase/supabase-js';
 import { getSupabase, supabaseEnv } from './supabase';
 import { blackbox } from '../core/BlackBox';
+import { DEBUG } from '../core/debugGate';
 import {
   NAME_PROBLEM_TEXT, PASSWORD_PROBLEM_TEXT, authErrorText, dbErrorText, emailLooksValid, isDbRejection, maskEmail, passwordProblem, submitArgs,
   usernameProblem, type BoardId, type MatchReport, type Period,
@@ -16,9 +17,10 @@ export type Result = { ok: true; info?: string } | { ok: false; error: string; r
 
 const fail = (error: string): Result => ({ ok: false, error });
 /** Error RPC → teks ramah. PGRST202 = fungsi belum ada (pemilik belum menjalankan supabase/accounts.sql). */
-const NOT_INSTALLED = 'Server peringkat belum dipasang (pemilik game perlu menjalankan supabase/accounts.sql).';
+const NOT_INSTALLED = DEBUG ? 'Server peringkat belum dipasang (jalankan supabase/accounts.sql di SQL Editor).'
+  : 'Papan peringkat sedang tidak tersedia — coba lagi nanti.';
 const rpcText = (e: { code?: string; message?: string }) => (e.code === 'PGRST202' ? NOT_INSTALLED : dbErrorText(e.message));
-const UNAVAILABLE = 'Fitur akun belum aktif di build ini.';
+const UNAVAILABLE = 'Akun belum tersedia saat ini.';
 const NAME_COOLDOWN_DAYS = 30;
 const LB_TTL_MS = 60_000;
 /** Parameter URL dari alur login (PKCE ?code= / link email / error) — dibersihkan setelah diproses (tidak tertinggal di riwayat). */

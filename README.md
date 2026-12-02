@@ -1,4 +1,4 @@
-# Stud Warfare: Brick Hall
+# Stud Warfare
 
 Shooter hybrid FPS/TPS bergaya blocky klasik — TypeScript + Vite + Three.js + Rapier3D + Web Audio (100% prosedural, tanpa file aset).
 Spesifikasi: GDD v2.0 (dokumen privat, tidak disertakan di repo ini). Catatan implementasi & keputusan: `CLAUDE.md`.
@@ -155,7 +155,7 @@ di udara). Tidak memberi damage, tapi **membutakan semua yang melihatnya — ter
 setengahnya karena tahu kapan meledak; meledak di tangan karena dimasak kelamaan tetap penuh). Menatap dari
 dekat = layar putih ±3 detik lalu pulih bertahap (total ±5 detik); melirik / agak jauh = silau sebentar; terhalang dinding = tidak
 kena. Telinga ikut berdenging. Bot juga bisa kena, sebagian sempat memalingkan muka (makin sulit makin sering), dan bot juga
-melempar flashbang sebelum maju. Musuh yang kamu butakan lalu dibunuh timmu = **Assist flash** (+50). 1 flashbang per nyawa.
+melempar flashbang sebelum maju. Musuh yang kamu butakan lalu dibunuh timmu = **Flash Assist** (+50). 1 flashbang per nyawa.
 
 ## Senjata
 
@@ -181,7 +181,7 @@ melempar flashbang sebelum maju. Musuh yang kamu butakan lalu dibunuh timmu = **
 ## Fitur HUD & umpan balik
 
 Radar berputar (musuh muncul saat menembak/terlihat), nama rekan di atas kepala + nama musuh saat dibidik, killcam (replay ±3 s dari mata
-pembunuh, bisa dilewati) + kartu "Dibunuh oleh", medali multi-kill/streak/first blood, popup skor & assist, indikator granat di dekatmu,
+pembunuh, bisa dilewati) + kartu "Dibunuh oleh", medali multi-kill/streak/first blood (nama medali berbahasa Inggris: DOUBLE KILL, BEATDOWN, BLADE MASTER, GRENADE KILL, …), popup skor & assist, indikator granat di dekatmu,
 kilat merah saat terkena, detak jantung saat HP < 30, prompt reload, kecerahan, skala resolusi, guncangan kamera.
 
 **Crosshair kustom** (Pengaturan → Crosshair, dengan pratinjau langsung): 5 bentuk (Klasik +, Klasik + titik, Titik, Lingkaran, T),
@@ -255,14 +255,14 @@ File game di-host gratis di **Vercel** (atau hosting statis lain).
 - **Chat:** di room, di tengah match & di layar hasil. Saat match: **Y** = ke semua, **U** = ke tim (Enter kirim, Tab ganti tim/semua,
   Esc batal — karakter berhenti selama mengetik). **H** lalu **1–6** = pesan cepat ke tim dengan nama area posisimu ("Butuh bantuan di
   Rotunda!"). Laporan musuh dari bot ikut tampil di chat tim (bisa dimatikan: Pengaturan → HUD & Gameplay). Di room / menu pause ada
-  panel chat; tombol 🔈 di samping nama teman = bisukan. Host bisa mematikan chat & voice ke semua selama match (setelan room) — chat
+  panel chat; tombol speaker di samping nama teman = bisukan. Host bisa mematikan chat & voice ke semua selama match (setelan room) — chat
   tim tetap jalan. Anti-spam: maks 4 pesan beruntun lalu 1 tiap 1.5 detik.
 - **Voice (push-to-talk):** tahan **T** = bicara ke tim, tahan **Z** = ke semua (di room, match & layar hasil). Saat match suara
   **berdasarkan jarak karakter**: dekat terdengar jelas, makin jauh makin kecil & teredam, terhalang dinding lebih teredam, dan baru hilang
   di ujung ke ujung map — **Z juga terdengar musuh yang dekat** (bocor ya salah sendiri). Pemain yang sudah mati tetap bisa bicara ke tim
-  (terdengar jelas). Klik **🎙 Aktifkan mic** di room sekali agar izin mikrofon tidak muncul di tengah match. Suara lewat koneksi game yang
+  (terdengar jelas). Klik **Aktifkan mic** di room sekali agar izin mikrofon tidak muncul di tengah match. Suara lewat koneksi game yang
   sama (host meneruskan) — kalau bisa main bareng, pasti bisa saling dengar. Pakai headset agar tidak bergema. Volume & on/off:
-  Pengaturan → Audio; 🔈 di samping nama teman membisukan chat & suaranya. Butuh Chrome / Edge.
+  Pengaturan → Audio; tombol speaker di samping nama teman membisukan chat & suaranya. Di HP: tahan tombol **MIC** = bicara ke tim. Butuh Chrome / Edge.
 - **Pengaman refresh:** selama bermain, **F5 / Ctrl+R** (dan pintasan browser lain seperti Ctrl+S, Alt+←) tidak berfungsi. Kalau halaman
   akan di-refresh / ditutup di tengah match atau saat room online, browser bertanya **"Yakin keluar?"** dulu — pilih *Batal* untuk lanjut.
 - **Grafis tiba-tiba hilang** (driver/GPU bermasalah sesaat): game tetap berjalan dan muncul "Memulihkan grafis…" — biasanya pulih dalam

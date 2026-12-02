@@ -19,6 +19,13 @@ const game = new Game();
 if (DEBUG) Object.assign(window as object, { __game: game, __ctx: ctx });
 game.boot().catch((e) => {
   console.error(e);
-  const msg = document.querySelector('.ld-msg');
-  if (msg) msg.textContent = 'Gagal memuat: ' + (e instanceof Error ? e.message : String(e));
+  // layar memuat → pesan ramah + rincian teknis kecil (untuk laporan); animasi balok disembunyikan
+  const ld = document.getElementById('loading'), msg = ld?.querySelector('.ld-msg');
+  ld?.classList.add('failed');
+  if (msg) {
+    msg.textContent = 'Game gagal dimuat. Coba muat ulang halaman, atau buka di Chrome / Edge versi terbaru.';
+    const d = document.createElement('small');
+    d.textContent = e instanceof Error ? e.message : String(e);
+    msg.append(d);
+  }
 });

@@ -91,7 +91,7 @@ describe('UX-07a: prompt HUD menyebut tombol perangkat yang dipakai', () => {
   const b = { ...DEFAULT_BINDS };
   it('keyboard = tombol terpetakan; gamepad = X (tahan) / R3 / Y; HP = nama tombol layar, tanpa [E]/[R]/[F]', () => {
     expect(promptDev(true, true)).toBe('touch'); expect(promptDev(false, true)).toBe('pad'); expect(promptDev(false, false)).toBe('kb');
-    expect(actionPrompt('kb', b, 'plant', 'A')).toMatch(/^Tahan \[E\] untuk menanam bom di A \(4\.0 s\)$/);
+    expect(actionPrompt('kb', b, 'plant', 'A')).toMatch(/^Tahan \[E\] untuk menanam bom di A \(4 detik\)$/);
     expect(actionPrompt('pad', b, 'plant', 'A')).toMatch(/^Tahan \[X\]/);
     expect(actionPrompt('pad', b, 'defuse')).toMatch(/^Tahan \[X\]/);
     expect(actionPrompt('pad', b, 'reload')).toBe('[X] Reload');

@@ -14,7 +14,7 @@ export type XhConfig = Pick<Settings, 'xhShape' | 'xhMode' | 'xhColor' | 'xhAlph
 export const XH_SHAPES: readonly [XhShape, string][] = [
   ['cross', 'Klasik (+)'], ['crossdot', 'Klasik + titik'], ['dot', 'Titik'], ['circle', 'Lingkaran'], ['t', 'Bentuk T'],
 ];
-export const XH_MODES: readonly [XhMode, string][] = [['dynamic', 'Dinamis (GDD)'], ['static', 'Statis'], ['hybrid', 'Hybrid']];
+export const XH_MODES: readonly [XhMode, string][] = [['dynamic', 'Dinamis'], ['static', 'Statis'], ['hybrid', 'Hybrid']];
 /** Warna cepat (bisa juga pilih warna bebas + transparansi). */
 export const XH_COLORS: readonly [string, string][] = [
   ['#3ce4ff', 'Cyan'], ['#39ff14', 'Hijau neon'], ['#f5e642', 'Kuning'], ['#ffffff', 'Putih'], ['#ff3b30', 'Merah'], ['#ff4df0', 'Magenta'],
@@ -22,13 +22,13 @@ export const XH_COLORS: readonly [string, string][] = [
 
 /** Contoh preset (nilai di luar daftar ini mengikuti setelan saat ini). */
 export const XH_PRESETS: readonly { id: string; name: string; v: Partial<XhConfig> }[] = [
-  { id: 'gdd', name: 'Klasik GDD (default)', v: { xhShape: 'cross', xhMode: 'dynamic', xhColor: '#ffffff', xhAlpha: 1, xhLen: 8, xhThick: 2,
+  { id: 'gdd', name: 'Klasik (bawaan)', v: { xhShape: 'cross', xhMode: 'dynamic', xhColor: '#ffffff', xhAlpha: 1, xhLen: 8, xhThick: 2,
     xhGap: 0, xhOutline: true, xhOutlineThick: 1, xhOutlineAlpha: 0.75, xhDynMult: 1 } },
   { id: 'comp', name: 'Kompetitif (kecil, statis)', v: { xhShape: 'crossdot', xhMode: 'static', xhColor: '#39ff14', xhAlpha: 1, xhLen: 5,
     xhThick: 2, xhGap: -1, xhDotSize: 2, xhDotAlpha: 1, xhOutline: true, xhOutlineThick: 1, xhOutlineAlpha: 0.9 } },
   { id: 'dot', name: 'Titik saja', v: { xhShape: 'dot', xhMode: 'static', xhColor: '#3ce4ff', xhDotSize: 4, xhDotAlpha: 1, xhOutline: true,
     xhOutlineThick: 1, xhOutlineAlpha: 0.9 } },
-  { id: 'ring', name: 'Lingkaran (hipfire)', v: { xhShape: 'circle', xhMode: 'dynamic', xhColor: '#ffffff', xhAlpha: 0.9, xhCircleR: 9,
+  { id: 'ring', name: 'Lingkaran', v: { xhShape: 'circle', xhMode: 'dynamic', xhColor: '#ffffff', xhAlpha: 0.9, xhCircleR: 9,
     xhCircleThick: 2, xhDotSize: 2, xhDotAlpha: 1, xhOutline: true, xhOutlineThick: 1, xhOutlineAlpha: 0.7, xhDynMult: 1 } },
   { id: 'split', name: 'Hybrid (garis luar mengembang)', v: { xhShape: 'crossdot', xhMode: 'hybrid', xhColor: '#f5e642', xhAlpha: 1,
     xhLen: 6, xhThick: 2, xhGap: 0, xhDotSize: 2, xhDotAlpha: 1, xhOutline: true, xhOutlineThick: 1, xhOutlineAlpha: 0.8, xhDynMult: 1.2 } },

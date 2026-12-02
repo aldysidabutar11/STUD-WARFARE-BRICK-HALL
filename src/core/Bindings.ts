@@ -17,7 +17,7 @@ export const ACTIONS: readonly { id: Action; label: string }[] = [
   { id: 'shoulder', label: 'Tukar bahu (TPS)' }, { id: 'scoreboard', label: 'Papan skor (tahan)' }, { id: 'loadout', label: 'Loadout' },
   { id: 'chatAll', label: 'Chat ke semua' }, { id: 'chatTeam', label: 'Chat ke tim' }, { id: 'quickChat', label: 'Pesan cepat ke tim (lalu 1–6)' },
   { id: 'voiceTeam', label: 'Voice ke tim (tahan)' }, { id: 'voiceAll', label: 'Voice ke semua (tahan)' },
-  { id: 'bomb', label: 'Pegang C4 (Bomb Mission, slot 6 — tahan E di zona juga menanam)' },
+  { id: 'bomb', label: 'Pegang C4 (Bomb Mission, slot 6)' },
 ];
 
 export const DEFAULT_BINDS: Binds = {
@@ -111,7 +111,7 @@ export const PAD_ACTION: Partial<Record<Action, number>> = {
 export const PAD_HELP: [string, string][] = [
   ['Stik kiri / kanan', 'Gerak / bidik'], ['RT / LT', 'Tembak / ADS (pisau: tebas / tusuk; granat: lempar jauh / gelinding)'], ['A', 'Lompat'], ['B', 'Jongkok'],
   ['X', 'Reload / ambil senjata · tahan di zona: tanam/jinak C4'], ['Y', 'Senjata sebelumnya (utama ↔ pistol)'], ['RB', 'Granat K-400 · RB 2× cepat = flashbang'], ['LB', 'Ganti mode tembak'],
-  ['L3', 'Sprint (toggle)'], ['R3', 'Pukul (melee)'], ['D-pad ↑ / →', 'FPS-TPS / tukar bahu'], ['D-pad ↓', 'Pisau'], ['D-pad ←', 'Loadout'],
+  ['L3', 'Sprint (tekan sekali)'], ['R3', 'Pukul (melee)'], ['D-pad ↑ / →', 'FPS-TPS / tukar bahu'], ['D-pad ↓', 'Pisau'], ['D-pad ←', 'Loadout'],
   ['View (Back)', 'Papan skor'],
   ['Menu (Start)', 'Pause'], ['Di menu', 'D-pad pilih · A oke · B kembali'],
 ];

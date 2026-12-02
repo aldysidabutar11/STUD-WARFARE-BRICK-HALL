@@ -238,7 +238,7 @@ export class Lobby {
     if (!this.find(byId)?.host) return { ok: false, reason: 'Hanya host yang bisa memulai' };
     const waiting = this.players.filter(p => !p.ready).length;
     if (waiting) return { ok: false, reason: `Menunggu ${waiting} pemain siap` };
-    for (const t of TEAMS) if (this.size(t) === 0) return { ok: false, reason: `Tim ${t === 'blue' ? 'Biru' : 'Merah'} kosong — nyalakan "Isi bot" atau tunggu teman` };
+    for (const t of TEAMS) if (this.size(t) === 0) return { ok: false, reason: `Tim ${t === 'blue' ? 'Biru' : 'Merah'} kosong — aktifkan "Isi slot kosong dengan bot" atau tunggu teman` };
     return { ok: true };
   }
 

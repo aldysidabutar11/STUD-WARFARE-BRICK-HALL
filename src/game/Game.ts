@@ -305,8 +305,6 @@ export class Game {
     const qMap = new URLSearchParams(location.search).get('map');
     this.urlMap = isMapId(qMap) ? qMap : null;
     const startMap = this.defaultMapId();
-    const sub = document.querySelector('#loading .ld-sub');
-    if (sub) sub.textContent = MAPS[startMap].name.toUpperCase();
     ctx.breakables = new Breakables();
     this.loadMap(startMap, true);
     ctx.camRig = new CameraRig();
@@ -609,7 +607,7 @@ export class Game {
     note('Menyimpan hasil ke papan peringkat…');
     let res = await account.submit(r);
     if (!res.ok && res.retry) { await new Promise(ok => setTimeout(ok, 4000)); res = await account.submit(r); }   // gangguan jaringan: coba sekali lagi
-    if (res.ok) note('✓ Hasil tersimpan — masuk peringkat setelah dikonfirmasi akun lain di match ini.', 'ok');
+    if (res.ok) note('Hasil tersimpan — masuk peringkat setelah dikonfirmasi akun lain di match ini.', 'ok');
     else note(`Hasil tidak tersimpan: ${res.error}`, 'err');
   }
 
@@ -679,9 +677,9 @@ export class Game {
     player.applyLoadout(loadoutOf(s));
     this.addEntity(player); ctx.player = player;
     if (mode === 'practice') {
-      let mover = 0;
+      let mover = 0, still = 0;
       currentMap().practice.forEach(([x, y, z, moving], i) => {
-        const e = new Entity(100 + i, moving ? `Target Gerak ${++mover}` : `Dummy ${i + 1}`, 'red', false, shadows, botVariant(i));
+        const e = new Entity(100 + i, moving ? `Target Gerak ${++mover}` : `Target ${++still}`, 'red', false, shadows, botVariant(i));
         e.skinBot = true; e.applyLoadout(DUMMY_LOADOUT);
         e.dummyAt = new THREE.Vector3(x, y, z);
         this.addEntity(e); this.dummies.push(e);
@@ -796,13 +794,13 @@ export class Game {
     return true;
   }
 
-  /** Layar "Memuat map…" (elemen #loading dari boot dipakai ulang). */
+  /** Layar memuat map (elemen #loading dari boot dipakai ulang): judul + animasi balok + nama map. */
   private showMapLoading(id: MapId) {
     const el = document.getElementById('loading');
     if (!el) return;
-    const sub = el.querySelector('.ld-sub'), msg = el.querySelector('.ld-msg');
+    const sub = el.querySelector('.ld-sub');
     if (sub) sub.textContent = MAPS[id].name.toUpperCase();
-    if (msg) msg.textContent = 'Memuat map…';
+    el.setAttribute('aria-label', `Memuat ${MAPS[id].name}`);
     el.classList.remove('hidden');
   }
   private hideMapLoading() { document.getElementById('loading')?.classList.add('hidden'); }
@@ -1867,7 +1865,7 @@ export class Game {
   private liveMatch() { return this.inMatch && ctx.match.state !== 'RESULTS'; }
   private chatBlock(scope: ChatScope): string | null {
     return chatAllowed(scope, this.liveMatch(), this.room?.settings.allTalk ?? true) ? null
-      : 'Chat ke semua dimatikan host selama match — pakai chat tim (U)';
+      : `Chat ke semua dimatikan host selama match — pakai chat tim (${keyLabel(this.settings.binds.chatTeam)})`;
   }
   private rate(key: string) { let r = this.chatRate.get(key); if (!r) { r = new RateLimit(); this.chatRate.set(key, r); } return r; }
 
@@ -1963,7 +1961,9 @@ export class Game {
       want = inp.actDown('voiceTeam') ? 'team' : inp.actDown('voiceAll') ? 'all' : null;
       const alive = !this.liveMatch() || (ctx.player?.alive ?? true);
       if (want === 'all' && !voiceScopeOk('all', this.liveMatch(), this.room?.settings.allTalk ?? true, alive)) {
-        if (inp.actPressed('voiceAll')) this.chat.note(alive ? 'Voice ke semua dimatikan host selama match — tahan T untuk tim' : 'Sudah mati: voice ke semua tidak bisa — tahan T untuk tim');
+        const tk = keyLabel(this.settings.binds.voiceTeam);
+        if (inp.actPressed('voiceAll')) this.chat.note(alive ? `Voice ke semua dimatikan host selama match — tahan ${tk} untuk bicara ke tim`
+          : `Kamu sudah mati: voice ke semua tidak bisa — tahan ${tk} untuk bicara ke tim`);
         want = null;
       }
     }
@@ -1972,7 +1972,7 @@ export class Game {
     const ms = v.cap.state + '|' + v.cap.error;
     if (ms !== this.micSeen) {
       this.micSeen = ms;
-      if (v.cap.state === 'error' && v.cap.error) this.chat.note('🎙 ' + v.cap.error);
+      if (v.cap.state === 'error' && v.cap.error) this.chat.note('Mic: ' + v.cap.error);
       this.menus.refreshRoom();
     }
     v.update();
@@ -1985,10 +1985,10 @@ export class Game {
     const v = this.voice, talkers = v.talkers(), me = v.speaking, myTeam = this.localTeam();
     const rows: [string, string][] = [];
     if (this.inMatch) {
-      if (me) rows.push(['me', `🎙 Kamu → ${me === 'team' ? 'TIM' : 'SEMUA'}`]);
+      if (me) rows.push(['me', `Kamu → ${me === 'team' ? 'TIM' : 'SEMUA'}`]);
       for (const t of talkers) {
         if (this.teamOfPid(t.pid) !== myTeam) continue;   // suara musuh (Z) terdengar, namanya tidak ditampilkan
-        rows.push(['', `🎙 ${this.room?.find(t.pid)?.name ?? 'Teman'}${t.all ? ' (semua)' : ''}`]);
+        rows.push(['', `${this.room?.find(t.pid)?.name ?? 'Teman'}${t.all ? ' (semua)' : ''}`]);
       }
     }
     const key = rows.map(r => r.join(':')).join('|');

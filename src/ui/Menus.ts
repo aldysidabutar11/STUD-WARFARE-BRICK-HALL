@@ -118,8 +118,8 @@ const esc = (t: string) => t.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt
 
 const FIXED_KEYS: [string, string][] = [
   ['Klik kiri', 'Tembak / tebas pisau / masak granat → lempar jauh'], ['Klik kanan', 'ADS / tusuk pisau / masak granat → gelinding'],
-  ['Scroll', 'Ganti senjata (1 → 5)'], ['Left Ctrl (tahan)', 'Jongkok tahan — hanya saat fullscreen + Keyboard Lock'],
-  ['Esc', 'Pause (melepas pointer lock)'], ['F3', 'Overlay statistik'],
+  ['Scroll', 'Ganti senjata (1 → 5)'], ['Ctrl Kiri (tahan)', 'Jongkok selama ditahan — hanya saat layar penuh'],
+  ['Esc', 'Pause'], ['F3', 'Statistik performa (FPS, ping)'],
   // panel debug hanya di dev server / ?debug=1 (core/debugGate)
   ...(DEBUG ? [['` (Backquote)', 'Panel debug'] as [string, string]] : []),
 ];
@@ -207,26 +207,24 @@ export class Menus {
     const mc = this.api.mapChoice();
     // kotak hitam: sesi halaman sebelumnya berakhir tidak normal (refresh/tutup tab/crash/grafis hilang di tengah match/room online)
     const issue = blackbox.prevIssue();
-    const issueHtml = issue ? `<div class="bb-issue"><b>⚠ Sesi sebelumnya berakhir tidak normal</b> <span class="bb-when">(${esc(issue.when)})</span>
+    const issueHtml = issue ? `<div class="bb-issue"><b>Sesi sebelumnya berakhir tidak normal</b> <span class="bb-when">(${esc(issue.when)})</span>
       <div class="bb-why">${esc(issue.text)}</div>
       <div class="bb-btns"><button data-a="bbcopy">Salin laporan</button><button data-a="bbclose">Tutup</button></div></div>` : '';
     // tiket kembali ke match: halaman sebelumnya hilang di tengah main bareng → teman-teman melanjutkan, slot kita dikembalikan
     const tk = this.api.ticket();
-    const tkHtml = tk ? `<div class="bb-issue rejoin"><b>↻ Kembali ke ${tk.match ? 'match' : 'room'} teman-teman?</b>
-      <div class="bb-why">Halaman sebelumnya tertutup / ter-refresh saat main bareng. Teman-teman tetap ${tk.match ? 'melanjutkan match' : 'di room'}
+    const tkHtml = tk ? `<div class="bb-issue rejoin"><b>Kembali ke ${tk.match ? 'match' : 'room'} teman-teman?</b>
+      <div class="bb-why">Halaman sebelumnya tertutup atau dimuat ulang saat main bareng. Teman-teman tetap ${tk.match ? 'melanjutkan match' : 'di room'}
         (kode ${formatRoomCode(tk.code)}) — ${tk.match ? 'slotmu dimainkan bot sampai kamu kembali' : 'kamu bisa masuk lagi'}.</div>
       <div class="bb-btns"><button class="primary" data-a="tkgo">Kembali ke ${tk.match ? 'match' : 'room'}</button><button data-a="tkno">Abaikan</button></div>
       <div class="bb-why" data-tkmsg></div></div>` : '';
-    const m = this.mount('main', `<div class="main-wrap"><div class="card main"><h1>STUD WARFARE</h1><div class="sub">BRICK HALL</div>${tkHtml}${issueHtml}
-      <div class="ios-hint">📱 Layar penuh di iPhone: ketuk <b>Bagikan ⬆</b> → <b>Tambahkan ke Layar Utama</b>, lalu buka game dari ikonnya.</div>
-      <div class="btns"><button class="primary quick m-only" data-a="quick">⚡ Main Cepat <small class="bsub">· TDM lawan bot</small></button>
-      <button class="primary" data-a="play">▶ Main</button><button data-a="room">👥 Main Bareng (Room)</button>
-      <button data-a="practice">◎ Latihan Menembak <small class="bsub">· ${esc(mc === 'random' ? 'map acak' : MAPS[mc].name)}</small></button>
+    const m = this.mount('main', `<div class="main-wrap"><div class="card main"><h1>STUD WARFARE</h1>${tkHtml}${issueHtml}
+      <div class="ios-hint">Layar penuh di iPhone: ketuk <b>Bagikan</b> → <b>Tambahkan ke Layar Utama</b>, lalu buka game dari ikonnya.</div>
+      <div class="btns"><button class="primary quick m-only" data-a="quick">Main Cepat <small class="bsub">· TDM lawan bot</small></button>
+      <button class="primary" data-a="play">Main</button><button data-a="room">Main Bareng</button>
+      <button data-a="practice">Latihan Menembak <small class="bsub">· ${esc(mc === 'random' ? 'map acak' : MAPS[mc].name)}</small></button>
       <button data-a="loadout">Loadout</button><button data-a="settings">Pengaturan</button><button data-a="controls">Kontrol</button>
       <button data-a="fs" class="fs-btn">Layar Penuh</button></div>
-      <div class="note">Biru di Selatan menghadap Utara. Mode: Team Deathmatch, Eliminasi, Bomb Mission melawan bot, Latihan Menembak, atau Main Bareng di room (5 lawan 5, slot kosong diisi bot).
-        ${MAP_IDS.length} map: ${listNames(MAP_IDS.map(id => MAPS[id].name))} — pilih di ▶ Main (Latihan memakai map yang sama). Gamepad didukung.</div>
-      <button class="bb-link" data-a="bbreport" title="Catatan kejadian teknis (koneksi, grafis, error) untuk dikirim ke pengembang">Salin laporan teknis</button></div>
+      <button class="bb-link" data-a="bbreport" title="Salin catatan teknis (koneksi, grafis, error) lalu kirim ke pengembang bila ada masalah">Laporkan masalah</button></div>
       ${this.lbCardHtml()}</div>`);
     this.bindLeaderboard(m);
     this.on(m, 'bbcopy', () => this.copyReport(m, m.querySelector('[data-a="bbcopy"]')));
@@ -255,7 +253,7 @@ export class Menus {
   // ───────────────────────────── papan peringkat (menu utama) & akun — net/Account (aturan keamanan di supabase/accounts.sql)
   private lbCardHtml(): string {
     const opts = BOARDS.map(b => `<option value="${b.id}"${b.id === this.lbBoard ? ' selected' : ''}>${esc(b.name)}</option>`).join('');
-    return `<div class="card lb"><div class="lb-head"><h2>🏆 Peringkat</h2><button class="lb-acct" data-a="acct"></button></div>
+    return `<div class="card lb"><div class="lb-head"><h2>Peringkat</h2><button class="lb-acct" data-a="acct"></button></div>
       <div class="tabs lb-per"><button data-per="week">Minggu ini</button><button data-per="all">Sepanjang masa</button></div>
       <select class="lb-board" data-board aria-label="Jenis peringkat">${opts}</select>
       <div class="lb-desc" data-desc></div>
@@ -280,16 +278,18 @@ export class Menus {
   private renderLbMeta(card: HTMLElement) {
     card.querySelectorAll<HTMLButtonElement>('[data-per]').forEach(b => b.classList.toggle('sel', b.dataset.per === this.lbPeriod));
     const def = BOARDS.find(b => b.id === this.lbBoard)!;
-    (card.querySelector('[data-desc]') as HTMLElement).textContent = def.desc + (this.lbPeriod === 'week' ? ` · ${weekResetText(new Date())}` : '');
+    const reset = weekResetText(new Date());   // "reset Senin …" → kalimat sendiri setelah deskripsi papan (yang berakhir titik)
+    (card.querySelector('[data-desc]') as HTMLElement).textContent = def.desc
+      + (this.lbPeriod === 'week' ? ` ${reset[0].toUpperCase()}${reset.slice(1)}.` : '');
     const btn = card.querySelector('[data-a="acct"]') as HTMLButtonElement, A = account;
     btn.disabled = !A.available;
-    btn.textContent = !A.available ? 'Akun belum aktif' : !A.ready ? 'Akun…' : !A.signedIn ? 'Masuk / Daftar' : !A.profile ? 'Buat username' : `👤 ${A.profile.username}`;
+    btn.textContent = !A.available ? 'Akun belum aktif' : !A.ready ? 'Akun…' : !A.signedIn ? 'Masuk / Daftar' : !A.profile ? 'Buat username' : A.profile.username;
   }
 
   private async loadLb(card: HTMLElement, force = false) {
     const list = card.querySelector('[data-list]') as HTMLOListElement, tok = ++this.lbTok;
     const line = (text: string, cls = 'lb-empty') => { const li = document.createElement('li'); li.className = cls; li.textContent = text; return li; };
-    if (!account.available) { list.replaceChildren(line('Fitur akun & peringkat belum aktif di build ini.')); return; }
+    if (!account.available) { list.replaceChildren(line('Akun & peringkat belum tersedia saat ini.')); return; }
     list.replaceChildren(line('Memuat…'));
     const r = await account.leaderboard(this.lbBoard, this.lbPeriod, force);
     if (tok !== this.lbTok || !card.isConnected) return;
@@ -350,7 +350,7 @@ export class Menus {
     const notice = A.notice ? `<div class="acct-notice">${esc(A.notice)}</div>` : '';
     A.notice = '';
     let body: string;
-    if (!A.available) body = '<p>Fitur akun belum aktif di build ini (server belum dipasang).</p>';
+    if (!A.available) body = '<p>Akun belum tersedia saat ini.</p>';
     else if (!A.ready) body = '<p>Memuat akun…</p>';
     else if (A.recovery && A.signedIn) body = `<div class="sec">Buat password baru</div>
       <label class="acct-f">Password baru<input class="txt" type="password" data-pw1 autocomplete="new-password" maxlength="72"></label>
@@ -375,8 +375,8 @@ export class Menus {
         <div class="note">Kami kirim link untuk membuat password baru. Buka link-nya di browser ini.</div>
         <div class="row"><button class="primary" data-a="reset">Kirim link</button></div></div>
       <div class="acct-privacy"><b>Privasi:</b> yang disimpan game hanya username & statistik match online. Email & password diurus
-        Supabase Auth (password tersimpan ter-hash — tidak bisa dilihat siapa pun, termasuk kami). Email tidak pernah ditampilkan ke pemain
-        lain. Akun & semua datanya bisa kamu hapus kapan saja.</div>`;
+        layanan login terpisah — password disimpan teracak sehingga tidak bisa dilihat siapa pun, termasuk kami. Email tidak pernah
+        ditampilkan ke pemain lain. Akun & semua datanya bisa kamu hapus kapan saja.</div>`;
     else {
       const P = A.profile, via = A.provider === 'google' ? 'Google' : 'email';
       const since = P?.createdAt ? new Date(P.createdAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
@@ -459,16 +459,17 @@ export class Menus {
       `<select data-k="${k}">${list.map(v => `<option value="${v}" ${s[k] === v ? 'selected' : ''}>${fmt(v)}</option>`).join('')}</select>`;
     // tombol tanam & pegang C4 menurut perangkat (mode HP: tombol layar TANAM / slot C4 diketuk)
     const mob = this.api.mobile(), plantKey = mob ? 'tombol TANAM' : keyLabel(s.binds.pickup), c4Key = mob ? 'ketuk slot C4' : `tombol ${keyLabel(s.binds.bomb)}`;
+    const bombMaps = listNames(BOMB_MAP_IDS.map(id => MAPS[id].name));
     const m = this.mount('setup', `<div class="card setup"><h2>Atur Match</h2>
       <div class="sec">Map</div>
       <div class="maps">${MAP_CHOICES.map(c => this.mapCard(c, this.api.mapChoice() === c, 'data-map', true)).join('')}</div>
       <div class="sec">Mode</div>
       <div class="modes">
-        <div class="mode" data-m="tdm" tabindex="0" role="button"><b>Team Deathmatch</b><span>Respawn 4 s. Tim pertama mencapai target kill, atau skor tertinggi saat waktu habis, menang.</span></div>
-        <div class="mode" data-m="elim" tabindex="0" role="button"><b>Eliminasi</b><span>Tanpa respawn dalam ronde (2:00). Habisi tim lawan; yang mati menonton rekan. Menang ronde terbanyak.</span></div>
-        <div class="mode" data-m="bomb" tabindex="0" role="button"><b>Bomb Mission</b><span>${esc(BOMB_MAP_IDS.map(id => MAPS[id].name).join(' / '))}, 1 nyawa per ronde. Merah selalu menyerang: membawa C4 & menanamnya di zona A/B (tahan ${esc(plantKey)}); Biru bertahan & menjinakkan. First to 5.</span></div>
+        <div class="mode" data-m="tdm" tabindex="0" role="button"><b>Team Deathmatch</b><span>Respawn 4 detik. Tim yang lebih dulu mencapai target kill — atau skornya tertinggi saat waktu habis — menang.</span></div>
+        <div class="mode" data-m="elim" tabindex="0" role="button"><b>Eliminasi</b><span>Tanpa respawn dalam ronde (2 menit). Habisi tim lawan; yang mati menonton rekan. Tim yang lebih dulu mencapai target ronde menang.</span></div>
+        <div class="mode" data-m="bomb" tabindex="0" role="button"><b>Bomb Mission</b><span>1 nyawa per ronde. Merah menyerang: bawa C4 dan tanam di zona A atau B (tahan ${esc(plantKey)}). Biru bertahan dan menjinakkan. Menang 5 ronde lebih dulu. Hanya di ${esc(bombMaps)}.</span></div>
       </div>
-      <div class="set-row bomb-only"><span>Aturan</span><span class="bsub">Ronde 2:00 · Merah selalu menyerang (membawa C4) · sumbu C4 0:40 · tanam 4 s · jinak 5 s · ${esc(c4Key)} pegang C4</span><span></span></div>
+      <div class="set-row bomb-only"><span>Aturan</span><span class="bsub">Ronde 2 menit · bom meledak 40 detik setelah ditanam · tanam 4 detik · jinak 5 detik · ${esc(c4Key)} untuk memegang C4</span><span></span></div>
       <div class="set-row tdm-only"><span>Target kill</span>${opt('scoreLimit', SCORE_LIMITS, v => `${v} kill`)}<span></span></div>
       <div class="set-row tdm-only"><span>Batas waktu</span>${opt('timeLimit', TIME_LIMITS, v => `${v} menit`)}<span></span></div>
       <div class="set-row elim-only"><span>Ronde untuk menang</span>${opt('roundsToWin', ROUNDS_TO_WIN, v => `${v} ronde`)}<span></span></div>
@@ -476,7 +477,7 @@ export class Menus {
         .map(([v, t]) => `<option value="${v}" ${s.difficulty === v ? 'selected' : ''}>${t}</option>`).join('')}</select><span></span></div>
       <div class="set-row"><span>Bot sekutu</span><input type="range" data-k="allies" min="0" max="4" step="1" value="${s.allies}"><span data-v="allies">${s.allies}</span></div>
       <div class="set-row"><span>Bot musuh</span><input type="range" data-k="enemies" min="1" max="5" step="1" value="${s.enemies}"><span data-v="enemies">${s.enemies}</span></div>
-      <div class="row"><button class="primary" data-a="start">▶ Mulai</button><button data-a="back">Kembali</button></div></div>`);
+      <div class="row"><button class="primary" data-a="start">Mulai</button><button data-a="back">Kembali</button></div></div>`);
     const setMode = (mode: 'tdm' | 'elim' | 'bomb') => {
       s.mode = mode;
       m.querySelectorAll<HTMLElement>('.mode').forEach(x => x.classList.toggle('sel', x.dataset.m === mode));
@@ -515,15 +516,16 @@ export class Menus {
       <div class="set-row"><span>Nama kamu</span><input class="txt" data-name maxlength="${LB.nameMax}" value="${esc(account.profile?.username ?? s.playerName)}" placeholder="mis. Aldy"${account.profile ? ' readonly title="Nama dari akun (ganti di menu Akun)"' : ''}><span>${account.profile ? '<small>akun</small>' : ''}</span></div>
       <div class="lh-grid">
         <div class="lh-box"><b>Buat Room</b><span>Kamu jadi host: atur mode & aturan, bagikan kode ke teman. Slot kosong otomatis diisi bot (5 lawan 5).</span>
-          <button class="primary" data-a="create">＋ Buat Room</button></div>
+          <button class="primary" data-a="create">Buat Room</button></div>
         <div class="lh-box"><b>Gabung Room</b><span>Masukkan kode dari host (contoh K7R-B2X) atau tempel link room.</span>
           <input class="txt code" data-code maxlength="80" placeholder="KODE ROOM" value="${esc(code)}">
           <button data-a="join">Gabung</button></div>
       </div>
       <div class="lh-msg" data-msg></div>
       <div class="note">${internet
-        ? 'Online: teman di perangkat & jaringan lain bisa gabung lewat kode. Browser host menjalankan match — host sebaiknya pakai koneksi paling stabil dan jangan menutup tab selama main.'
-        : 'Mode <b>uji lokal</b>: room hanya terlihat dari tab lain di browser ini (server signaling belum dipasang — lihat README "Main online"). Main sendiri dengan bot & teman simulasi tetap bisa.'}</div>
+        ? 'Teman di perangkat & jaringan lain bisa gabung lewat kode. Match berjalan di browser host — host sebaiknya memakai koneksi paling stabil dan tidak menutup tab selama main.'
+        : DEBUG ? 'Mode <b>uji lokal</b>: room hanya terlihat dari tab lain di browser ini (server signaling belum dipasang — lihat README "Main online").'
+        : 'Main bareng online sedang tidak tersedia — room hanya bisa dibuka dari tab lain di browser ini. Main dengan bot tetap bisa.'}</div>
       <div class="row"><button data-a="back">Kembali</button></div></div>`);
     const nameIn = m.querySelector('[data-name]') as HTMLInputElement, codeIn = m.querySelector('[data-code]') as HTMLInputElement;
     const msg = m.querySelector('[data-msg]') as HTMLElement, joinBtn = m.querySelector('[data-a="join"]') as HTMLButtonElement;
@@ -534,10 +536,10 @@ export class Menus {
       return n;
     };
     const fail = (r: JoinFail, c: string): string => ({
-      notfound: `Room ${formatRoomCode(c)} tidak ditemukan — cek kodenya & pastikan host masih di layar room${internet ? '' : ' (uji lokal: room harus dibuat di tab lain browser ini)'}.`,
+      notfound: `Room ${formatRoomCode(c)} tidak ditemukan. Cek kodenya dan pastikan host masih di layar room.`,
       full: 'Room penuh (maks 10 orang).',
       started: 'Match di room itu sedang berjalan — coba lagi setelah match selesai.',
-      timeout: 'Host ditemukan tapi koneksi tidak tersambung (jaringan / NAT ketat). Coba lagi; bila terus gagal, pasang TURN (README "Main online").',
+      timeout: 'Host ditemukan, tapi koneksi ke host gagal tersambung — biasanya karena jaringan yang membatasi koneksi langsung (mis. data seluler atau Wi-Fi kantor). Coba lagi atau pakai jaringan lain.',
       failed: 'Gagal terhubung — cek internet lalu coba lagi.',
     } as Record<JoinFail, string>)[r];
     let joining = false;
@@ -578,15 +580,15 @@ export class Menus {
       const p = sv.player;
       if (p) {
         const tag = p.id === me ? ' <small>(kamu)</small>' : p.sim ? ' <small>(simulasi)</small>' : '';
-        const state = p.host ? '<span class="st host">HOST</span>' : `<span class="st ${p.ready ? 'ok' : ''}">${p.ready ? '✔ Siap' : '⏳ Belum siap'}</span>`;
+        const state = p.host ? '<span class="st host">HOST</span>' : `<span class="st ${p.ready ? 'ok' : ''}">${p.ready ? 'Siap' : 'Belum siap'}</span>`;
         const kick = host && p.id !== me ? `<button class="x" data-kick="${p.id}" title="Keluarkan dari room">✕</button>` : '';
         const mute = p.id !== me && !p.sim ? this.muteBtn(p.id, '') : '';
-        const talk = p.sim ? '' : `<span class="talk" data-talk="${esc(p.id)}" title="Sedang bicara">🎙</span>`;
+        const talk = p.sim ? '' : `<span class="talk" data-talk="${esc(p.id)}" title="Sedang bicara"><i></i><i></i><i></i></span>`;
         const ping = !p.host && !p.sim ? `<span class="ping" data-ping="${p.id}"></span>` : '';
-        return `<div class="slot ${p.id === me ? 'me' : ''}"><span class="nm">${p.host ? '👑 ' : ''}${esc(p.name)}${p.mobile ? ' <span class="dev-ic" title="Main dari HP">📱</span>' : ''}${tag}</span>${talk}${ping}${state}${mute}${kick}</div>`;
+        return `<div class="slot ${p.id === me ? 'me' : ''}"><span class="nm">${esc(p.name)}${p.mobile ? ' <span class="dev-ic" title="Main dari HP">HP</span>' : ''}${tag}</span>${talk}${ping}${state}${mute}${kick}</div>`;
       }
-      if (sv.bot) return `<div class="slot bot"><span class="nm">🤖 ${sv.bot}</span><span class="st">BOT · ${diff}</span></div>`;
-      return '<div class="slot empty"><span class="nm">— slot kosong —</span></div>';
+      if (sv.bot) return `<div class="slot bot"><span class="nm">${sv.bot}</span><span class="st">BOT · ${diff}</span></div>`;
+      return '<div class="slot empty"><span class="nm">Slot kosong</span></div>';
     };
     const teamCol = (t: Team) => {
       const hs = L.humans(t).length, bots = L.slots(t).filter(s => s.bot).length;
@@ -602,33 +604,33 @@ export class Menus {
         <button data-a="copy">Salin Link</button>${this.netBadge(net)}</div>
       <div class="teams">${teamCol('blue')}${teamCol('red')}</div>
       <div class="room-chat" data-chat></div>${this.voiceBar()}
-      <div class="host-set"><h3>Setelan host${host ? '' : ' <small>(hanya host yang bisa mengubah)</small>'}</h3>
+      <div class="host-set"><h3>Setelan match${host ? '' : ' <small>(diatur host)</small>'}</h3>
         <div class="maps small">${MAP_CHOICES.map(c => this.mapCard(c, st.map === c, 'data-rmap', false, !host)).join('')}
-          <div class="map-now"><span>Map</span><b>${esc(choiceName(st.map))}</b><small>${esc(st.map === 'random' ? 'diundi host saat Mulai' : mapFacts(MAPS[st.map]))}</small></div></div>
+          <div class="map-now"><span>Map</span><b>${esc(choiceName(st.map))}</b><small>${esc(st.map === 'random' ? 'diundi saat match dimulai' : mapFacts(MAPS[st.map]))}</small></div></div>
         <div class="modes">
-          <div class="mode ${st.mode === 'tdm' ? 'sel' : ''}" data-m="tdm" tabindex="0" role="button"><b>Team Deathmatch</b><span>Respawn 4 s, target kill / skor tertinggi.</span></div>
-          <div class="mode ${st.mode === 'elim' ? 'sel' : ''}" data-m="elim" tabindex="0" role="button"><b>Eliminasi</b><span>Tanpa respawn dalam ronde, menang ronde terbanyak.</span></div>
-          <div class="mode ${st.mode === 'bomb' ? 'sel' : ''}" data-m="bomb" tabindex="0" role="button"><b>Bomb Mission</b><span>${BOMB_MAP_IDS.length} map berzona bom: Merah menanam C4, Biru menjinakkan, first to 5.</span></div>
+          <div class="mode ${st.mode === 'tdm' ? 'sel' : ''}" data-m="tdm" tabindex="0" role="button"><b>Team Deathmatch</b><span>Respawn 4 detik. Capai target kill atau skor tertinggi.</span></div>
+          <div class="mode ${st.mode === 'elim' ? 'sel' : ''}" data-m="elim" tabindex="0" role="button"><b>Eliminasi</b><span>Tanpa respawn dalam ronde. Capai target ronde lebih dulu.</span></div>
+          <div class="mode ${st.mode === 'bomb' ? 'sel' : ''}" data-m="bomb" tabindex="0" role="button"><b>Bomb Mission</b><span>Merah menanam C4, Biru menjinakkan. Menang 5 ronde lebih dulu.</span></div>
         </div>
         <div class="hs-grid">
           ${st.mode === 'tdm'
             ? `<label>Target kill ${opt('scoreLimit', SCORE_LIMITS, v => `${v} kill`)}</label><label>Batas waktu ${opt('timeLimit', TIME_LIMITS, v => `${v} menit`)}</label>`
-            : st.mode === 'bomb' ? `<label>Aturan <span class="bsub">First to 5 · Merah selalu menyerang (membawa C4) · tanam 4 s · jinak 5 s</span></label>`
+            : st.mode === 'bomb' ? `<label>Aturan <span class="bsub">Menang 5 ronde · Merah selalu menyerang & membawa C4 · tanam 4 detik · jinak 5 detik</span></label>`
             : `<label>Ronde untuk menang ${opt('roundsToWin', ROUNDS_TO_WIN, v => `${v} ronde`)}</label>`}
           <label>Kesulitan bot <select data-rk="difficulty" ${host ? '' : 'disabled'}>${[['easy', 'Mudah'], ['normal', 'Normal'], ['hard', 'Sulit']]
             .map(([v, t]) => `<option value="${v}" ${st.difficulty === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
-          <label>Isi slot kosong dengan bot <select data-rk="fillBots" ${host ? '' : 'disabled'}><option value="true" ${st.fillBots ? 'selected' : ''}>On (5 lawan 5)</option>
-            <option value="false" ${st.fillBots ? '' : 'selected'}>Off (hanya manusia)</option></select></label>
-          <label>Chat & voice ke semua saat match <select data-rk="allTalk" ${host ? '' : 'disabled'}><option value="true" ${st.allTalk ? 'selected' : ''}>On (kedua tim)</option>
-            <option value="false" ${st.allTalk ? '' : 'selected'}>Off (hanya tim)</option></select></label>
-          ${host ? '<button data-a="shuffle">⇄ Acak Tim</button>' : ''}
+          <label>Isi slot kosong dengan bot <select data-rk="fillBots" ${host ? '' : 'disabled'}><option value="true" ${st.fillBots ? 'selected' : ''}>Aktif (5 lawan 5)</option>
+            <option value="false" ${st.fillBots ? '' : 'selected'}>Nonaktif (hanya pemain)</option></select></label>
+          <label>Chat & voice ke semua saat match <select data-rk="allTalk" ${host ? '' : 'disabled'}><option value="true" ${st.allTalk ? 'selected' : ''}>Aktif (kedua tim)</option>
+            <option value="false" ${st.allTalk ? '' : 'selected'}>Nonaktif (hanya tim)</option></select></label>
+          ${host ? '<button data-a="shuffle">Acak Tim</button>' : ''}
         </div></div>
-      ${host ? `<div class="sim"><button data-a="sim" ${L.full ? 'disabled' : ''}>＋ Teman (simulasi)</button>
+      ${host && DEBUG ? `<div class="sim"><button data-a="sim" ${L.full ? 'disabled' : ''}>+ Teman simulasi</button>
         <span>Untuk mencoba tanpa teman: teman simulasi masuk lalu siap sendiri; di match dimainkan bot dengan namanya.</span></div>` : ''}
-      <div class="row">${host ? `<button class="primary" data-a="start" ${chk.ok ? '' : 'disabled'}>▶ Mulai</button>` : ''}
-        ${host ? '' : `<button class="${mine.ready ? '' : 'primary'}" data-a="ready">${mine.ready ? 'Batal Siap' : '✔ Siap'}</button>`}
+      <div class="row">${host ? `<button class="primary" data-a="start" ${chk.ok ? '' : 'disabled'}>Mulai</button>` : ''}
+        ${host ? '' : `<button class="${mine.ready ? '' : 'primary'}" data-a="ready">${mine.ready ? 'Batal Siap' : 'Siap'}</button>`}
         <button data-a="loadout">Loadout</button><button data-a="leave">Keluar Room</button>
-        <span class="room-status">${notice ? `<b>${esc(notice)}</b> · ` : ''}${client ? (mine.ready ? 'Siap — menunggu host memulai' : 'Tekan Siap bila sudah siap main') : chk.ok ? 'Semua siap — host bisa mulai' : chk.reason}</span></div></div>`);
+        <span class="room-status">${notice ? `<b>${esc(notice)}</b> · ` : ''}${client ? (mine.ready ? 'Siap — menunggu host memulai' : 'Tekan Siap bila sudah siap main') : chk.ok ? 'Semua siap — tekan Mulai' : chk.reason}</span></div></div>`);
     this.updatePings(net.pings);
     // host: perubahan langsung tampil; klien: tampil setelah host menyiarkan room baru (refreshRoom)
     const act = (a: RoomAction) => { this.api.roomAct(a); if (!client) this.showRoom(); };
@@ -658,7 +660,7 @@ export class Menus {
     this.on(m, 'leave', () => { this.api.leaveRoom(); this.showMain(); });
     this.on(m, 'copy', () => {
       const url = `${location.origin}${location.pathname}?room=${L.code}`, b = m.querySelector('[data-a="copy"]') as HTMLButtonElement;
-      const done = (ok: boolean) => { b.textContent = ok ? '✔ Link disalin' : url; };
+      const done = (ok: boolean) => { b.textContent = ok ? 'Link disalin' : url; };
       if (navigator.clipboard?.writeText) navigator.clipboard.writeText(url).then(() => done(true), () => done(false)); else done(false);
     });
   }
@@ -680,7 +682,7 @@ export class Menus {
       const ms = pings[el.dataset.ping!];
       if (ms === undefined) { el.textContent = ''; el.className = 'ping'; el.title = ''; return; }
       const bad = ms >= N.pingWarn;
-      el.textContent = `${bad ? '⚠ ' : ''}${ms} ms`;
+      el.textContent = `${ms} ms`;   // ping tinggi = warna merah (+ penjelasan di title)
       el.className = 'ping ' + (ms < N.pingGood ? 'good' : bad ? 'bad' : 'mid');
       el.title = bad ? 'Ping tinggi — bisa terasa delay. Coba jaringan lain atau pilih host yang lebih dekat.' : 'Ping ke host';
     });
@@ -699,7 +701,7 @@ export class Menus {
   private netBadge(n: NetInfo): string {
     if (n.role === 'client') return `<span class="badge on">● Terhubung ke host${n.internet ? '' : ' (uji lokal)'}</span>`;
     if (n.state === 'connecting') return '<span class="badge wait">● Menyiapkan room…</span>';
-    if (n.state === 'error') return '<span class="badge local">● Offline — signaling gagal (tetap bisa main dengan bot)</span>';
+    if (n.state === 'error') return '<span class="badge local">● Offline — gagal terhubung ke server (tetap bisa main dengan bot)</span>';
     const who = n.peers ? `${n.peers} teman terhubung` : 'menunggu teman';
     return n.internet ? `<span class="badge on">● Online — ${who}</span>` : `<span class="badge local">● Uji lokal (antar-tab) — ${who}</span>`;
   }
@@ -708,7 +710,8 @@ export class Menus {
     const s = this.api.settings();
     this.wSel = s.weapon; this.sSel = s.scope; this.pSel = s.pistol; this.psSel = s.pscope; this.mSel = s.melee; this.vSel = s.charVariant;
     let tSel: Team = this.api.myTeam(), cSel: WeaponClass = classOf(WEAPONS[this.wSel]);
-    const lnote = !inMatch ? '' : this.api.loadoutNow?.() ? '— langsung dipakai' : '— senjata berlaku pada spawn berikutnya';
+    const lnote = !inMatch ? '' : this.api.loadoutNow?.() ? '— langsung dipakai' : '— berlaku saat respawn berikutnya';
+    const mob = this.api.mobile(), K = (a: Action) => keyLabel(s.binds[a]);
     const m = this.mount('loadout', `<div class="card loadout"><h2>Loadout ${lnote ? `<small style="font-size:13px;opacity:.7">${lnote}</small>` : ''}</h2>
       <div class="lo-cols">
         <div class="lo-char">
@@ -716,18 +719,18 @@ export class Menus {
           <div class="charsel"><span>Karakter</span><button data-v="m">Pria</button><button data-v="f">Wanita</button><button data-v="v" class="special" title="Karakter khusus">Venny ★</button>${
             SKIN_IDS.map(id => `<button data-v="${id}" class="op" style="--op:${SKIN_DOT[id]}" title="Karakter operator — ban lengan mengikuti warna timmu">${SKIN_NAME[id]}</button>`).join('')}</div>
           <div class="lo-team"><span>Lihat pakaian</span><button data-tm="blue">Biru</button><button data-tm="red">Merah</button></div>
-          <small>Pria/Wanita: Biru pasukan taktis · Merah gerilyawan — pakaian mengikuti timmu. Venny = karakter khusus (dua kostum). 10 karakter operator: tampilan sama di kedua tim, ban lengan berwarna timmu. Seret untuk memutar · gulir / klik dua kali untuk melihat wajah.</small>
+          <small>Pria & Wanita: pakaian mengikuti timmu (Biru pasukan taktis, Merah gerilyawan). Venny: karakter khusus dengan dua kostum. Operator: tampilan sama di kedua tim, ban lengan berwarna timmu. ${mob ? 'Geser untuk memutar' : 'Seret untuk memutar · gulir atau klik dua kali untuk melihat wajah'}.</small>
         </div>
         <div class="lo-weap">
           <div class="lo-sec">Senjata utama <i>slot 1</i></div>
           <div class="lo-cls"></div><div class="grid"></div><div class="scopes"></div>
-          <div class="lo-sec">Pistol <i>slot 2 · cabut cepat saat magazen utama habis</i></div>
+          <div class="lo-sec">Pistol <i>slot 2 · cepat dicabut saat magazen utama habis</i></div>
           <div class="grid pgrid"></div><div class="scopes pscopes"></div>
-          <div class="lo-sec">Jarak dekat <i>slot 3 · klik kiri ringan, klik kanan berat · dari belakang lebih mematikan</i></div>
+          <div class="lo-sec">Jarak dekat <i>slot 3 · ${mob ? 'TEMBAK ringan, ADS berat' : 'klik kiri ringan, klik kanan berat'} · dari belakang lebih mematikan</i></div>
           <div class="grid mgrid"></div>
-          <div class="lo-sec">Benda lempar <i>skin tetap</i></div>
+          <div class="lo-sec">Granat <i>slot 4 & 5</i></div>
           <div class="lo-nades">${skinTag('frag', 'K-400')}${skinTag('flash', 'Flashbang')}</div>
-          <div class="lo-keys">1 utama · 2 pistol · 3 pisau · 4 K-400 · 5 flashbang · Q senjata sebelumnya · skin menempel di tiap senjata</div>
+          <div class="lo-keys">${mob ? '' : `Tombol: ${K('primary')} utama · ${K('pistol')} pistol · ${K('knife')} jarak dekat · ${K('grenade')} K-400 · ${K('flash')} flashbang · ${K('lastWeapon')} senjata sebelumnya. `}Setiap senjata & granat punya skin tetap.</div>
         </div>
       </div>
       <div class="row"><button class="primary" data-a="ok">Simpan</button><button data-a="back">Kembali</button></div></div>`);
@@ -757,7 +760,7 @@ export class Menus {
     };
     const scopeBtns = (w: WeaponDef, sel: ScopeId) => SCOPE_ORDER.filter(sid => w.scopes ? w.scopes.includes(sid) : true).map(sid => {
       const sc = SCOPES[sid], ok = scopeAllowed(w, sid);
-      return `<button data-s="${sid}" class="${sid === sel ? 'sel' : ''}" ${ok ? '' : `disabled title="Terkunci untuk ${w.name}"`}>${sc.name} · ${effectiveZoom(sc.fov).toFixed(2)}×</button>`;
+      return `<button data-s="${sid}" class="${sid === sel ? 'sel' : ''}" ${ok ? '' : `disabled title="Tidak tersedia untuk ${w.name}"`}>${sc.name} · ${effectiveZoom(sc.fov).toFixed(2)}×</button>`;
     }).join('');
     const render = () => {
       cls.innerHTML = classes.map(([c, label]) => `<button data-c="${c}" class="${c === cSel ? 'sel' : ''}">${label}</button>`).join('');
@@ -766,7 +769,7 @@ export class Menus {
       pgrid.innerHTML = pistols.map(id => card(id, id === this.pSel)).join('');
       mgrid.innerHTML = MELEE_ORDER.map(id => {
         const d = MELEES[id], bars: [string, number][] = [['Ringan', norm(d.light.damage, 20, 70)], ['Berat', norm(d.heavy.damage, 40, 110)],
-          ['Cepat', norm(1.1 - d.light.duration, 0.3, 0.8)], ['Jangkau', norm(d.reach, 2.6, 3.9)], ['Lari', norm(d.moveMult, 1.0, 1.12)]];
+          ['Cepat', norm(1.1 - d.light.duration, 0.3, 0.8)], ['Jarak', norm(d.reach, 2.6, 3.9)], ['Lari', norm(d.moveMult, 1.0, 1.12)]];
         return `<div class="wcard ${id === this.mSel ? 'sel' : ''}" data-m="${id}" tabindex="0" role="button"><b>${d.name}</b>${skinTag(id)}` +
           `<span class="wmeta">${d.light.damage} / ${d.heavy.damage} · belakang ${d.heavy.backDamage}</span><span class="wrole">${d.role}</span>` +
           bars.map(([n, v]) => `<div class="stat"><span>${n}</span><i><b style="width:${Math.round(v * 100)}%"></b></i></div>`).join('') + '</div>';
@@ -824,7 +827,7 @@ export class Menus {
       `<div class="set-row"><span>${label}</span><input type="range" data-k="${k}" min="${min}" max="${max}" step="${step}" value="${s[k]}"><span data-v="${k}">${(fmtOf[k] ?? ((v: number) => v.toFixed(2)))(s[k] as number)}</span></div>`;
     const sel = (k: keyof Settings, label: string, opts: [string, string][]) =>
       `<div class="set-row"><span>${label}</span><select data-k="${k}">${opts.map(([v, t]) => `<option value="${v}" ${String(s[k]) === v ? 'selected' : ''}>${t}</option>`).join('')}</select><span></span></div>`;
-    const onOff = (k: keyof Settings, label: string) => sel(k, label, [['true', 'On'], ['false', 'Off']]);
+    const onOff = (k: keyof Settings, label: string) => sel(k, label, [['true', 'Aktif'], ['false', 'Nonaktif']]);
     const grp = (f: string, html: string) => `<div data-for="${f}">${html}</div>`;
     const tabs: [string, string][] = [['mouse', 'Mouse & Kontrol'], ['touch', 'Sentuh & Gyro'], ['xh', 'Crosshair'], ['gfx', 'Grafik'], ['audio', 'Audio'],
       ['hud', 'HUD & Gameplay']];
@@ -832,29 +835,29 @@ export class Menus {
     const m = this.mount('settings', `<div class="card settings"><h2>Pengaturan</h2>
       <div class="tabs">${tabs.map(([id, t]) => `<button data-tab="${id}">${t}</button>`).join('')}</div>
       <div class="tab" data-t="mouse">
-        ${rng('sens', 'Sensitivitas hipfire (1.0 = 0.044°/px)', 0.1, 5, 0.05)}
-        ${rng('adsMult', 'Pengali sensitivitas ADS', 0.5, 1.5, 0.05)}
-        ${rng('fov', 'FOV vertikal', 70, 90, 1)}
-        ${sel('invertY', 'Invert Y', [['false', 'Off'], ['true', 'On']])}
-        ${sel('adsToggle', 'Mode ADS', [['false', 'Tahan'], ['true', 'Toggle']])}
-        ${sel('crouchToggle', 'Mode jongkok', [['true', 'Toggle'], ['false', 'Tahan']])}
+        ${rng('sens', 'Sensitivitas mouse', 0.1, 5, 0.05)}
+        ${rng('adsMult', 'Pengali sensitivitas saat ADS', 0.5, 1.5, 0.05)}
+        ${rng('fov', 'Bidang pandang (FOV)', 70, 90, 1)}
+        ${onOff('invertY', 'Balik arah mouse atas/bawah')}
+        ${sel('adsToggle', 'Mode ADS', [['false', 'Tahan'], ['true', 'Tekan sekali']])}
+        ${sel('crouchToggle', 'Mode jongkok', [['true', 'Tekan sekali'], ['false', 'Tahan']])}
         ${rng('padSens', 'Sensitivitas stik gamepad', 0.3, 3, 0.05)}
         <div class="note">Ubah tombol keyboard/mouse di menu <b>Kontrol</b>.</div>
       </div>
       <div class="tab" data-t="touch">
-        ${sel('mobileMode', 'Mode tampilan', [['auto', 'Otomatis (HP terdeteksi)'], ['on', 'HP (kontrol sentuh)'], ['off', 'PC (mouse & keyboard)']])}
+        ${sel('mobileMode', 'Mode tampilan', [['auto', 'Otomatis'], ['on', 'HP (kontrol sentuh)'], ['off', 'PC (mouse & keyboard)']])}
         ${rng('touchSens', 'Sensitivitas geser layar', 0.2, 3, 0.05)}
-        ${sel('gyroMode', 'Gyroscope — putar/miringkan HP untuk membidik', [['off', 'Mati'], ['ads', 'Hanya saat ADS'], ['always', 'Selalu']])}
+        ${sel('gyroMode', 'Gyro — bidik dengan memutar / memiringkan HP', [['off', 'Nonaktif'], ['ads', 'Hanya saat ADS'], ['always', 'Selalu']])}
         ${sel('gyroSpace', 'Arah putar kiri-kanan', [['player', 'Ikut badan (disarankan) — HP tegak, miring, atau datar'], ['local', 'Ikut sumbu HP']])}
-        ${rng('gyroSens', 'Sensitivitas gyro (tanpa optik, ×1 = HP diputar 10° → pandangan 10°)', 0.2, 4, 0.05)}
-        ${rng('gyroAdsSens', 'Sensitivitas gyro saat ADS (ikut zoom optik)', 0.2, 4, 0.05)}
+        ${rng('gyroSens', 'Sensitivitas gyro', 0.2, 4, 0.05)}
+        ${rng('gyroAdsSens', 'Sensitivitas gyro saat ADS', 0.2, 4, 0.05)}
         ${onOff('gyroInvertX', 'Balik arah gyro kiri/kanan')}
         ${onOff('gyroInvertY', 'Balik arah gyro atas/bawah')}
         <div class="set-row gyro-row"><span>Status gyro</span><span class="gyro-wrap"><span class="gyro-st" data-gyro-st>—</span>
           <button data-a="gstart">Aktifkan gyro</button><button data-a="gcal">Kalibrasi</button></span><span></span></div>
         <div class="gyro-meter" data-gyro-meter><i></i></div>
-        <div class="note">Cek arah: putar HP ke kiri → titik ke kiri; miringkan tepi atas HP ke arahmu → titik naik. Terbalik? pakai Balik arah.</div>
-        ${onOff('aimAssist', 'Aim assist — HANYA terhadap bot (tidak pernah terhadap pemain)')}
+        <div class="note">Cek arah: putar HP ke kiri → titik bergeser ke kiri; miringkan tepi atas HP ke arahmu → titik naik. Terbalik? Pakai Balik arah.</div>
+        ${onOff('aimAssist', 'Aim assist (hanya terhadap bot)')}
         ${onOff('fireLeft', 'Tombol TEMBAK kedua di kiri')}
         ${onOff('tapAds', 'Ketuk dekat crosshair = ADS')}
         ${onOff('doubleTapSwitch', 'Ketuk ganda layar kanan = senjata sebelumnya')}
@@ -868,13 +871,13 @@ export class Menus {
           : '<button data-a="tlayout" disabled title="Editor tata letak tombol sentuh hanya aktif di mode HP">Atur tata letak & template… <small class="bsub">(aktif di mode HP)</small></button>'}<button data-a="thint">Lihat petunjuk kontrol</button></div>
         <div class="note">Kontrol sentuh aktif otomatis bila game dibuka dari HP/tablet. Kiri: joystick (dorong jauh ke atas = lari,
           terus ke atas = kunci lari). Kanan: geser untuk membidik; tahan TEMBAK sambil digeser untuk menembak sambil membidik.
-          <b>Atur tata letak</b>: geser & ubah ukuran SEMUA tombol, joystick (mengambang / tetap), slot senjata & radar — 3 template
+          <b>Atur tata letak</b>: geser & ubah ukuran semua tombol, joystick (mengambang / tetap), slot senjata & radar — 3 template
           bisa disimpan, pilih yang dipakai di <b>Tata letak tombol aktif</b>.
           Gyro di iPhone butuh izin — ketuk <b>Aktifkan gyro</b>${dev.ios ? '' : ' (Android langsung aktif)'}. Kalibrasi: letakkan HP diam ±1 detik.</div>
       </div>
       <div class="tab" data-t="xh">
         <div class="xh-prev"><span class="lbl a">latar gelap</span><span class="lbl b">latar terang</span></div>
-        <div class="xh-sim">Uji: <button data-sim="idle">Diam</button><button data-sim="move">Jalan</button><button data-sim="air">Lompat</button>
+        <div class="xh-sim">Coba: <button data-sim="idle">Diam</button><button data-sim="move">Jalan</button><button data-sim="air">Lompat</button>
           <button data-sim="fire">Tembak ×6</button></div>
         <div class="set-row"><span>Preset</span><select data-preset><option value="">— pilih preset —</option>${XH_PRESETS.map(p => `<option value="${p.id}">${p.name}</option>`).join('')}</select><span></span></div>
         ${sel('xhShape', 'Bentuk', XH_SHAPES.map(([v, t]) => [v, t] as [string, string]))}
@@ -886,34 +889,34 @@ export class Menus {
         ${grp('gap', rng('xhGap', 'Celah tengah (dari pusat)', -3, 15, 1))}
         ${grp('dot', rng('xhDotSize', 'Ukuran titik tengah', 1, 10, 1) + rng('xhDotAlpha', 'Kepekatan titik', 0, 1, 0.05))}
         ${grp('circle', rng('xhCircleR', 'Jari-jari lingkaran', 3, 40, 1) + rng('xhCircleThick', 'Tebal lingkaran', 1, 5, 1))}
-        ${onOff('xhOutline', 'Outline hitam')}
-        ${grp('ol', rng('xhOutlineThick', 'Tebal outline', 1, 3, 1) + rng('xhOutlineAlpha', 'Kepekatan outline', 0.1, 1, 0.05))}
+        ${onOff('xhOutline', 'Garis tepi hitam')}
+        ${grp('ol', rng('xhOutlineThick', 'Tebal garis tepi', 1, 3, 1) + rng('xhOutlineAlpha', 'Kepekatan garis tepi', 0.1, 1, 0.05))}
         ${grp('dyn', rng('xhDynMult', 'Pengali dinamis (gerak & tembak)', 0, 3, 0.1))}
         <div class="note">Dinamis: celah mengikuti akurasi senjata (gerak, lompat, jongkok) + mekar sesaat saat menembak.
           Hybrid: garis dalam & titik tetap, garis luar / lingkaran yang mengembang.</div>
       </div>
       <div class="tab" data-t="gfx">
-        ${sel('preset', 'Preset kualitas', [['LOW', 'LOW'], ['MEDIUM', 'MEDIUM (Iris Xe)'], ['HIGH', 'HIGH (+ bloom)'], ['ULTRA', 'ULTRA (GPU kuat, + SSAO)']])}
+        ${sel('preset', 'Preset kualitas', [['LOW', 'LOW'], ['MEDIUM', 'MEDIUM'], ['HIGH', 'HIGH'], ['ULTRA', 'ULTRA (GPU kuat)']])}
         ${onOff('gfxReflect', 'Pantulan & material realistis (MEDIUM+)')}
         ${onOff('gfxFog', 'Kabut / kedalaman udara')}
         ${onOff('gfxDust', 'Berkas cahaya & debu (MEDIUM+)')}
-        ${onOff('gfxBloom', 'Bloom — pendar lampu (HIGH+)')}
-        ${onOff('gfxSsao', 'AO layar / SSAO (ULTRA)')}
-        ${sel('renderScale', 'Skala resolusi', RENDER_SCALES.map(v => [String(v), v === 0 ? 'Otomatis (dinamis, ikut target FPS)' : Math.round(v * 100) + '%'] as [string, string]))}
+        ${onOff('gfxBloom', 'Pendar lampu / bloom (HIGH+)')}
+        ${onOff('gfxSsao', 'Bayangan sudut / SSAO (ULTRA)')}
+        ${sel('renderScale', 'Skala resolusi', RENDER_SCALES.map(v => [String(v), v === 0 ? 'Otomatis (menyesuaikan FPS)' : Math.round(v * 100) + '%'] as [string, string]))}
         ${sel('fpsCap', 'Batas FPS', FPS_CAPS.map(d => [String(d), (d === 1 ? 'Ikut layar' : d === 2 ? '½ layar' : '⅓ layar') + ` (${Math.round(hz / d)} FPS)`] as [string, string]))}
         ${rng('brightness', 'Kecerahan', 0.6, 1.6, 0.05)}
         ${rng('shake', 'Gerak kamera & senjata (ayunan, miring, FOV sprint, guncangan)', 0, 100, 5)}
-        ${sel('showFps', 'Tampilkan FPS', [['false', 'Off'], ['true', 'On']])}
-        <div class="note">Mengganti preset (MSAA/bayangan) memuat ulang halaman — di tengah match/room baru berlaku setelah kembali ke menu
-          utama. Batas FPS selalu kelipatan refresh layar (${Math.round(hz)} Hz)
-          agar setiap frame tampil sama lama — pilih ½ bila preset berat tidak kuat stabil di refresh penuh (resolusi otomatis menyesuaikan).</div>
+        ${onOff('showFps', 'Tampilkan FPS')}
+        <div class="note">Mengganti preset memuat ulang halaman; di tengah match atau room, preset baru berlaku setelah kembali ke menu utama.
+          Batas FPS mengikuti refresh layar (${Math.round(hz)} Hz) agar gerakan tetap mulus — pilih ½ bila FPS tidak stabil.</div>
       </div>
       <div class="tab" data-t="audio">
         ${rng('volMaster', 'Volume master', 0, 100, 1)}
-        ${rng('volSfx', 'Volume SFX', 0, 100, 1)}
-        ${rng('volUi', 'Volume UI', 0, 100, 1)}
-        ${onOff('voice', 'Voice chat (tahan T = tim, Z = semua)')}
-        ${rng('volVoice', 'Volume voice', 0, 100, 1)}
+        ${rng('volSfx', 'Volume efek suara', 0, 100, 1)}
+        ${rng('volUi', 'Volume menu', 0, 100, 1)}
+        ${onOff('voice', this.api.mobile() ? 'Voice chat (tahan MIC = bicara ke tim)'
+          : `Voice chat (tahan ${keyLabel(s.binds.voiceTeam)} = tim, ${keyLabel(s.binds.voiceAll)} = semua)`)}
+        ${rng('volVoice', 'Volume voice chat', 0, 100, 1)}
       </div>
       <div class="tab" data-t="hud">
         ${onOff('minimap', 'Minimap / radar')}
@@ -923,7 +926,7 @@ export class Menus {
         ${onOff('nadeArc', 'Garis lintasan & titik jatuh granat / flashbang')}
         ${onOff('killStars', 'Bintang kill di samping HP (bolong = headshot)')}
         ${onOff('chatBots', 'Laporan musuh dari bot di chat tim')}
-        ${sel('fullPause', 'Jeda penuh saat pause', [['false', 'Off (bot tetap jalan)'], ['true', 'On']])}
+        ${sel('fullPause', 'Jeda penuh saat pause', [['false', 'Nonaktif (bot tetap jalan)'], ['true', 'Aktif']])}
       </div>
       <div class="row"><button class="primary" data-a="ok">Simpan</button><button data-a="reset" title="Kembalikan pengaturan di layar ini ke bawaan (loadout, karakter, nama, aturan match & template tata letak sentuh tetap)">Reset ke bawaan</button><button data-a="back">Kembali</button></div></div>`);
     const showTab = (id: string) => {
@@ -1019,8 +1022,8 @@ export class Menus {
   private bindTouchTab(m: HTMLElement, s: Settings, back: () => void) {
     const st = m.querySelector<HTMLElement>('[data-gyro-st]'), meter = m.querySelector<HTMLElement>('[data-gyro-meter] i');
     const bStart = m.querySelector<HTMLElement>('[data-a="gstart"]'), bCal = m.querySelector<HTMLElement>('[data-a="gcal"]');
-    const NAME: Record<string, string> = { off: 'Mati', 'needs-permission': 'Perlu izin — ketuk Aktifkan gyro', requesting: 'Meminta izin…',
-      denied: 'Izin ditolak — izinkan "Gerakan & Orientasi" di pengaturan browser', unsupported: 'HP / browser tidak mendukung' };
+    const NAME: Record<string, string> = { off: 'Nonaktif', 'needs-permission': 'Perlu izin — ketuk Aktifkan gyro', requesting: 'Meminta izin…',
+      denied: 'Izin ditolak — izinkan "Gerakan & Orientasi" di pengaturan browser', unsupported: 'Tidak didukung HP / browser ini' };
     let calib = false;
     const paint = () => {
       if (!st || !document.body.contains(m)) return false;
@@ -1030,8 +1033,8 @@ export class Menus {
       if (bCal) bCal.style.display = g.state === 'on' ? '' : 'none';
       if (calib) return true;
       st.textContent = g.state === 'on'
-        ? (g.available ? `Aktif ✔ · layar ${g.angle}°${g.space === 'player' ? (g.grav ? ' · ikut badan' : ' · tanpa gravitasi → sumbu HP') : ''}`
-          : 'Menunggu sensor… (HP tanpa gyro?)')
+        ? (g.available ? `Aktif${g.space === 'player' ? (g.grav ? ' · ikut badan' : ' · ikut sumbu HP (sensor gravitasi tidak ada)') : ''}`
+          : 'Menunggu sensor gyro…')
         : (NAME[g.state] ?? g.state);
       if (meter) meter.style.transform = `translate(${Math.max(-40, Math.min(40, -g.yaw * 25)).toFixed(1)}px, ${Math.max(-12, Math.min(12, -g.pitch * 25)).toFixed(1)}px)`;
       return true;
@@ -1044,7 +1047,7 @@ export class Menus {
       calib = true;
       if (st) st.textContent = 'Kalibrasi… letakkan HP diam';
       void this.api.gyroCalibrate().then((ok) => {
-        if (st) st.textContent = ok ? 'Kalibrasi selesai ✔' : 'Gagal — aktifkan gyro dulu';
+        if (st) st.textContent = ok ? 'Kalibrasi selesai' : 'Gagal — aktifkan gyro dulu';
         window.setTimeout(() => { calib = false; }, 1500);   // pesan hasil tampil sebentar sebelum status langsung lagi
       });
     });
@@ -1065,13 +1068,13 @@ export class Menus {
   showTouchHint(done: () => void) {
     const m = this.mount('touchhint', `<div class="card touch-hint"><h2>Kontrol Sentuh</h2>
       <div class="th-grid">
-        <div><b>🕹 Kiri — jalan</b>Sentuh & geser di setengah layar kiri. Dorong jauh ke atas = lari; terus melewati atas = <i>kunci lari</i>
+        <div><b>Kiri — jalan</b>Sentuh & geser di setengah layar kiri. Dorong jauh ke atas = lari; terus melewati atas = <i>kunci lari</i>
           (sentuh joystick lagi untuk berhenti).</div>
-        <div><b>👆 Kanan — bidik</b>Geser di setengah layar kanan untuk melihat sekeliling. Ketuk ganda = senjata sebelumnya.</div>
-        <div><b>🎯 TEMBAK</b>Tahan untuk menembak — sambil ditahan, geser jempol untuk membidik. Tombol TEMBAK kiri untuk gaya 3 jari.</div>
-        <div><b>🔍 ADS</b>Ketuk = bidik dengan optik (ketuk lagi untuk lepas), atau tahan selama membidik. Granat: ADS = lempar bawah.</div>
-        <div><b>📱 Gyro</b>Putar / miringkan HP untuk membidik (bawaan: saat ADS). Atur di Pengaturan → Sentuh & Gyro.</div>
-        <div><b>🔫 Senjata</b>Ketuk slot senjata di bawah tengah. Tombol AMBIL / TANAM / JINAK muncul saat bisa dipakai.</div>
+        <div><b>Kanan — bidik</b>Geser di setengah layar kanan untuk melihat sekeliling. Ketuk ganda = senjata sebelumnya.</div>
+        <div><b>TEMBAK</b>Tahan untuk menembak — sambil ditahan, geser jempol untuk membidik. Tombol TEMBAK kiri untuk gaya 3 jari.</div>
+        <div><b>ADS</b>Ketuk = bidik dengan optik (ketuk lagi untuk lepas), atau tahan selama membidik. Granat: ADS = lempar bawah.</div>
+        <div><b>Gyro</b>Putar / miringkan HP untuk membidik (bawaan: saat ADS). Atur di Pengaturan → Sentuh & Gyro.</div>
+        <div><b>Senjata</b>Ketuk slot senjata di bawah tengah. Tombol AMBIL / TANAM / JINAK muncul saat bisa dipakai.</div>
       </div>
       <div class="row"><button class="primary" data-a="ok">Mengerti</button></div></div>`);
     this.on(m, 'ok', done);
@@ -1124,7 +1127,7 @@ export class Menus {
     const role = ctx.net.role;
     const quit = role === 'host' ? 'Akhiri Match (semua kembali ke room)' : role === 'client' ? 'Keluar Room' : 'Keluar ke Menu';
     const note = role !== 'offline' ? `Main online: game tetap berjalan saat pause — setelah ${XCFG.net.afkAfter} detik karaktermu dimainkan bot sampai kamu kembali.`
-      : this.api.settings().fullPause ? 'Jeda penuh aktif.' : 'Game tetap berjalan karena ada bot (opsi "jeda penuh" di Pengaturan → HUD & Gameplay).';
+      : this.api.settings().fullPause ? 'Game dijeda.' : 'Bot tetap bergerak saat pause — aktifkan Jeda penuh di Pengaturan → HUD & Gameplay.';
     // host harus pergi → serahkan host ke teman (match jalan terus); host yang tertinggal (teman sudah pindah host) → gabung ke mereka
     const targets = role === 'host' ? this.api.handoverTargets() : [], merge = role === 'host' ? this.api.mergeBackCode() : null;
     const ping = (v: number | null) => (v === null || v < 0 ? '' : ` · ${Math.round(v)} ms`);
@@ -1175,15 +1178,15 @@ export class Menus {
       <h3 class="b">BIRU</h3><table>${head}${rows('blue')}</table><h3 class="r">MERAH</h3><table>${head}${rows('red')}</table></div>
       ${online ? '<div class="room-chat" data-chat></div>' : ''}
       <div class="lb-res" data-lbres></div>
-      <div class="row">${online === 'client' ? '' : '<button class="primary" data-a="again">Main Lagi</button>'}<button data-a="menu">${fromRoom ? 'Kembali ke Room' : 'Menu'}</button>
-        ${online === 'client' ? '<span class="room-status">Host bisa langsung memulai match berikutnya</span>' : ''}</div></div>`);
+      <div class="row">${online === 'client' ? '' : '<button class="primary" data-a="again">Main Lagi</button>'}<button data-a="menu">${fromRoom ? 'Kembali ke Room' : 'Menu Utama'}</button>
+        ${online === 'client' ? '<span class="room-status">Menunggu host memulai match berikutnya</span>' : ''}</div></div>`);
     this.attachChat(m, () => {});
     this.on(m, 'again', () => this.api.replay());
     this.on(m, 'menu', () => this.api.quitToMenu());
   }
 
   showClickToResume() {
-    this.mount('resume', `<div class="click-resume">Klik di mana saja untuk lanjut main<small>mouse akan dikunci ke game</small></div>`);
+    this.mount('resume', `<div class="click-resume">Klik di mana saja untuk lanjut main<small>kursor mouse akan dikunci ke game</small></div>`);
     this.root.querySelector('.menu')!.addEventListener('click', () => this.api.resume());
   }
 
@@ -1227,11 +1230,13 @@ export class Menus {
   /** Baris voice: tombol bicara, status mic (+ tombol aktifkan mic). */
   private voiceBar(): string {
     const v = this.api.voiceInfo();
-    if (!v.on) return '<div class="voice-bar off">🎙 Voice chat mati (Pengaturan → Audio)</div>';
+    if (!v.on) return '<div class="voice-bar off">Voice chat nonaktif (Pengaturan → Audio)</div>';
     const st = v.mic === 'ready' ? '<b class="ok">mic siap</b>' : v.mic === 'asking' ? 'meminta izin mikrofon…'
       : v.mic === 'error' ? `<span class="bad">${esc(v.err)}</span>` : 'mic belum aktif';
-    const btn = v.mic === 'ready' || v.mic === 'asking' ? '' : '<button data-a="mic">🎙 Aktifkan mic</button>';
-    return `<div class="voice-bar">🎙 Tahan <b>${esc(v.keys[0])}</b> = bicara ke tim · <b>${esc(v.keys[1])}</b> = ke semua — ${st}${btn}</div>`;
+    const btn = v.mic === 'ready' || v.mic === 'asking' ? '' : '<button data-a="mic">Aktifkan mic</button>';
+    const how = this.api.mobile() ? 'tahan <b>MIC</b> = bicara ke tim'
+      : `tahan <b>${esc(v.keys[0])}</b> = bicara ke tim · <b>${esc(v.keys[1])}</b> = ke semua`;
+    return `<div class="voice-bar">Voice: ${how} — ${st}${btn}</div>`;
   }
 
   /** Ikon "sedang bicara" di baris pemain room (diperbarui di tempat ±10×/detik, tanpa menggambar ulang). */
@@ -1240,11 +1245,11 @@ export class Menus {
     this.root.querySelectorAll<HTMLElement>('[data-talk]').forEach(el => el.classList.toggle('on', on.has(el.dataset.talk!)));
   }
 
-  /** Tombol bisukan chat pemain (🔈 aktif / 🔇 dibisukan); label opsional (nama di menu pause). */
+  /** Tombol bisukan chat pemain (ikon speaker CSS; dibisukan = silang merah); label opsional (nama di menu pause). */
   private muteBtn(pid: string, label: string) {
     const on = this.api.isMuted(pid);
-    return `<button class="mute${on ? ' on' : ''}" data-mute="${esc(pid)}" title="${on ? 'Aktifkan lagi chat & suara pemain ini' : 'Bisukan chat & suara pemain ini'}">`
-      + `${on ? '🔇' : '🔈'}${label ? ' ' + esc(label) : ''}</button>`;
+    return `<button class="mute${on ? ' on' : ''}" data-mute="${esc(pid)}" title="${on ? 'Aktifkan lagi chat & suara pemain ini' : 'Bisukan chat & suara pemain ini'}"`
+      + ` aria-pressed="${on}"><i class="spk"></i>${label ? ' ' + esc(label) : ''}</button>`;
   }
 
   /** Menu pause online: panel chat + daftar bisukan teman. */
@@ -1265,7 +1270,7 @@ export class Menus {
   private copyReport(m: HTMLElement, btn: Element | null) {
     const text = blackbox.report();
     const done = (ok: boolean) => {
-      if (btn) btn.textContent = ok ? '✔ Laporan disalin — tempel ke chat' : 'Salin manual dari kotak di bawah';
+      if (btn) btn.textContent = ok ? 'Laporan disalin — tempel & kirim ke pengembang' : 'Salin manual dari kotak di bawah';
       if (ok || m.querySelector('.bb-text')) return;
       const ta = document.createElement('textarea');
       ta.className = 'bb-text'; ta.readOnly = true; ta.value = text;

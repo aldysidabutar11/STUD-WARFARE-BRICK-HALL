@@ -89,7 +89,9 @@ describe('Medali', () => {
   it('first blood, headshot, melee', () => {
     expect(nextMedal(fresh(), 0, { ...o, firstBlood: true }).medal).toBe('FIRST BLOOD');
     expect(nextMedal(fresh(), 0, { ...o, headshot: true }).medal).toBe('HEADSHOT');
-    expect(nextMedal(fresh(), 0, { ...o, weapon: 'melee' as never }).medal).toBe('PUKULAN TELAK');
+    expect(nextMedal(fresh(), 0, { ...o, weapon: 'melee' as never }).medal).toBe('BEATDOWN');
+    expect(nextMedal(fresh(), 0, { ...o, weapon: 'karambit' as never }).medal).toBe('BLADE MASTER');
+    expect(nextMedal(fresh(), 0, { ...o, weapon: 'k400' as never }).medal).toBe('GRENADE KILL');
   });
   it('sinkron dengan Entity.streak (QA 2026-12-02): ronde baru Eliminasi/Bomb menolkan streak → 3 + 2 kill tanpa KILLING SPREE', () => {
     const st = fresh();

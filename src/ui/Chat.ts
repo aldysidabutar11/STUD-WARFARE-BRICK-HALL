@@ -65,7 +65,7 @@ export class ChatUI {
     this.bar.style.display = 'none';
     this.quick.style.display = 'none';
     const typeRow = el('div', 'cq-i cq-type m-only');
-    typeRow.append(el('b', '', '⌨'), ' Ketik pesan tim…');
+    typeRow.append(el('b', '', '›'), ' Ketik pesan tim…');
     onTap(typeRow, () => { this.closeQuick(); this.onTypeRequest?.(); });
     this.quick.append(el('div', 'cq-h', 'PESAN CEPAT → TIM'),
       ...QUICK.map((q, i) => {
@@ -169,7 +169,7 @@ export class ChatUI {
 
   private row(m: ChatMsg): HTMLElement {
     const r = el('div', 'chat-line' + (m.quick ? ' quick' : '') + (m.bot ? ' bot' : ''));
-    const nm = el('b', m.team === 'red' ? 't-red' : 't-blue', (m.dead ? '☠ ' : '') + m.name + (m.bot ? ' (bot)' : ''));
+    const nm = el('b', m.team === 'red' ? 't-red' : 't-blue', m.name + (m.bot ? ' (bot)' : '') + (m.dead ? ' (mati)' : ''));
     r.append(el('span', 'tg ' + m.scope, scopeTag(m.scope)), ' ', nm, ': ', el('span', 'tx', m.text));
     return r;
   }

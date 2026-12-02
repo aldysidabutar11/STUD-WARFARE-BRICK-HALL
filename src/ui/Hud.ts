@@ -72,8 +72,8 @@ export function actionPrompt(dev: PromptDev, b: Binds, kind: PromptKind, arg = '
   const key = (a: Action) => `[${dev === 'pad' ? PAD_NAME[PAD_PROMPT[a] ?? PAD.X] : keyLabel(b[a])}]`;
   const touch = dev === 'touch';
   switch (kind) {
-    case 'plant': return `Tahan ${touch ? 'TANAM' : key('pickup')} untuk menanam bom di ${arg} (${C4.plantTime.toFixed(1)} s)`;
-    case 'defuse': return `Tahan ${touch ? 'JINAK' : key('pickup')} untuk menjinakkan bom (${C4.defuseTime.toFixed(1)} s)`;
+    case 'plant': return `Tahan ${touch ? 'TANAM' : key('pickup')} untuk menanam bom di ${arg} (${+C4.plantTime.toFixed(1)} detik)`;
+    case 'defuse': return `Tahan ${touch ? 'JINAK' : key('pickup')} untuk menjinakkan bom (${+C4.defuseTime.toFixed(1)} detik)`;
     case 'pickup': return touch ? `Ketuk AMBIL: ${arg}` : `${key('pickup')} ${arg}`;
     case 'empty': return touch ? 'Amunisi habis — ketuk slot 2 (pistol) · PUKUL' : `Amunisi habis — ${key('pistol')} pistol · ${key('melee')} pukul`;
     case 'emptyMelee': return touch ? 'Amunisi habis — PUKUL' : `Amunisi habis — ${key('melee')} pukul`;
@@ -351,7 +351,7 @@ export class Hud {
   update(dt: number, p: Entity | null, spreadDeg: number, showBoard: boolean) {
     this.updateFlash(p);
     const kc = ctx.killcam, replay = !!kc?.replaying;
-    const pw = ctx.net.role === 'client' && p && p.ping >= XCFG.net.pingWarn ? `⚠ Ping ${p.ping} ms` : '';
+    const pw = ctx.net.role === 'client' && p && p.ping >= XCFG.net.pingWarn ? `Ping tinggi · ${p.ping} ms` : '';
     if (this.last.pingWarn !== pw) { this.last.pingWarn = pw; this.pingWarn.textContent = pw; this.pingWarn.style.display = pw ? 'block' : 'none'; }
     this.root.classList.toggle('replay', replay);
     this.kc.style.display = replay ? 'block' : 'none';
@@ -403,7 +403,7 @@ export class Hud {
     });
     const md = MELEES[w.melee];
     const wn = knifeHeld ? `${md.name} · lari +${Math.round((md.moveMult - 1) * 100)}%` : grenadeHeld ? 'Granat K-400' : flashHeld ? 'Flashbang · membutakan, tanpa damage'
-      : gunHeld ? `${w.def.name} · ${SCOPES[w.scope.id].name}` : 'Senjata utama dibuang';
+      : gunHeld ? w.def.name : 'Senjata utama dibuang';
     this.set('wn', wn, () => ((this.ammo.children[0] as HTMLElement).textContent = wn));
     // bar slot: tombol sesuai binds, slot aktif menyala, slot kosong redup
     const b = ctx.settings.binds;
@@ -527,8 +527,8 @@ export class Hud {
     if (ctx.match.mode !== 'bomb' || !p.alive || ctx.match.state !== 'PLAYING') return null;
     const C4 = BOMB_CFG.c4;
     this.bombUse = true;   // menanam / menjinakkan / bisa tanam / bisa jinak = tombol TANAM / JINAK tampil (mode HP)
-    if (b.planter === p.id) return `MENANAM BOM… ${Math.max(0, C4.plantTime - b.plantT).toFixed(1)} s`;
-    if (b.defuser === p.id) return `MENJINAKKAN BOM… ${Math.max(0, C4.defuseTime - b.defuseT).toFixed(1)} s`;
+    if (b.planter === p.id) return `MENANAM BOM… ${Math.max(0, C4.plantTime - b.plantT).toFixed(1)} detik`;
+    if (b.defuser === p.id) return `MENJINAKKAN BOM… ${Math.max(0, C4.defuseTime - b.defuseT).toFixed(1)} detik`;
     const site = b.canPlant(p);
     if (site) return actionPrompt(dev, ctx.settings.binds, 'plant', site);
     if (b.canDefuse(p)) return actionPrompt(dev, ctx.settings.binds, 'defuse');
@@ -543,7 +543,7 @@ export class Hud {
     this.set('mode', mode, () => { this.score.classList.toggle('practice', mode === 'practice'); this.pips.style.display = isRoundMode(mode) ? 'flex' : 'none'; });
     if (mode === 'practice') {
       const p = ctx.player, k = p ? p.stats.kills : 0, acc = p && p.stats.shots ? Math.round(100 * p.stats.hits / p.stats.shots) : 0;
-      this.set('prac', `${k}|${acc}`, () => (this.score.children[0].textContent = `LATIHAN · ${k} dummy jatuh · akurasi ${acc}%`));
+      this.set('prac', `${k}|${acc}`, () => (this.score.children[0].textContent = `LATIHAN · ${k} target jatuh · akurasi ${acc}%`));
     } else {
       this.set('sb', s.blue, () => (this.score.children[0].textContent = `BIRU ${s.blue}`));
       this.set('sr', s.red, () => (this.score.children[2].textContent = `${s.red} MERAH`));

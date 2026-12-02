@@ -24,9 +24,9 @@ export function nextMedal(st: KillTrack, now: number, o: { headshot: boolean; fi
   if (streak) return { medal: streak, tier: 3 + Math.min(3, st.streak / 5) };
   if (st.multi >= 2) return { medal: st.multi >= 5 ? 'MEGA KILL' : MULTI_NAMES[st.multi], tier: Math.min(5, st.multi) };
   if (o.firstBlood) return { medal: 'FIRST BLOOD', tier: 2 };
-  if (o.weapon === 'melee') return { medal: 'PUKULAN TELAK', tier: 1 };
-  if (isMeleeId(o.weapon)) return { medal: 'AHLI PISAU', tier: 1 };
-  if (o.weapon === 'k400') return { medal: 'LEDAKAN!', tier: 1 };
+  if (o.weapon === 'melee') return { medal: 'BEATDOWN', tier: 1 };
+  if (isMeleeId(o.weapon)) return { medal: 'BLADE MASTER', tier: 1 };
+  if (o.weapon === 'k400') return { medal: 'GRENADE KILL', tier: 1 };
   if (o.headshot) return { medal: 'HEADSHOT', tier: 0 };
   return { medal: null, tier: 0 };
 }
@@ -78,7 +78,7 @@ export class Announcer {
     });
     bus.on('assist', (e) => {
       if (!ctx.player || e.entityId !== ctx.player.id) return;
-      this.popup(`+${XA.assistScore}`, e.flash ? 'Assist flash' : 'Assist');
+      this.popup(`+${XA.assistScore}`, e.flash ? 'Flash Assist' : 'Assist');
       ctx.audio.playUi(R.assistTick, 0.8);
     });
   }

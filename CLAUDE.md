@@ -1,4 +1,4 @@
-# Stud Warfare: Brick Hall — memori proyek untuk Claude Code
+# Stud Warfare — memori proyek untuk Claude Code
 
 ## Sumber kebenaran
 - Spesifikasi lengkap: Stud_Warfare_Brick_Hall_GDD_v2.pdf (versi teks: stud_warfare_brick_hall_gdd_v2_0.md — hasil konversi, PDF menang bila beda).
@@ -248,7 +248,7 @@
     X = ambil saat dekat senjata tim (menggantikan reload saat itu); buang senjata tidak dipetakan di gamepad.
   - Pisau: Melee.ts jenis 'butt' (F, popor) | 'slash' (45 / belakang 90, 0.45 s) | 'stab' (70 / belakang 100, 1.0 s); jangkauan/kerucut/aturan
     belakang = XCFG.melee. Lari ×1.10 lewat MoveIntent.speedMult (lintasan lompat ±10% lebih jauh; dicek: tidak membuka area baru — celah
-    terdekat landing tangga ↔ jembatan 7 u, keduanya sudah tersambung). Killfeed "Pisau", medali "AHLI PISAU". Bot tidak memakai pisau.
+    terdekat landing tangga ↔ jembatan 7 u, keduanya sudah tersambung). Killfeed "Pisau", medali "BLADE MASTER". Bot tidak memakai pisau.
   - Tampilan (revisi atas laporan pengguna "pisau jelek, animasi kurang dramatis"): model pisau = profil asli diekstrusi
     (ExtrudeGeometry: bilah clip-point berperut + bevel tajam berkilat, alur bilah, punggung bergerigi, pelindung, gagang karet beralur
     jari, pommel; non-indexed + vertex color, 1 draw call). FPS: kepalan menggenggam gagang (punggung tangan, 4 jari melingkar, jempol),
@@ -278,7 +278,7 @@
   pandang × (1 − putih)) + kaget + EVADE menjauhi titik ledak selama putih total; sadar flash (lihat / dengar pantulan) & memalingkan
   muka (kekuatan × 0.25) dengan peluang Mudah/Normal/Sulit 0.1/0.35/0.65; pelempar selalu memalingkan muka; memakai flash sebelum
   maju (wantGrenade: flash dulu dengan peluang 0.3/0.5/0.7, sasaran 6–34 u (dulu 26), tidak ada rekan ≤ 10 u dari titik ledak, dimasak agar
-  meledak di udara dekat sasaran). Assist flash (+50, "Assist flash"): korban dibutakan (s ≥ 0.3) musuhnya ≤ 3 s sebelum mati / masih
+  meledak di udara dekat sasaran). Assist flash (+50, popup "Flash Assist"): korban dibutakan (s ≥ 0.3) musuhnya ≤ 3 s sebelum mati / masih
   silau. VFX `Vfx.flashBurst`, suara `R.flashBang`, radar titik putih tanpa lingkaran ledak, tanpa ikon bahaya HUD. Terukur (browser):
   lempar ke depan → putih total 2.2 s, jernih 4.0 s; bot musuh & setim di depan flash: putih 3 s, EVADE, tidak melihat 1.5 s
   kemudian; 60 s TDM: bot melempar 1 flash + 3 K-400; online: flash di depan kamera teman → putih penuh di klien, lemparan teman
@@ -541,7 +541,7 @@
     target + tarikan ≤ 6°/s HANYA saat pemain sedang membidik / bergerak, tidak pernah melewati target. Setelan `aimAssist` (bawaan ON),
     hanya pemain sentuh (PC & gamepad tanpa assist).
   - HUD/menu HP (hud.css "Mode HP"): radar 108 px kiri atas, killfeed tengah atas, chat di bawah radar (maks 4 baris), amunisi + slot
-    (diketuk) + HP tengah bawah; lapisan sentuh di BAWAH #hud (z-index 1) tetapi di atas kanvas; menu bisa digulir & 2 kolom; "⚡ Main Cepat"
+    (diketuk) + HP tengah bawah; lapisan sentuh di BAWAH #hud (z-index 1) tetapi di atas kanvas; menu bisa digulir & 2 kolom; "Main Cepat"
     (TDM lawan bot, khusus HP); petunjuk kontrol saat pertama main (`touchHintSeen`) & dari "Kontrol"; overlay "putar HP" saat potret;
     Pengaturan → tab "Sentuh & Gyro" (semua setelan + status gyro langsung + Aktifkan / Kalibrasi (hanya yang relevan tampil) + editor
     tata letak + petunjuk).
@@ -762,7 +762,7 @@
     `GameLoop.setKeepAlive(true)` saat host: Worker (blob) menjalankan frame tanpa render bila rAF berhenti > 100 ms (tab di belakang).
   - UI (Menus.showLobbyHome(back, code, message) / showRoom(notice) / refreshRoom, CSS hud.css): Gabung = koneksi sungguhan dengan pesan
     gagal (notfound/full/started/timeout/failed); badge status (Menyiapkan / Online — n teman / Uji lokal / Terhubung ke host);
-    aksi room lewat `MenuApi.roomAct` (host: ubah + siarkan; klien: kirim ke host); "＋ Teman (simulasi)" hanya host (dimainkan bot).
+    aksi room lewat `MenuApi.roomAct` (host: ubah + siarkan; klien: kirim ke host); "+ Teman simulasi" hanya host & hanya dengan DEBUG (dimainkan bot).
   - Terukur (2 jendela Chromium, signaling antar-tab): gabung ±0.8 s; posisi klien = host (< 0.002 u); koreksi prediksi: f32 → 7 per
     5 s gerak menempel rak, f64 → 1 per 8 s; dengan `?netlag=55&netjitter=15&netloss=2` (ping ±120 ms) 0 koreksi; tembak target strafe
     12 u: kena 98% dengan lag compensation vs 86% tanpa; keep-alive: rAF host dimatikan → tetap 59 tick/s & 19.9 snapshot/s.
@@ -1044,7 +1044,7 @@
     u16), slot snapshot 3 bit (SLOTS ar/knife/grenade/flash/pistol — dulu 'flash' tidak tercatat → boneka tampak memegang senapan),
     OwnState ammo2/reserve2/mode2, MiscFx 8 = kokang.
   - Jarak dekat (`MELEES`): ringan = 'slash', berat = 'stab' (Melee.kindSpec per entitas; jangkauan, lari, angkat per senjata; backstab
-    × dokumen); KillWeapon = id melee (killfeed nama, medali AHLI PISAU semua melee).
+    × dokumen); KillWeapon = id melee (killfeed nama, medali BLADE MASTER semua melee).
   - Tampilan: 30 model prosedural (`combat/weaponModelsX.ts`, perkakas `combat/modelKit.ts`: Builder, irons(), rail(), finish() →
     WeaponModel {geometry lengkap, vmGeometry tanpa bagian bergerak, part pump/bolt/slide + pivot, leftHand, pistol}); aturan sama
     dengan AR: sumbu laras y 0.28, garis bidik besi y IRON_Y, rel optik y 0.38 (sightline diuji untuk semua senjata × iron/red dot/holo);
@@ -1240,7 +1240,7 @@
     → `submitLeaderboard` (sekali per seed host = match_key; humans = entitas non-bot di NetStart; `buildReport` menjepit ke constraint
     database dan menolak match tak memenuhi syarat; gangguan jaringan → coba ulang sekali) + status di layar hasil (`Menus.setResultNote`).
     Username akun = nama pemain room (kolom nama Main Bareng terkunci).
-  - UI (`Menus`): menu utama 2 kartu (`.main-wrap`; kartu utama 470 px) — panel 🏆 Peringkat (Minggu ini / Sepanjang masa, 13 papan,
+  - UI (`Menus`): menu utama 2 kartu (`.main-wrap`; kartu utama 470 px) — panel Peringkat (Minggu ini / Sepanjang masa, 13 papan,
     baris dibangun dengan textContent), tombol akun; layar Akun (`showAccount`; digambar ulang hanya bila ringkasan keadaan berubah
     (`accountSig`) agar ketikan tidak hilang saat token diperbarui); datang dari link reset / baru masuk tanpa username → layar Akun otomatis.
   - Header situs `vercel.json`: CSP (`script-src 'self' 'wasm-unsafe-eval'` untuk Rapier, `worker-src blob:` untuk keep-alive & realtime,
@@ -1674,6 +1674,35 @@
     Skrip lokal (scratchpad, bisa hilang): pw/bos_look.js, bos_bots.js, bos_glass.js, bos_drop.js, bos_perf.js, bos_online.js, bos_menu.js.
   - Belum: bot tidak menembak kaca dengan sengaja untuk membuka jalan (dokumen opsional); krey bambu hanya visual (tanpa collider
     sama sekali — sesuai dokumen "peluru tembus").
+
+- Redaksional menyeluruh (permintaan pengguna 2026-12-02: "tulisan yang masih kurang / jelek / harusnya tidak ditampilkan"; keputusan
+  pengguna: bahasa Indonesia + istilah game lazim, medali bahasa Inggris, tombol tanpa emoji, nama game cukup "STUD WARFARE", teks boot
+  "Memuat fisika & membangun map…" → animasi). ATURAN untuk teks baru (PC & HP):
+  - Sapaan "kamu". Istilah game lazim tetap Inggris (Kill, Headshot, Assist, Loadout, Room, Host, Respawn, Killcam, ADS, Sprint, Reload,
+    TDM, Bomb Mission). Medali SEMUA Inggris (FIRST BLOOD, HEADSHOT, DOUBLE/TRIPLE/MULTI/MEGA KILL, KILLING SPREE, RAMPAGE, UNSTOPPABLE,
+    GODLIKE, BEATDOWN = popor F, BLADE MASTER = senjata jarak dekat, GRENADE KILL = K-400; popup "Flash Assist"). Nama papan peringkat
+    (Ahli Pisau, Raja Granat, Si Penyilau, …) tetap Indonesia — papan, bukan medali.
+  - Tanpa emoji di tombol / label / status; simbol polos boleh (✓ × ✕ · — … → ★ ◎ ● ½ ⅓). Ikon UI = CSS: bar bicara `.slot .talk`
+    (3 batang), speaker bisukan `.mute .spk` (dibisukan = × merah), titik bicara HUD `.vtalk div::before`, tag `.dev-ic` "HP".
+  - Aktif / Nonaktif (bukan On/Off); "detik" (bukan "s") di kalimat, prompt & hitung mundur tanam/jinak; jarak ke pemain dalam METER
+    (1 u = 0.36 m, `XCFG.killcam.unitToMeter`; peran kartu senjata ikut); elipsis "…"; tanpa jargon pengembang (GDD, build, SQL, satuan u,
+    "dummy" → "Target"). Nama tombol dari binds (`keyLabel`) / perangkat — HP: nama tombol sentuh (TEMBAK, ADS, TANAM, JINAK, MIC,
+    "ketuk slot C4"), HP tidak punya voice ke semua (MIC = tim). Jangan menulis huruf tombol mati di teks.
+  - Teks khusus pengembang (+ Teman simulasi & penjelasannya, petunjuk SQL / env Supabase) hanya lewat `core/debugGate.DEBUG`; pengguna
+    biasa melihat pesan umum ("… sedang tidak tersedia").
+  - Nama "Stud Warfare" (title, manifest, judul menu tanpa subjudul BRICK HALL; repo GitHub tetap). Layar memuat `#loading` (index.html):
+    judul + 4 balok stud melompat (`.ld-bricks`, CSS murni, prefers-reduced-motion = berkedip) + nama map saat ganti map (`.ld-sub`,
+    `Game.showMapLoading`, aria-label "Memuat <map>"); boot gagal → kelas `failed` + pesan ramah + detail error kecil (main.ts).
+  - TIDAK diubah: nama senjata / map / skin / karakter / mode, format skor GDD §13 ("BIRU 12 — 9 MERAH · 07:32"), "Respawn dalam N..." &
+    "Terlindungi" (literal GDD §13), ikon headshot killfeed ◎, overlay F3, panel debug, deskripsi map, teks kotak hitam (tests/blackbox.test.ts).
+  - Ikut diperbaiki (tampilan): kartu "Dibunuh oleh" di HP menimpa "Respawn dalam N..." (kartu 26%, pesan 34%) → kartu di atas baris
+    pesan; label kecil tombol menu (`small.bsub`) tidak terpotong di tengah nama map; nama optik tidak dobel di nama senjata panel amunisi
+    (sudah di baris meta); target Latihan bernomor per jenis ("Target 1…", "Target Gerak 1…"; dulu "Dummy" memakai indeks semua target);
+    deskripsi papan mingguan ". Reset Senin 00:00 WIB (N hari lagi)." (dulu ". · reset …"); ping room tinggi = merah tanpa ikon ⚠.
+  - Cara cek (skrip lokal scratchpad, bisa hilang): pw/text_sweep.js <outdir> <tag> [port] (env ONLY=pc|hp; 73 layar — menu, semua tab,
+    room + teman HP tiruan, loadout, akun, HUD 4 mode, papan skor, pesan cepat, pause, kartu mati, killcam, hasil, layar memuat; foto
+    + teks terlihat per layar ke <tag>_texts.md), pw/fix_check.js, pw/talk_check.js (stub `menus.updateTalking` agar kelas .on bertahan),
+    copy/sheet.py (lembar kontak).
 
 ## Status
 - Fase selesai: 0–8 (MVP lengkap) + fitur pasca-MVP di atas.

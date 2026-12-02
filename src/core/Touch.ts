@@ -100,7 +100,7 @@ export class TouchControls {
     this.area.className = 'touch-area';
     this.stickBase.className = 'tstick'; this.stickKnob.className = 'tknob';
     this.stickBase.appendChild(this.stickKnob);
-    this.lockPill.className = 'tlock'; this.lockPill.textContent = '🔒 LARI';
+    this.lockPill.className = 'tlock'; this.lockPill.textContent = 'LARI TERKUNCI';
     this.area.append(this.stickBase, this.lockPill);
     for (const id of TOUCH_IDS) {
       const b = document.createElement('div');
