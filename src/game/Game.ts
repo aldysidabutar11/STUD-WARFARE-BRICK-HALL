@@ -40,6 +40,7 @@ import { ArcTrace, throwLaunch, traceThrow } from '../combat/throwArc';
 import { ThrowArcView } from '../vfx/ThrowArcView';
 import { buttProgress, knifeProgress, startMelee, updateMelee } from '../combat/Melee';
 import { WeaponDrops } from '../combat/WeaponDrops';
+import { MagDrops } from '../vfx/MagDrops';
 import { heldOf } from '../combat/Slots';
 import { detectDevice, enterMobileFullscreen, resolveMobile } from '../core/Device';
 import { normAngle } from '../core/touchMath';
@@ -318,6 +319,7 @@ export class Game {
     ctx.grenades.noticed = (bot, id) => bot.bot?.flashNoticed(id) ?? false;
     engine.scene.add(this.arc.group);
     ctx.drops = new WeaponDrops(engine.scene, engine.preset.shadowMap > 0);
+    ctx.magDrops = new MagDrops(engine.scene, engine.preset.shadowMap > 0);
     ctx.bomb = new BombSystem(engine.scene);
     ctx.teams = new TeamManager();
     ctx.match = new MatchManager();
@@ -961,7 +963,7 @@ export class Game {
     this.killcam.stop(); this.stopSpectate();
     this.endNet();
     this.disposeEntities();
-    ctx.grenades.clear(); ctx.drops.clear(); ctx.vfx.clear(); ctx.deathFx.clear(); ctx.props.reset(); ctx.bomb.reset();
+    ctx.grenades.clear(); ctx.drops.clear(); ctx.magDrops.clear(); ctx.vfx.clear(); ctx.deathFx.clear(); ctx.props.reset(); ctx.bomb.reset();
     ctx.spawns.groupOf = t => t;
     ctx.match.set('MENU');
     ctx.hud.setVisible(false);
@@ -2458,7 +2460,7 @@ export class Game {
     // 3. timer sumbu granat → world.step() → props, mayat
     ctx.grenades.fixedUpdate(dt);
     physics.step();   // = world.step() tanpa pemetaan ulang O(n collider) Rapier (Physics.step)
-    ctx.grenades.postStep(); ctx.drops.postStep(); ctx.bomb.postStep();
+    ctx.grenades.postStep(); ctx.drops.postStep(); ctx.magDrops.postStep(); ctx.bomb.postStep();
     this.hostRep?.afterStep();                                              // senjata remote + snapshot 20 Hz
     if (this.clientRep && this.cmd && p) this.clientRep.afterStep(this.cmd, p);   // simpan prediksi + kirim perintah
     ctx.props.fixedUpdate(dt);
@@ -2574,7 +2576,8 @@ export class Game {
       ctx.map.light.sample(e.renderPos.x, e.renderPos.y + 3, e.renderPos.z, this.probe);
       e.char.setProbe(this.probe.sky, this.probe.bounce);
       a.speed = c.speedH; a.sprinting = c.sprinting; a.crouchT = c.crouchT; a.airborne = !c.grounded; a.pitch = e.pitch;
-      a.reload = e.weapon.reloadProgress; a.throwPose = this.throwPose(e); a.lowReady = c.sprinting; a.melee = buttProgress(e);
+      a.reload = e.weapon.reloadProgress; a.reloadEmpty = e.weapon.reloadEmpty;
+      a.throwPose = this.throwPose(e); a.lowReady = c.sprinting; a.melee = buttProgress(e);
       a.held = heldOf(e.weapon.slot, e.weapon.hasPrimary, e.grenadeState); a.knife = knifeProgress(e); a.knifeStab = e.meleeKind === 'stab';
       a.knifeAlt = e.slashAlt;
       a.vx = c.vel.x; a.vz = c.vel.z; a.yaw = e.yaw; a.stepPhase = THREE.MathUtils.lerp(c.prevStepPhase, c.stepPhase, alpha);
@@ -2596,7 +2599,8 @@ export class Game {
           held: heldOf(p.weapon.slot, p.weapon.hasPrimary, p.grenadeState), melee: buttProgress(p), knife: knifeProgress(p),
           knifeStab: p.meleeKind === 'stab', knifeAlt: p.slashAlt, equip: p.weapon.equipFrac, cooking: p.grenadeState === 'COOKING', overhand: p.throwOver,
           vx: cm.localVx, vz: this.localVz, vy: p.ctrl.velY, stepPhase: cm.stepPhase,
-          cycle: p.weapon.gun.cycleProgress(ctx.time), shell: p.weapon.def.reload === 'shell' });
+          cycle: p.weapon.gun.cycleProgress(ctx.time), shell: p.weapon.def.reload === 'shell', reloadEmpty: p.weapon.reloadEmpty,
+          magEmpty: p.weapon.holdingGun && p.weapon.ammo === 0 });
       }
     } else if (!replay) this.engine.showViewmodel = false;
     if (p && this.inMatch && !p.alive && this.killcam.active) {
@@ -2615,6 +2619,7 @@ export class Game {
     ctx.grenades.update(alpha);
     this.updateThrowArc(p, replay);
     ctx.drops.update(dt, alpha);
+    ctx.magDrops.update(dt, alpha);
     ctx.bomb.update(dt, alpha);
     ctx.props.update(alpha);
     ctx.deathFx.update(alpha);

@@ -7,10 +7,11 @@ import type { ArId, ScopeId, WeaponId } from '../config/weaponsData';
 import type { MeleeId } from '../config/weaponsExtra';
 import { SCOPES } from '../config/weaponsData';
 import { XCFG } from '../config/extraConfig';
-import { BORE_Y, Builder, IRON_Y, VM_SCALE, finish, type WeaponModel } from './modelKit';
+import { BORE_Y, Builder, IRON_Y, VM_SCALE, finish, magAxis, type WeaponModel } from './modelKit';
 import { X_MODELS } from './weaponModelsX';
+import { RELOAD_OF } from './reloadAnim';
 
-export { VM_SCALE, type MovingPart, type WeaponModel } from './modelKit';
+export { VM_SCALE, type MovingPart, type ReloadItem, type WeaponModel } from './modelKit';
 
 interface Spec {
   total: number; barrel: number; color: number; accent: number; magColor: number;
@@ -43,6 +44,8 @@ export function weaponModel(id: WeaponId, withIron = true): WeaponModel {
   if (hit) return hit;
   const model = isAr(id) ? arModel(id, withIron) : X_MODELS[id](withIron);
   if (!isAr(id)) model.geometry.userData.custom = true;   // IK Venny: tangan kiri di titik model (bukan perkiraan dari panjang)
+  model.style = RELOAD_OF[id].style; model.charge = RELOAD_OF[id].charge;
+  model.geometry.userData.model = model;                  // rig TPS: dari mesh senjata ke model (benda reload, gaya reload)
   cache.set(key, model);
   return model;
 }
@@ -73,13 +76,14 @@ function arModel(id: ArId, withIron: boolean): WeaponModel {
   if (s.feature === 'rail') for (let z = recvFront + 0.05; z > recvFront - 0.5; z -= 0.12) b.box(-0.06, 0.36, z, 0.06, 0.40, z - 0.06, dark);
   // grip
   b.box(-0.07, -0.42, 0.12, 0.07, 0.13, -0.06, dark, D2R(-14), new THREE.Vector3(0, 0.1, 0.03));
-  // magazine
+  // magazine (benda reload: dicabut & diganti tangan kiri saat reload — combat/reloadAnim)
   const magZ = s.bullpup ? 0.32 : -0.42;
   const magPivot = new THREE.Vector3(0, 0.12, magZ);
-  if (s.mag === 'straight') b.box(-0.075, -0.45, magZ + 0.11, 0.075, 0.12, magZ - 0.11, s.magColor, D2R(s.magAngle), magPivot);
+  const mb = new Builder();
+  if (s.mag === 'straight') mb.box(-0.075, -0.45, magZ + 0.11, 0.075, 0.12, magZ - 0.11, s.magColor, D2R(s.magAngle), magPivot);
   else {
-    b.box(-0.075, -0.2, magZ + 0.11, 0.075, 0.12, magZ - 0.11, s.magColor, D2R(s.magAngle), magPivot);
-    b.box(-0.075, -0.5, magZ + 0.13, 0.075, -0.18, magZ - 0.09, s.magColor, D2R(s.magAngle * 2), magPivot);
+    mb.box(-0.075, -0.2, magZ + 0.11, 0.075, 0.12, magZ - 0.11, s.magColor, D2R(s.magAngle), magPivot);
+    mb.box(-0.075, -0.5, magZ + 0.13, 0.075, -0.18, magZ - 0.09, s.magColor, D2R(s.magAngle * 2), magPivot);
   }
   // popor
   if (s.stock === 'tele') { b.box(-0.06, 0.18, 0.35, 0.06, 0.28, 0.75, dark); b.box(-0.09, 0.02, 0.7, 0.09, 0.34, 0.95, s.color); }
@@ -112,6 +116,7 @@ function arModel(id: ArId, withIron: boolean): WeaponModel {
     opticMount: new THREE.Vector3(0, 0.38, s.bullpup ? -0.1 : -0.3),
     leftHand: new THREE.Vector3(-0.08, -0.12, -1.2),
     length: s.total,
+    item: { b: mb, pivot: magPivot, axis: magAxis(s.magAngle), len: 0.42, inGun: true },
   });
 }
 

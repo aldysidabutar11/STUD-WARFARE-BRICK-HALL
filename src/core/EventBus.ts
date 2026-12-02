@@ -58,8 +58,21 @@ export interface GameEvents {
   footstep: { entityId: number; material: SurfaceMaterial; position: THREE.Vector3; loud: boolean; land?: boolean };
   'match:state': { state: MatchStateName; scores: [number, number]; timeLeft: number };
   impact: { position: THREE.Vector3; normal: THREE.Vector3; material: SurfaceMaterial | 'book' | 'body' };
-  /** Magazen: 3 tahap bunyi. Reload selongsong (shotgun): 0 mulai, 1 tiap selongsong masuk, 2 selesai. */
+  /** Reload selongsong (shotgun tabung): 0 mulai, 1 tiap selongsong masuk, 2 selesai. Reload magazen → 'reloadCue'. */
   reload: { entityId: number; stage: 0 | 1 | 2 };
+  /** Cue animasi reload (combat/reloadAnim CUE: magazen keluar, kantong, magazen masuk, tepuk, kokang, slide, bolt, tutup, sabuk,
+   *  laras patah, selongsong terlempar, klip) — dipancarkan rig karakter TPS saat timeline melewatinya (bunyi; sinkron dengan animasi,
+   *  juga untuk boneka online). */
+  reloadCue: { entityId: number; cue: number };
+  /** Benda reload dilepas (magazen lama, selongsong S686, klip Kar98k): pose dunia benda (titik pasang) + arah keluarnya → vfx/MagDrops.
+   *  matrix & axis = objek sementara milik pengirim (salin segera). kind: dari tangan / meluncur dari lubangnya / terlempar / klip. */
+  'mag:drop': { entityId: number; geometry: THREE.BufferGeometry; matrix: THREE.Matrix4; axis: THREE.Vector3;
+    kind: 'hand' | 'slide' | 'eject' | 'clip'; count: number; step: THREE.Vector3;
+    /** Topeng layer mesh senjata pengirim: pemain lokal (layer 1, tak terlihat kamera FPS) → benda jatuh ikut tersembunyi sebentar
+     *  (viewmodel sudah menampilkan salinannya jatuh keluar layar), lalu jadi benda dunia biasa (layer 0). */
+    layers: number };
+  /** Benda reload yang jatuh menumbuk lantai / dinding (bunyi). */
+  'mag:land': { position: THREE.Vector3; speed: number; material: SurfaceMaterial; shell: boolean };
   /** Kokang pompa / bolt setelah tembakan (bunyi & animasi). */
   cycle: { entityId: number; kind: 'pump' | 'bolt' };
   dryfire: { entityId: number };

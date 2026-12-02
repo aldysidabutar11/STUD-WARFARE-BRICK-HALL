@@ -2,6 +2,7 @@
 // mati putar ulang ±3 s dari mata pembunuh memakai rig "ghost" terpisah (rig asli tetap dipakai simulasi & hitbox).
 // Juga kamera kematian yang menoleh ke pembunuh + data kartu "Dibunuh oleh".
 import * as THREE from 'three';
+import { decodeReloadP as reloadP, encodeReload } from '../combat/reloadAnim';
 import { CFG } from '../config/gameConfig';
 import { XCFG } from '../config/extraConfig';
 import { SCOPES, WEAPONS, type ScopeId, type WeaponId } from '../config/weaponsData';
@@ -124,7 +125,8 @@ export class Killcam {
       const c = e.ctrl;
       tr[o + FX] = c.pos.x; tr[o + FY] = c.pos.y; tr[o + FZ] = c.pos.z; tr[o + FYAW] = e.yaw; tr[o + FPITCH] = e.pitch;
       tr[o + FCROUCH] = c.crouchT; tr[o + FSPEED] = c.speedH; tr[o + FSPRINT] = c.sprinting ? 1 : 0; tr[o + FAIR] = c.grounded ? 0 : 1;
-      tr[o + FALIVE] = e.alive ? 1 : 0; tr[o + FRELOAD] = e.weapon.reloadProgress; tr[o + FADS] = e.weapon.adsActive ? 1 : 0;
+      tr[o + FALIVE] = e.alive ? 1 : 0; tr[o + FADS] = e.weapon.adsActive ? 1 : 0;
+      tr[o + FRELOAD] = encodeReload(e.weapon.reloadProgress, e.weapon.reloadEmpty);
       tr[o + FMELEE] = buttProgress(e);
       tr[o + FHELD] = HELD.indexOf(heldOf(e.weapon.slot, e.weapon.hasPrimary, e.grenadeState));
       tr[o + FKNIFE] = encodeKnife(knifeProgress(e), e.meleeKind === 'stab', e.slashAlt);
@@ -156,7 +158,8 @@ export class Killcam {
     if (tr[a + FMELEE] < 0 || tr[b + FMELEE] < 0) S[FMELEE] = tr[src + FMELEE];
     S[FHELD] = tr[src + FHELD];
     if (tr[a + FKNIFE] < 0 || tr[b + FKNIFE] < 0 || Math.floor(tr[a + FKNIFE] / 2) !== Math.floor(tr[b + FKNIFE] / 2)) S[FKNIFE] = tr[src + FKNIFE];
-    if (tr[a + FRELOAD] < 0 || tr[b + FRELOAD] < 0) S[FRELOAD] = tr[src + FRELOAD];
+    const ra = tr[a + FRELOAD], rb = tr[b + FRELOAD];   // reload kosong (+2) / siklus selongsong baru / mulai-selesai → tanpa interpolasi
+    if (ra < 0 || rb < 0 || rb < ra || (ra >= 2) !== (rb >= 2)) S[FRELOAD] = tr[src + FRELOAD];
     return true;
   }
 
@@ -294,7 +297,7 @@ export class Killcam {
       g.char.root.position.set(S[FX], S[FY], S[FZ]);
       g.char.root.rotation.y = S[FYAW];
       a.speed = S[FSPEED]; a.sprinting = S[FSPRINT] > 0.5; a.crouchT = S[FCROUCH]; a.airborne = S[FAIR] > 0.5; a.pitch = S[FPITCH];
-      a.reload = S[FRELOAD]; a.throwPose = NaN; a.lowReady = a.sprinting; a.melee = S[FMELEE];
+      a.reload = reloadP(S[FRELOAD]); a.reloadEmpty = S[FRELOAD] >= 2; a.throwPose = NaN; a.lowReady = a.sprinting; a.melee = S[FMELEE];
       const kc = decodeKnife(S[FKNIFE]);
       a.held = HELD[Math.round(S[FHELD])] ?? 'ar'; a.knife = kc.p; a.knifeStab = kc.stab; a.knifeAlt = kc.alt;
       g.char.update(dt, a);
@@ -323,7 +326,8 @@ export class Killcam {
       ctx.viewmodel.setWeapon(wid, sid);
       ctx.viewmodel.setMelee(k.loadout.melee);
       const kn = decodeKnife(S[FKNIFE]);
-      ctx.viewmodel.update(dt, { ads: this.adsP, sprint: S[FSPRINT] > 0.5, reload: S[FRELOAD], speed: S[FSPEED],
+      ctx.viewmodel.update(dt, { ads: this.adsP, sprint: S[FSPRINT] > 0.5, reload: reloadP(S[FRELOAD]), reloadEmpty: S[FRELOAD] >= 2,
+        shell: WEAPONS[wid].reload === 'shell', speed: S[FSPEED],
         stepInterval: S[FCROUCH] > 0.5 ? fi.crouch : S[FSPRINT] > 0.5 ? fi.sprint : fi.normal, grounded: S[FAIR] < 0.5,
         mouseDx: 0, mouseDy: 0, held, melee: S[FMELEE], knife: kn.p, knifeStab: kn.stab, knifeAlt: kn.alt });
     } else { this.lensScope = null; this.dotScope = null; this.setFov(cam); }

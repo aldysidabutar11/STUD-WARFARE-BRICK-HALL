@@ -2,6 +2,8 @@
 // dan pemetaan pose dari rig R6 (hitbox GDD tetap di BlockyCharacter). Kaki: lutut menekuk saat melangkah, berlutut saat jongkok;
 // lengan: senapan bertumpu di bahu kanan, kedua tangan ditempel ke gagang & handguard lewat IK dua tulang; pisau/granat: FK dari R6.
 import * as THREE from 'three';
+import type { ReloadPose } from '../reloadPose';
+import type { WeaponModel } from '../../combat/WeaponModels';
 import { makeRng } from '../../core/Rng';
 import { XCFG } from '../../config/extraConfig';
 import { Atlas, type Faces, type Painter, type Rect } from '../charKit';
@@ -463,6 +465,8 @@ export interface R6Pose {
   hipsY: number; hipsYaw: number; chestX: number; chestY: number; chestDy: number; neckX: number;
   shoulderR: THREE.Euler; shoulderL: THREE.Euler; legL: number; legR: number; crouch: number; air: number; low: number; walk: number;
   held: string; reload: number; gun: THREE.Mesh | null;
+  /** Reload realistis: pose (null = tidak reload), model senjata yang dipegang, bobot berbaur (tabung: dari pegangan pompa). */
+  rp: ReloadPose | null; model: WeaponModel | null; tubeW: number;
 }
 
 export class VennyRig {
@@ -569,7 +573,7 @@ uniform vec3 uBounce;`)
       const gun = p.gun!, gq = gun.getWorldQuaternion(_gq);
       gun.localToWorld(_tR.set(0.0, -0.14, 0.04)).addScaledVector(_v1.copy(GRIP_AXIS).applyQuaternion(gq), -0.122);
       gun.localToWorld(_tL.set(-0.04, -0.24, 0.02)).addScaledVector(_v1.set(1, 0, 0).applyQuaternion(gq), -0.11);
-      if (p.reload >= 0) _tL.lerp(gun.localToWorld(_v1.set(-0.05, -0.6, 0.12)), Math.sin(Math.PI * Math.min(1, p.reload)));
+      if (p.rp && p.model) this.reloadTarget(p, gun, _tL);
       const chestQ = b[B.chest].getWorldQuaternion(_cq);
       _pR.set(0.65, -0.75, 0.15).applyQuaternion(chestQ); _pL.set(-0.65, -0.75, 0.15).applyQuaternion(chestQ);
       _hR.copy(gq).multiply(Q_GRIP_R); _hL.copy(gq).multiply(Q_GRIP_L);
@@ -595,13 +599,22 @@ uniform vec3 uBounce;`)
     gun.localToWorld(_tR.set(0.03, -0.14, 0.03)).addScaledVector(_v1.copy(GRIP_AXIS).applyQuaternion(gq), -0.122);
     // tangan kiri: di bawah handguard (atau ke magazen saat reload); jari melingkar ke kanan senjata
     gun.localToWorld(_tL.set(-0.03, 0.03, gi.leftZ));
-    if (p.reload >= 0) _tL.lerp(gun.localToWorld(_v1.set(-0.12, -0.42, gi.bullpup ? 0.3 : -0.42)), Math.sin(Math.PI * Math.min(1, p.reload)));
+    if (p.rp && p.model) this.reloadTarget(p, gun, _tL);
     _tL.addScaledVector(_v1.set(1, 0, 0).applyQuaternion(gq), -0.122);
     const chestQ = b[B.chest].getWorldQuaternion(_cq);
     _pR.set(0.55, -0.6, 0.45).applyQuaternion(chestQ); _pL.set(-0.35, -0.8, 0.25).applyQuaternion(chestQ);
     _hR.copy(gq).multiply(Q_GRIP_R); _hL.copy(gq).multiply(Q_GRIP_L);
     this.ik(B.armR, B.foreR, B.handR, _tR, _pR, _hR);
     this.ik(B.armL, B.foreL, B.handL, _tL, _pL, _hL);
+  }
+
+  /** Reload (combat/reloadAnim): target tangan kiri = titik tangan ReloadPose (ruang model senjata); rompi = kantong di depan-kiri dada
+   *  Venny. Berbaur dari pegangan diamnya (`rest`, dunia) menurut seberapa jauh tangan meninggalkan pegangan (rp.away) & bobot tabung. */
+  private reloadTarget(p: R6Pose, gun: THREE.Mesh, rest: THREE.Vector3) {
+    const rp = p.rp!;
+    gun.worldToLocal(this.bones[B.chest].localToWorld(_rv.copy(VEST_VENNY)));
+    rp.solve(p.model!, _rv);
+    rest.lerp(gun.localToWorld(_rv.copy(rp.hand)), rp.away * p.tubeW);
   }
 
   /** IK dua tulang: pangkal di `up`, target pergelangan T (dunia), arah siku `pole` (dunia), orientasi tangan dunia `handQ`.
@@ -629,6 +642,9 @@ uniform vec3 uBounce;`)
 const _gq = new THREE.Quaternion(), _cq = new THREE.Quaternion(), _hR = new THREE.Quaternion(), _hL = new THREE.Quaternion();
 const _tR = new THREE.Vector3(), _tL = new THREE.Vector3(), _pR = new THREE.Vector3(), _pL = new THREE.Vector3();
 const _k1 = new THREE.Vector3(), _k2 = new THREE.Vector3(), _k3 = new THREE.Vector3(), _k4 = new THREE.Vector3(), _k5 = new THREE.Vector3();
+const _rv = new THREE.Vector3();
+/** Kantong magazen Venny (lokal tulang dada): depan-kiri di sabuk. */
+const VEST_VENNY = new THREE.Vector3(-0.32, -0.8, -0.28);
 const _kq1 = new THREE.Quaternion(), _kq2 = new THREE.Quaternion();
 
 /** Venny memegang senjata dunia sedikit lebih kecil (proporsi manusia; panjang senapan GDD dibuat untuk tangan balok). */

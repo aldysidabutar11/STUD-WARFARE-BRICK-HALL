@@ -68,7 +68,7 @@ export class MatchManager {
     if (opts.mode === 'bomb') { ctx.bomb.resetMatch(); ctx.bomb.attackers = attackersOf(1); }
     ctx.teams.reset();
     for (const e of ctx.entities) { e.stats = newStats(); e.streak = 0; e.respawnT = 0; e.dmgBy.clear(); }
-    ctx.props.reset(); ctx.vfx.clear(); ctx.deathFx.clear(); ctx.grenades.clear(); ctx.drops.clear(); ctx.breakables.reset();
+    ctx.props.reset(); ctx.vfx.clear(); ctx.deathFx.clear(); ctx.grenades.clear(); ctx.drops.clear(); ctx.magDrops.clear(); ctx.breakables.reset();
     this.set('COUNTDOWN');
   }
 
@@ -86,7 +86,7 @@ export class MatchManager {
       ctx.spawns.groupOf = t => (t === att ? 'red' : 'blue');
       ctx.bomb.resetMatch(); ctx.bomb.attackers = att;
     } else ctx.spawns.groupOf = t => t;
-    ctx.props.reset(); ctx.vfx.clear(); ctx.deathFx.clear(); ctx.grenades.clear(); ctx.drops.clear(); ctx.breakables.reset();
+    ctx.props.reset(); ctx.vfx.clear(); ctx.deathFx.clear(); ctx.grenades.clear(); ctx.drops.clear(); ctx.magDrops.clear(); ctx.breakables.reset();
     this.set(s.state);
     if (s.state === 'RESULTS') this.onResults?.();
   }
@@ -142,7 +142,7 @@ export class MatchManager {
     this.timeLeft = this.roundTime();
     this.countdown = this.freezeTime();
     this.roundWinner = null; this.roundReason = null;
-    ctx.props.reset(); ctx.vfx.clear(); ctx.deathFx.clear(); ctx.grenades.clear(); ctx.drops.clear(); ctx.breakables.reset();
+    ctx.props.reset(); ctx.vfx.clear(); ctx.deathFx.clear(); ctx.grenades.clear(); ctx.drops.clear(); ctx.magDrops.clear(); ctx.breakables.reset();
     if (this.opts.mode === 'bomb') {
       // kelompok slot map: 'red' = Barat Laut (penyerang), 'blue' = Tenggara (bertahan) → tim penyerang ronde ini memakai slot 'red'
       const att = attackersOf(this.round);

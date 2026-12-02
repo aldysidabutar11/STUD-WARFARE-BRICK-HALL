@@ -6,7 +6,10 @@ import { XCFG } from '../config/extraConfig';
 import type { HitPart } from '../core/EventBus';
 import { Spring, damp } from './moveFeel';
 import { characterArt, type Variant } from './CharacterArt';
-import { WEAPON_MATERIAL, grenadeModel, knifeModel, flashbangModel, meleeModel } from '../combat/WeaponModels';
+import { WEAPON_MATERIAL, grenadeModel, knifeModel, flashbangModel, meleeModel, type WeaponModel } from '../combat/WeaponModels';
+import { CUE, MS, cuesBetween, tpsArm, type ReloadCue } from '../combat/reloadAnim';
+import { ReloadPose, posePart } from './reloadPose';
+import { bus } from '../core/EventBus';
 import type { MeleeId } from '../config/weaponsExtra';
 import type { Held } from '../combat/Slots';
 import { RIG_SLASH_A, RIG_SLASH_B, RIG_STAB, sampleKeys } from './knifeAnim';
@@ -76,6 +79,8 @@ const geos = () => GEO ??= {
 export interface AnimState {
   speed: number; sprinting: boolean; crouchT: number; airborne: boolean; pitch: number;
   reload: number;          // progres 0..1, −1 bila tidak reload
+  /** Reload dimulai dengan magazen kosong → variasi kokang (combat/reloadAnim). */
+  reloadEmpty?: boolean;
   throwPose: number;       // sudut ShoulderR override (rad) atau NaN
   lowReady: boolean;       // senjata turun (sprint)
   melee: number;           // progres pukulan popor 0..1, −1 bila tidak
@@ -145,6 +150,15 @@ export class BlockyCharacter {
   venny: VennyRig | null = null;
   private readonly castShadow: boolean;
   private vp: R6Pose | null = null;
+  /** Reload realistis (combat/reloadAnim + reloadPose): pose ruang model; benda reload & bagian bergerak = anak mesh senjata (hanya tampil
+   *  selama reload). Cue yang dilewati → bus 'reloadCue' (bunyi) & 'mag:drop' (benda jatuh) — ghost killcam (id < 0) tidak. */
+  private readonly rp = new ReloadPose();
+  private reloadW = 0;
+  private lastRU = -1;
+  private lastRM: number = MS.SEATED;
+  private readonly rcues: ReloadCue[] = [];
+  private gunX: { item: THREE.Mesh; part: THREE.Mesh } | null = null;
+  private pistolX: { item: THREE.Mesh; part: THREE.Mesh } | null = null;
 
   /**
    * Material contoh untuk pemanasan shader SEBELUM match pertama (Engine.warmup): program karakter ('char-probe', sama untuk semua
@@ -246,6 +260,20 @@ export class BlockyCharacter {
     this.gun = mesh;
     mesh.visible = this.heldKind === 'ar';
     if (this.venny) mesh.scale.setScalar(VENNY_GUN_SCALE);
+    this.gunX = BlockyCharacter.reloadParts(mesh);
+  }
+
+  /** Anak mesh senjata untuk reload: benda reload (magazen / selongsong / klip) & bagian bergerak (slide, bolt, tutup, laras). Dibuat
+   *  saat senjata dipasang (sebelum setLayer → ikut layer pemain lokal), tersembunyi kecuali selama reload. */
+  private static reloadParts(mesh: THREE.Object3D) {
+    if (!(mesh instanceof THREE.Mesh)) return null;
+    const mk = () => {
+      const x = new THREE.Mesh(EMPTY_GEO, mesh.material);
+      x.visible = false; x.castShadow = mesh.castShadow; x.layers.mask = mesh.layers.mask;
+      mesh.add(x);
+      return x;
+    };
+    return { item: mk(), part: mk() };
   }
 
   /** Model senjata jarak dekat di tangan (pisau / karambit / kukri / tomahawk). */
@@ -257,6 +285,7 @@ export class BlockyCharacter {
     this.pistol = mesh;
     mesh.visible = this.heldKind === 'pistol';
     if (this.venny) mesh.scale.setScalar(VENNY_GUN_SCALE);
+    this.pistolX = BlockyCharacter.reloadParts(mesh);
   }
 
   /** Tampilkan benda yang dipegang (senapan / pistol / pisau / granat / kosong). */
@@ -426,17 +455,23 @@ export class BlockyCharacter {
     this.setHeld(held);
     const aim = D2R(90) + s.pitch;
     const low = D2R(A.sprintShoulderDeg) + D2R(FA.sprintArmSwingDeg) * swing * this.walkW;
+    // reload realistis (combat/reloadAnim; menggantikan ayunan GDD §3 "ShoulderL.x = 90° − 50°·sin πp"): timeline dari model senjata
+    // yang dipegang (gaya, tuas, benda reload) — lengan kiri R6 menuju jangkar (magazen, rompi, tuas, tutup)
+    const gunMesh = held === 'pistol' ? this.pistol : held === 'ar' ? this.gun : null;
+    const model = gunMesh instanceof THREE.Mesh ? gunMesh.geometry.userData.model as WeaponModel | undefined : undefined;
+    const rl = this.rp.sample(model, s.reload, !!s.reloadEmpty);
+    this.reloadW = damp(this.reloadW, rl ? 1 : 0, 12, dt);
     if (held === 'ar') {
       const arm = THREE.MathUtils.lerp(aim, low, this.lowW);
       this.shoulderR.rotation.set(arm, 0, 0);
       this.shoulderL.rotation.set(arm, D2R(A.holdCrossDeg), 0);
-      if (s.reload >= 0) this.shoulderL.rotation.x = D2R(90) - D2R(A.reloadSwingDeg) * Math.sin(Math.PI * s.reload);
+      if (rl) this.reloadArm(arm, model!);
     } else if (held === 'pistol') {
       // pistol dua tangan: kedua lengan lurus ke depan & bertemu di tengah (tangan kiri menopang tangan kanan)
       const arm = THREE.MathUtils.lerp(aim, low, this.lowW);
       this.shoulderR.rotation.set(arm, -D2R(XCFG.rig.pistolCrossDeg[0]), 0);
       this.shoulderL.rotation.set(arm, D2R(XCFG.rig.pistolCrossDeg[1]), 0);
-      if (s.reload >= 0) this.shoulderL.rotation.x = arm - D2R(A.reloadSwingDeg) * Math.sin(Math.PI * s.reload);
+      if (rl) this.reloadArm(arm, model!);
     } else {
       // satu tangan (pisau / granat): lengan kanan sedikit di bawah garis bidik, lengan kiri santai mengayun mengikuti langkah
       const hold = D2R(72) + 0.8 * s.pitch;
@@ -468,13 +503,81 @@ export class BlockyCharacter {
     this.chest.rotation.y = chestYaw;
     if (this.venny) {
       const vp = this.vp ??= { hipsY: 0, hipsYaw: 0, chestX: 0, chestY: 0, chestDy: 0, neckX: 0, shoulderR: this.shoulderR.rotation,
-        shoulderL: this.shoulderL.rotation, legL: 0, legR: 0, crouch: 0, air: 0, low: 0, walk: 0, held: 'ar', reload: -1, gun: null };
+        shoulderL: this.shoulderL.rotation, legL: 0, legR: 0, crouch: 0, air: 0, low: 0, walk: 0, held: 'ar', reload: -1, gun: null,
+        rp: null, model: null, tubeW: 1 };
       vp.hipsY = this.hips.position.y; vp.hipsYaw = this.hips.rotation.y; vp.chestX = this.chest.rotation.x; vp.chestY = chestYaw;
       vp.chestDy = this.chest.position.y - RIG.chestY; vp.neckX = this.neck.rotation.x;
       vp.legL = legL; vp.legR = legR; vp.crouch = c; vp.air = this.airW; vp.low = this.lowW; vp.walk = this.walkW;
       const g = held === 'pistol' ? this.pistol : this.gun;
       vp.held = held; vp.reload = s.reload; vp.gun = g instanceof THREE.Mesh ? g : null;
+      vp.rp = rl ? this.rp : null; vp.model = model ?? null; vp.tubeW = model?.style === 'tube' ? this.reloadW : 1;
       this.venny.pose(vp, this.weaponMount, this.root);
     }
+    this.reloadVisual(gunMesh, model, rl, s.reload);
+  }
+
+  /** R6 (tanpa siku): bahu kiri menuju jangkar timeline (tabel sudut tpsArm, diblend antar-key). Tabung: berbaur dari pose pegang. */
+  private reloadArm(arm: number, m: WeaponModel) {
+    const sm = this.rp.s, A = tpsArm(m.style, m.charge, sm.hA), B = tpsArm(m.style, m.charge, sm.hB);
+    const ax = A.rel ? arm + A.x : A.x, bx = B.rel ? arm + B.x : B.x;
+    const w = m.style === 'tube' ? this.reloadW : 1, r = this.shoulderL.rotation;
+    r.set(r.x + (ax + (bx - ax) * sm.t - r.x) * w, r.y, r.z + (A.z + (B.z - A.z) * sm.t - r.z) * w);
+  }
+
+  /** Reload TPS: benda reload & bagian bergerak sebagai anak mesh senjata; senjata tanpa magazen (selama magazen di luar) / tanpa bagian
+   *  bergerak (selama reload; bagian digambar terpisah); cue yang dilewati → bunyi (bus 'reloadCue') & benda jatuh (bus 'mag:drop'). */
+  private reloadVisual(gunMesh: THREE.Object3D | null, model: WeaponModel | undefined, rl: boolean, u: number) {
+    const onGun = rl && gunMesh === this.gun, onPistol = rl && gunMesh === this.pistol;
+    BlockyCharacter.restGun(this.gun, this.gunX, onGun);
+    BlockyCharacter.restGun(this.pistol, this.pistolX, onPistol);
+    if (!rl || !model || !(gunMesh instanceof THREE.Mesh)) { this.lastRU = -1; this.lastRM = MS.SEATED; return; }
+    const rp = this.rp, m = model, x = onGun ? this.gunX : this.pistolX;
+    if (!rp.solved) rp.solve(m, VEST_TPS);          // Venny: sudah diselesaikan di pose (rompi = titik di dadanya)
+    const w = m.style === 'tube' ? this.reloadW : 1;
+    const g = m.part ? (rp.noMag ? m.vmGeometryNoMag : m.vmGeometry) : (rp.noMag ? m.geometryNoMag : m.geometry);
+    if (gunMesh.geometry !== g) gunMesh.geometry = g;
+    if (x) {
+      if (x.item.geometry !== m.item!.geometry) x.item.geometry = m.item!.geometry;
+      x.item.position.copy(rp.item); x.item.visible = rp.itemOn && w > 0.5;
+      x.part.visible = !!m.part;
+      if (m.part) { if (x.part.geometry !== m.part.geometry) x.part.geometry = m.part.geometry; posePart(x.part, m.part, rp.p); }
+    }
+    // cue yang dilewati frame ini (bukan ghost killcam): bunyi + benda jatuh dari pose benda saat dilepas
+    const tl = rp.tl;
+    if (this.entityId < 0 || !tl) return;
+    if (this.lastRU >= 0 && u < this.lastRU - 0.3) this.lastRU = -1;       // siklus / reload baru
+    if (this.lastRU < 0 && u > 0.25) { this.lastRU = u; this.lastRM = rp.s.m; return; }   // terlihat di tengah reload: tanpa cue basi
+    if (cuesBetween(tl, this.lastRU, u, this.rcues)) {
+      for (let i = 0; i < this.rcues.length; i++) {
+        const c = this.rcues[i];
+        if (c === CUE.DROP || c === CUE.EJECT) this.emitDrop(m, gunMesh, c === CUE.EJECT);
+        bus.emit('reloadCue', { entityId: this.entityId, cue: c });
+      }
+    }
+    this.lastRU = u; this.lastRM = rp.s.m;
+  }
+
+  /** Bukan reload: geometri senjata lengkap, benda reload & bagian bergerak tersembunyi. */
+  private static restGun(mesh: THREE.Object3D | null, x: { item: THREE.Mesh; part: THREE.Mesh } | null, active: boolean) {
+    if (active || !(mesh instanceof THREE.Mesh)) return;
+    const m = mesh.geometry.userData.model as WeaponModel | undefined;
+    if (m && mesh.geometry !== m.geometry) mesh.geometry = m.geometry;
+    if (x) { x.item.visible = false; x.part.visible = false; }
+  }
+
+  /** Benda reload dilepas: pose dunia di titik lepasnya (tangan / lubang / ruang peluru) → MagDrops. */
+  private emitDrop(m: WeaponModel, mesh: THREE.Mesh, eject: boolean) {
+    const it = m.item!, fromHand = this.lastRM === MS.HAND_OLD;
+    this.rp.dropPoint(m, fromHand, eject, _dp);
+    mesh.updateWorldMatrix(true, false);
+    _dm.makeTranslation(_dp.x, _dp.y, _dp.z).premultiply(mesh.matrixWorld);
+    _dd.copy(it.axis).transformDirection(mesh.matrixWorld);
+    bus.emit('mag:drop', { entityId: this.entityId, geometry: it.dropGeometry, matrix: _dm, axis: _dd,
+      kind: eject ? 'eject' : m.style === 'clip' ? 'clip' : fromHand ? 'hand' : 'slide', count: it.dropN, step: it.dropStep,
+      layers: mesh.layers.mask });
   }
 }
+const EMPTY_GEO = new THREE.BufferGeometry();
+/** Kantong magazen di rompi untuk rig R6 (ruang model senjata TPS: kiri-bawah-belakang genggaman tangan kanan). */
+const VEST_TPS = new THREE.Vector3(-2.0, -1.7, 1.7);
+const _dp = new THREE.Vector3(), _dd = new THREE.Vector3(), _dm = new THREE.Matrix4();

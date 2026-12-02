@@ -15,6 +15,8 @@ import { sleeveTexture, type Variant } from './CharacterArt';
 import { isSkin } from './variants';
 import { skinFps } from './skins';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { CUE, MS, cuesBetween, type ReloadCue } from '../combat/reloadAnim';
+import { ReloadPose, posePart } from './reloadPose';
 
 /** UV balok diskalakan ke ukuran sisinya (1 ulangan tiap `tile` unit) → tekstur lengan tidak melar di balok panjang.
  *  Urutan sisi BoxGeometry: px, nx (u=z, v=y) · py, ny (u=x, v=z) · pz, nz (u=x, v=y); 4 verteks per sisi. */
@@ -36,8 +38,19 @@ const K_ROLL = D2R(-35);                                      // putar bilah: si
 const K_SHOULDER = new THREE.Vector3(0.13, -0.32, 0.67);      // bahu (kamera ≈ 0.45, −0.62, 0.05)
 const K_CUFF = new THREE.Vector3(0.026, -0.03, 0.075);        // pergelangan di belakang kepalan (lokal kepalan)
 const _zAx = new THREE.Vector3(0, 0, 1), _qa = new THREE.Quaternion(), _qr = new THREE.Quaternion(), _eu = new THREE.Euler();
-const _w = new THREE.Vector3(), _d = new THREE.Vector3();
+const _w = new THREE.Vector3(), _d = new THREE.Vector3(), _h = new THREE.Vector3(), _pv = new THREE.Vector3(), _m4 = new THREE.Matrix4();
+const _inv = new THREE.Matrix4(), _e = new THREE.Vector3();
 const TR_N = KN.trail.samples;
+// reload realistis (combat/reloadAnim + entities/reloadPose): lengan kiri dari tangan menuju siku maya di bawah layar — TETAP di ruang
+// kamera (= pose pinggul + VM_ELBOW) walau senjata dimiringkan; lengan kanan menuju siku kanan maya (arah diamnya, juga tetap di ruang
+// kamera) → saat senjata diputar, lengan bawah kanan tidak ikut berputar menutupi magazen. Kantong magazen di rompi (ruang model
+// senjata: ±(−0.33, −0.45, 0.23) dari genggaman = di bawah-kiri layar), panjang lengan diam
+const VM_ELBOW = new THREE.Vector3(-0.25, -0.75, 0.15);
+const ELBOW_R = 0.6;
+/** Magazen di gagang (pistol, MP7/UZI): siku kanan digeser ke kanan selama reload → lengan bawah tidak menutupi magazen yang keluar. */
+const ELBOW_R_GRIP_DX = 0.32;
+const VEST_VM = new THREE.Vector3(-1.3, -1.8, 0.9);
+const ARM_L_LEN = 0.4;
 
 export interface VmState {
   ads: number;          // 0..1 (easing transisi ADS)
@@ -53,6 +66,10 @@ export interface VmState {
   cooking?: boolean; overhand?: boolean; // granat: sedang memasak (tangan ditarik ke belakang/atas atau ke bawah)
   /** Kokang pompa/bolt setelah tembakan 0..1 (−1 = tidak). shell = reload per selongsong (reload = siklus tiap selongsong). */
   cycle?: number; shell?: boolean;
+  /** Reload dimulai dengan magazen kosong → variasi kokang tuas / bolt / lepas slide (combat/reloadAnim). */
+  reloadEmpty?: boolean;
+  /** Magazen senjata di tangan kosong: slide pistol tertahan di belakang (slide lock) sampai reload melepasnya. */
+  magEmpty?: boolean;
   /** Opsional (pemain): kecepatan lokal kamera (kanan, maju, atas) & fase langkah — inersia + bob sinkron langkah. */
   vx?: number; vz?: number; vy?: number; stepPhase?: number;
 }
@@ -85,6 +102,22 @@ export class Viewmodel {
   private model: WeaponModel | null = null;
   private armR!: THREE.Group;
   private armL!: THREE.Group;
+  /** Reload realistis: pose (ruang model), benda di tangan / lubangnya (anak senjata), benda yang jatuh keluar layar (ruang root). */
+  private readonly rp = new ReloadPose();
+  private vmItem: THREE.Mesh;
+  private vmFall: THREE.Mesh;
+  private readonly fallV = new THREE.Vector3();
+  private readonly fallW = new THREE.Vector3();
+  private fallT = -1;
+  private lastU = -1;
+  private lastM: number = MS.SEATED;
+  private readonly cueBuf: ReloadCue[] = [];
+  private armLSleeve!: THREE.Mesh;
+  private slideLocked = false;
+  private readonly armLRestQ = new THREE.Quaternion();
+  private readonly armLRestDir = new THREE.Vector3(0, 0, 1);
+  private readonly armRRestQ = new THREE.Quaternion();
+  private readonly armRRestDir = new THREE.Vector3(0, 0, 1);
   private slideT = 0;
   private shellW = 0;
   private flash: THREE.Group;
@@ -128,6 +161,10 @@ export class Viewmodel {
     this.part = new THREE.Mesh(new THREE.BufferGeometry(), VM_WEAPON_MATERIAL);
     this.part.visible = false;
     this.gun.add(this.part);
+    this.vmItem = new THREE.Mesh(new THREE.BufferGeometry(), VM_WEAPON_MATERIAL);
+    this.vmItem.visible = false; this.gun.add(this.vmItem);
+    this.vmFall = new THREE.Mesh(new THREE.BufferGeometry(), VM_WEAPON_MATERIAL);
+    this.vmFall.visible = false; this.vmFall.frustumCulled = false; this.root.add(this.vmFall);
     // lengan blocky: sarung tangan (jari kulit di ujung) di grip/handguard, manset/balutan, lengan menjauh ke bawah layar
     const arm = (len: number, hand: THREE.Vector3, dir: THREE.Vector3) => {
       const g = new THREE.Group();
@@ -144,7 +181,8 @@ export class Viewmodel {
       return g;
     };
     const armR = this.armR = arm(0.42, new THREE.Vector3(0.0, -0.07, 0.02), new THREE.Vector3(0.22, -0.72, 0.3));
-    const armL = this.armL = arm(0.4, new THREE.Vector3(-0.02, -0.03, -0.3), new THREE.Vector3(-0.2, -0.8, 0.18));
+    const armL = this.armL = arm(ARM_L_LEN, new THREE.Vector3(-0.02, -0.03, -0.3), new THREE.Vector3(-0.2, -0.8, 0.18));
+    this.armLSleeve = armL.children[3] as THREE.Mesh;   // glove, fingers, cuff, sleeve — lengan direntang saat reload
     this.rifle.add(armR, armL);
     // pisau: kepalan menggenggam gagang — punggung tangan di kanan, 4 jari melingkar di kiri, telapak di bawah, jempol di
     // atas menekan ke pelindung; pommel menyembul di belakang; manset & lengan bawah turun ke siku (kanan-bawah layar)
@@ -257,6 +295,9 @@ export class Viewmodel {
     this.key = id + scope;
     const m = this.model = weaponModel(id, scope === 'iron');
     this.gun.geometry = m.vmGeometry;
+    this.vmItem.visible = false;
+    if (m.item) this.vmItem.geometry = m.item.geometry;
+    this.lastU = -1; this.lastM = MS.SEATED;
     // bagian bergerak (pompa / bolt / slide) = anak senjata di titik putarnya; dianimasikan di update()
     this.part.visible = !!m.part;
     if (m.part) { this.part.geometry = m.part.geometry; this.part.position.copy(m.part.pivot); this.part.rotation.set(0, 0, 0); }
@@ -280,6 +321,10 @@ export class Viewmodel {
       this.place(this.armL, [m.leftHand.x * VM_SCALE, (m.leftHand.y + 0.0) * VM_SCALE, m.leftHand.z * VM_SCALE], [-0.2, -0.8, 0.18]);
     }
     this.armLRest.copy(this.armL.position);
+    this.armLRestQ.copy(this.armL.quaternion);
+    this.armLRestDir.copy(_zAx).applyQuaternion(this.armLRestQ);
+    this.armRRestQ.copy(this.armR.quaternion);
+    this.armRRestDir.copy(_zAx).applyQuaternion(this.armRRestQ);
   }
   private readonly armLRest = new THREE.Vector3();
 
@@ -362,19 +407,22 @@ export class Viewmodel {
     let rx = D2R(V.sprintPitchDeg) * sp + D2R(V.kickPitchDeg) * this.kick * (1 - 0.6 * a);
     const ry = D2R(V.sprintYawDeg) * sp;
     let rz = 0;
-    // reload: turun 0.15 dan roll 25° pada 70% tengah durasi. Shotgun (per selongsong): miring tetap selama reload, tangan kiri
-    // naik-turun memasukkan selongsong tiap siklus
+    // reload realistis (combat/reloadAnim; menggantikan pose GDD §9 "turun 0.15 + roll 25°"): senjata dimiringkan agar lubang magazen
+    // menghadap tangan kiri, hentakan saat magazen masuk / kokang; magazen dicabut, dijatuhkan, diganti dari rompi. Shotgun tabung (per
+    // selongsong): miring tetap selama reload (shellW), tangan kiri mengambil & mendorong selongsong tiap siklus
     this.shellW = damp(this.shellW, s.shell && s.reload >= 0 ? 1 : 0, 12, dt);
-    if (s.reload >= 0 && !s.shell) {
-      const p = s.reload, w = p < 0.15 ? p / 0.15 : p > 0.85 ? (1 - p) / 0.15 : 1;
-      y -= V.reloadDrop * w; rz = D2R(V.reloadRollDeg) * w; rx += D2R(-8) * w;
-    }
+    const rl = this.rp.sample(gunHeld ? this.model : null, s.reload, !!s.reloadEmpty);
+    let ryR = 0;
+    if (rl) { const g = this.rp.s.g; x += g[0]; y += g[1]; z += g[2]; rx += g[3]; ryR = g[4]; rz += g[5]; }
     const SH = V.shellReload, sw = this.shellW;
     y -= SH.drop * sw; rz += D2R(SH.rollDeg) * sw; rx += D2R(SH.pitchDeg) * sw;
     // kokang pompa / bolt: senjata sedikit miring & turun; bagian bergerak + tangan kiri (pompa) ikut
     const cyc = gunHeld && s.cycle !== undefined && s.cycle >= 0 ? Math.sin(Math.PI * s.cycle) : 0;
     rz += D2R(V.cycleRollDeg) * cyc; y -= V.cycleDrop * cyc;
-    this.animPart(dt, gunHeld ? s.cycle ?? -1 : -1, sw > 0.01 && s.reload >= 0 ? s.reload : -1);
+    const SHx = SH.dx * sw;
+    x += SHx; ryR += D2R(SH.yawDeg) * sw;
+    this.slideLocked = gunHeld && !!s.magEmpty;
+    this.animPart(dt, gunHeld ? s.cycle ?? -1 : -1);
     // angkat senjata setelah ganti slot (naik dari bawah layar)
     const eq = s.equip ?? 0, eqE = eq * eq * (3 - 2 * eq);
     y -= 0.42 * eqE; rx -= D2R(32) * eqE;
@@ -394,27 +442,31 @@ export class Viewmodel {
     }
     this.pivot.position.set(x + bobX + this.swayX * (1 - a * 0.7) + lx + brX, y - bobY + this.swayY * (1 - a * 0.7) + ly + land + brY,
       z + V.kickZ * this.kick + lz);
-    this.pivot.rotation.set(rx - lz * FV.tiltPerLagZ, ry2 + lagYaw, rz + lr);
+    this.pivot.rotation.set(rx - lz * FV.tiltPerLagZ, ry2 + lagYaw + ryR, rz + lr);
+    // reload: tangan (siku tetap di ruang kamera → butuh pose pivot final frame ini), lalu cue (benda jatuh dari pose benda saat ini)
+    if (this.model && rl) this.reloadHands(this.model, hx, hy, hz);
+    this.reloadCues(rl ? s.reload : -1);
+    this.updateFall(dt);
 
     if (this.flashT > 0) { this.flashT -= dt; if (this.flashT <= 0) this.flash.visible = false; }
     this.updateTrail(dt, held === 'knife' ? s.knife ?? -1 : -1, !!s.knifeStab);
   }
 
   /** Bagian bergerak: slide pistol menghentak saat menembak, pompa maju-mundur (tangan kiri ikut), bolt diangkat-ditarik-didorong-
-   *  dikunci; shellP ≥ 0 = reload selongsong (tangan kiri turun ke lubang pengisi tiap siklus). */
-  private animPart(dt: number, cycle: number, shellP: number) {
+   *  dikunci. Saat reload: tangan kiri & benda reload dari ReloadPose, bagian bergerak dari timeline (slide terkunci, bolt, tutup, laras). */
+  private animPart(dt: number, cycle: number) {
     const m = this.model, pt = m?.part;
     this.slideT = Math.max(0, this.slideT - dt);
-    this.armL.position.copy(this.armLRest);
-    if (shellP >= 0) {
-      const k = Math.sin(Math.PI * shellP);
-      this.armL.position.y -= V.shellReload.handDrop * k; this.armL.position.z += V.shellReload.handBack * k;
-    }
+    this.armL.position.copy(this.armLRest); this.armL.quaternion.copy(this.armLRestQ); this.armR.quaternion.copy(this.armRRestQ);
+    this.armLSleeve.scale.z = 1; this.armLSleeve.position.z = ARM_L_LEN / 2 + 0.05;
+    if (m && !this.rp.active) { if (this.gun.geometry !== m.vmGeometry) this.gun.geometry = m.vmGeometry; this.vmItem.visible = false; }
     if (!m || !pt) return;
+    if (this.rp.active && pt.kind !== 'pump') { posePart(this.part, pt, this.rp.p); return; }
     this.part.position.copy(pt.pivot); this.part.rotation.set(0, 0, 0);
     if (pt.kind === 'slide') {
       const k = this.slideT / XCFG.weapons.slideTime;
-      if (k > 0) this.part.position.z += pt.travel * Math.sin(Math.PI * (1 - k));
+      if (this.slideLocked) this.part.position.z += pt.travel;          // peluru terakhir: slide tertahan di belakang
+      else if (k > 0) this.part.position.z += pt.travel * Math.sin(Math.PI * (1 - k));
     } else if (pt.kind === 'pump' && cycle >= 0) {
       const off = pt.travel * Math.sin(Math.PI * cycle);
       this.part.position.z += off;
@@ -425,6 +477,79 @@ export class Viewmodel {
       this.part.rotation.z = V.boltLift * lift;
       this.part.position.z += pt.travel * back;
     }
+  }
+
+  /** Reload: tangan kiri ke jangkar timeline (magazen, rompi, tuas, tutup) — lengan direntang menuju siku maya di bawah layar;
+   *  benda reload di tangan / lubangnya; senjata tanpa magazen selama magazen di luar. Tabung: berbaur dari pegangan pompa (shellW). */
+  private reloadHands(m: WeaponModel, hx: number, hy: number, hz: number) {
+    const rp = this.rp;
+    rp.solve(m, VEST_VM);
+    const w = m.style === 'tube' ? this.shellW : 1, k = rp.away * w;
+    this.pivot.updateMatrix();
+    _inv.copy(this.pivot.matrix).invert();                   // ruang kamera (root) → ruang rifle (= lokal pivot)
+    // lengan kanan: dari kepalan di gagang menuju siku kanan maya (arah diamnya di pose pinggul, tetap di ruang kamera)
+    _e.copy(this.armRRestDir).multiplyScalar(ELBOW_R).add(this.armR.position);
+    _e.x += hx + (m.style === 'pistol' || m.style === 'grip' ? ELBOW_R_GRIP_DX : 0); _e.y += hy; _e.z += hz;
+    _d.copy(_e.applyMatrix4(_inv)).sub(this.armR.position).normalize().lerp(this.armRRestDir, 1 - w).normalize();
+    this.armR.quaternion.setFromUnitVectors(_zAx, _d);
+    _h.copy(rp.hand).multiplyScalar(VM_SCALE);              // ruang rifle: senjata di akar rifle dengan skala VM_SCALE
+    this.armL.position.lerpVectors(this.armLRest, _h, w);
+    _d.set(hx + VM_ELBOW.x, hy + VM_ELBOW.y, hz + VM_ELBOW.z).applyMatrix4(_inv).sub(this.armL.position);
+    const len = _d.length();
+    _d.divideScalar(len).lerp(this.armLRestDir, 1 - k).normalize();
+    this.armL.quaternion.setFromUnitVectors(_zAx, _d);
+    const L = THREE.MathUtils.lerp(ARM_L_LEN, Math.max(ARM_L_LEN, len - 0.05), k);
+    this.armLSleeve.scale.z = L / ARM_L_LEN; this.armLSleeve.position.z = L / 2 + 0.05;
+    this.vmItem.position.copy(rp.item);
+    this.vmItem.visible = rp.itemOn && w > 0.5;
+    const g = rp.noMag ? m.vmGeometryNoMag : m.vmGeometry;
+    if (this.gun.geometry !== g) this.gun.geometry = g;
+  }
+
+  /** Cue reload yang dilewati frame ini: DROP / EJECT → benda jatuh keluar layar. Reload baru / mulai di tengah (killcam) disaring. */
+  private reloadCues(u: number) {
+    const tl = this.rp.tl;
+    if (u < 0 || !tl) { this.lastU = -1; this.lastM = MS.SEATED; return; }
+    if (this.lastU >= 0 && u < this.lastU - 0.3) this.lastU = -1;          // siklus / reload baru
+    if (this.lastU < 0 && u > 0.25) this.lastU = u;                        // mulai di tengah reload: tanpa menjatuhkan apa pun
+    else if (cuesBetween(tl, this.lastU, u, this.cueBuf)) {
+      for (let i = 0; i < this.cueBuf.length; i++) {
+        const c = this.cueBuf[i];
+        if (c === CUE.DROP || c === CUE.EJECT) this.spawnFall(c === CUE.EJECT);
+      }
+    }
+    this.lastU = u; this.lastM = this.rp.s.m;
+  }
+
+  /** Benda lama dilepas: salinan di ruang root (tidak ikut gerak senjata) jatuh keluar layar dengan gravitasinya sendiri. */
+  private spawnFall(eject: boolean) {
+    const m = this.model, it = m?.item;
+    if (!m || !it) return;
+    const F = XCFG.reload.vmFall, fromHand = this.lastM === MS.HAND_OLD;
+    this.rp.dropPoint(m, fromHand, eject, _w);
+    _pv.copy(this.vmItem.position);
+    this.vmItem.position.copy(_w);
+    this.root.updateMatrixWorld(true);
+    _m4.copy(this.root.matrixWorld).invert().multiply(this.vmItem.matrixWorld);
+    this.vmItem.position.copy(_pv);
+    _m4.decompose(this.vmFall.position, this.vmFall.quaternion, this.vmFall.scale);
+    this.vmFall.geometry = it.dropGeometry; this.vmFall.visible = true; this.fallT = 0;
+    _d.copy(it.axis).transformDirection(_m4);                 // arah keluar benda di ruang root
+    if (eject) { this.fallV.copy(_d).multiplyScalar(F.ejectSpeed); this.fallV.y += F.ejectUp; }
+    else if (fromHand) this.fallV.set(-0.15, -0.1, 0.05);
+    else this.fallV.copy(_d).multiplyScalar(F.slideOut);
+    this.fallW.set((Math.random() - 0.5) * 6, (Math.random() - 0.5) * 4, (Math.random() - 0.5) * 6);
+  }
+
+  private updateFall(dt: number) {
+    if (this.fallT < 0) return;
+    const F = XCFG.reload.vmFall;
+    this.fallT += dt;
+    if (this.fallT > F.life) { this.fallT = -1; this.vmFall.visible = false; return; }
+    this.fallV.y -= F.gravity * dt;
+    this.vmFall.position.addScaledVector(this.fallV, dt);
+    this.vmFall.rotation.set(this.vmFall.rotation.x + this.fallW.x * dt, this.vmFall.rotation.y + this.fallW.y * dt,
+      this.vmFall.rotation.z + this.fallW.z * dt);
   }
 
   /** Pisau: keyframe (knifeAnim) posisi tangan + yaw/pitch bilah (ruang kamera) + puntir; lengan bawah direntang ke bahu. */

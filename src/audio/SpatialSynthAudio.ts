@@ -207,6 +207,15 @@ export class SpatialSynthAudio {
       const rec = ent.weapon.def.reload === 'shell' && e.stage === 1 ? R.shellInsert : R.reloadStage(e.stage);   // shotgun: selongsong per selongsong
       this.play(rec, isPlayer(e.entityId) ? 'own' : 'impact', isPlayer(e.entityId) ? null : ent.pos, P.impact, 0.7);
     });
+    // reload realistis: bunyi mengikuti gerakan (cue timeline dari rig karakter — juga boneka online, sinkron dengan animasinya)
+    bus.on('reloadCue', (e) => {
+      const rec = R.CUE_SOUND[e.cue];
+      const ent = rec ? ctx.byId.get(e.entityId) : undefined;
+      if (!rec || !ent) return;
+      const own = isPlayer(e.entityId);
+      this.play(rec, own ? 'own' : 'impact', own ? null : ent.pos, P.impact, 0.7);
+    });
+    bus.on('mag:land', (e) => this.play(R.magLand(e.material, e.speed, e.shell), 'impact', e.position, P.impact, 0.8));
     bus.on('cycle', (e) => {
       const ent = ctx.byId.get(e.entityId);
       if (ent) this.play(e.kind === 'bolt' ? R.boltAction : R.pumpAction, isPlayer(e.entityId) ? 'own' : 'impact',

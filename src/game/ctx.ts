@@ -12,6 +12,7 @@ import type { Hud } from '../ui/Hud';
 import type { SpatialSynthAudio } from '../audio/SpatialSynthAudio';
 import type { GrenadeManager } from '../combat/GrenadeK400';
 import type { WeaponDrops } from '../combat/WeaponDrops';
+import type { MagDrops } from '../vfx/MagDrops';
 import type { DeathFx } from '../vfx/DeathFx';
 import type { TeamManager } from './TeamManager';
 import type { MatchManager } from './MatchManager';
@@ -52,6 +53,8 @@ export interface Ctx {
   vfx: Vfx; hud: Hud; audio: SpatialSynthAudio; grenades: GrenadeManager; deathFx: DeathFx; killcam: Killcam;
   /** Senjata utama yang dibuang (G) — hanya tim sendiri yang bisa mengambil. */
   drops: WeaponDrops;
+  /** Magazen / selongsong / klip yang dilepas saat reload (benda fisika kosmetik). */
+  magDrops: MagDrops;
   /** Panel kaca destruktibel map aktif (Boston). */
   breakables: Breakables;
   /** Bomb Mission: C4 (pembawa, jatuh, tanam, jinak, ledak). */

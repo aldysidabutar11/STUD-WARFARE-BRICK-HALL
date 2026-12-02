@@ -102,6 +102,9 @@
   "Performa ULTRA, resolusi otomatis & diagnosa".
 - Preset ULTRA di luar §15 (CFG.render.presets tetap verbatim): `presetOf()` di src/config/presets.ts; tipe `Preset` dilebarkan jadi interface.
 - Lempar granat jauh `CFG.grenade.overSpeed` GDD 24 → 34 u/s (disetujui pengguna 2026-11-26; lihat "Lemparan & garis lintasan").
+- Animasi reload realistis (disetujui pengguna 2026-12-02) MENGGANTIKAN pose reload GDD §9 (viewmodel turun 0.15 + roll 25°) & §3
+  (ShoulderL.x = 90° − 50°·sin πp); nilai GDD-nya tetap di XCFG.viewmodel.reloadDrop/reloadRollDeg & XCFG.anim.reloadSwingDeg (tidak
+  dipakai). Durasi reload, titik komit 80% & angka senjata TIDAK berubah. Lihat "Animasi reload realistis".
   Batas masak bot §11.8 2.0 → `XCFG.bots.grenadeCookMax` 2.8 s ikut menyesuaikan (rumus & konstanta lain GDD tetap).
 - Tampilan karakter = desain pengguna (Karakter/*.png, HANYA acuan; tidak dimuat game): Biru = pasukan taktis, Merah = gerilyawan,
   masing-masing pria/wanita (balok R6, src/entities/CharacterArt.ts + perkakas charKit.ts), + karakter khusus Venny (dua kostum) =
@@ -1061,6 +1064,60 @@
     melee) sampai host, tombol 2/3 tersinkron dua arah (boneka memegang pistol), shotgun teman & reload selongsong dihitung host, isi =
     host. TDM bot 45 s BH & SY (AR/SMG/LMG campur): 20–22 kill, 0 error konsol. Skrip lokal: scratchpad/pw/weap_*.js.
 
+- Animasi reload realistis (permintaan pengguna 2026-12-02: "animasi reload semua senjata lebih realistis seperti game FPS lain, jangan
+  hanya menundukkan senjata"; disetujui + "pilihan 1B" magazen jatuh = benda fisika terlihat pemain lain + "pilihan 2" variasi reload
+  kosong). Durasi reload & titik komit 80% GDD TIDAK berubah; 100% prosedural.
+  - Model murni `combat/reloadAnim.ts`: `RELOAD_OF` (40 senjata → gaya rifle / bullpup / grip (magazen di gagang SMG) / pistol / top
+    (P90, DP-28) / belt (M249) / tube (shotgun pompa & semi, per selongsong) / break (S686) / clip (Kar98k) + tuas side / left / rear /
+    top / bolt / slide / none); timeline keyframe {u, jangkar tangan `AN` (REST, MAG, VEST, CHARGE, COVER) + offset, keadaan benda `MS`
+    (SEATED → GUIDE_OLD → HAND_OLD → GONE → HAND_NEW → GUIDE_NEW → SEATED), tarikan x, pose senjata g, bagian bergerak p}; cue `CUE` (u8,
+    urutan = kode — jangan diubah: MAG_OUT, DROP, POUCH, MAG_IN, TAP, CHARGE, SLIDE, BOLT_OPEN/CLOSE, COVER_OPEN/CLOSE, BELT,
+    BREAK_OPEN/CLOSE, EJECT, CLIP). Benda baru masuk TEPAT 0.80 (MAG_IN; sabuk: COVER_CLOSE). Reload KOSONG (amunisi 0 saat mulai,
+    `WeaponSystem.reloadEmpty`) = magazen jatuh bebas lalu kokang tuas / bolt / lepas slide (slide pistol tertahan di belakang saat peluru
+    habis: VmState.magEmpty); taktis = tarik, simpan, tepuk dasar. `sampleTimeline` tanpa alokasi, `timelineOf` cache indeks angka;
+    `cuesBetween` = cue tepat sekali walau frame / snapshot melompat. Killcam FRELOAD = `encodeReload` (progres + 2 = kosong).
+  - Model senjata (`modelKit.finish` + `ItemSpec`): benda reload di builder sendiri (magazen; magazen gagang `gripMag`; selongsong tabung
+    `shellItem`; klip Kar98k (yang jatuh = klip kosong); 2 selongsong S686 di laras terbuka, jatuh 2 salinan) → `WeaponModel.item {geometry,
+    pivot, axis, len, grip, inGun, dropGeometry, dropN, dropStep}` + `geometryNoMag` / `vmGeometryNoMag` (= lengkap − magazen); bagian
+    bergerak baru 'cover' (tutup pengumpan M249, berengsel) & 'break' (laras S686). Keempat geometri berbagi SATU userData (`model`,
+    leftHand, custom — IK Venny & rig TPS membaca geometri yang sedang terpasang). Geometri AR GDD sama (magazen hanya dipisah builder).
+  - `entities/reloadPose.ts` = SATU sumber untuk FPS, TPS R6 & Venny: titik tangan & benda di ruang model (MAG = pivot + sumbu·x·len +
+    grip; CHARGE per tuas, bolt = kenop bagian bergerak; COVER = tepi kiri tutup yang berputar; REST laras patah ikut berputar),
+    `posePart` (slide terkunci, bolt angkat-tarik, tutup diangkat, laras dipatahkan), `dropPoint`.
+  - Viewmodel — temuan uji visual (tangkapan layar u dibekukan): (1) pose senjata DIANGKAT ke tengah & dimiringkan (di tepi bawah layar
+    magazen terpotong); (2) genggaman bawaan = telapak di BAWAH dasar magazen — kepalan balok 0.36 unit model > penampang magazen ±0.15,
+    digenggam di tengah magazen tertutup tangan; (3) siku kiri & kanan TETAP di ruang kamera (lengan direntang ke sana) — lengan bawah
+    kanan dulu ikut berputar bersama senjata dan menutupi magazen pistol; magazen di gagang (pistol, MP7/UZI): siku kanan +0.32 ke kanan;
+    (4) bolt & klip Kar98k tanpa tangan kiri (kenop kanan = tangan kanan; kepalan di atas senjata menutupi layar); (5) benda isi-atas
+    (P90, DP-28, klip, S686, M249) dimiringkan berlawanan (atas menghadap kiri, tangan datang dari kiri); (6) bullpup pose sendiri (lebih
+    tinggi, moncong sedikit turun — lubang magazen di belakang gagang); (7) tabung: senjata naik & miring (XCFG.viewmodel.shellReload),
+    tangan mengambil selongsong di bawah layar tiap siklus. Magazen lama = salinan jatuh keluar layar (ruang root, XCFG.reload.vmFall).
+  - TPS: R6 = sudut bahu kiri per jangkar (`tpsArm`; rotasi Z = ayun ke dalam — Euler XYZ: rotasi Y hanya MEMUNTIR balok, jadi
+    holdCrossDeg / pistolCrossDeg GDD efektif hanya puntiran, tidak diubah); benda reload & bagian bergerak = anak mesh senjata dunia
+    (dibuat di setGun/setPistol → ikut setLayer pemain lokal; tersembunyi kecuali reload; geometri senjata tanpa magazen / tanpa bagian
+    bergerak selama reload); Venny = IK tangan kiri ke titik ReloadPose (rompi = kantong di sabuk, lokal tulang dada).
+  - Bunyi & benda jatuh dari ANIMASI rig (`BlockyCharacter`, entityId ≥ 0 — ghost killcam tidak): cue yang dilewati → bus 'reloadCue'
+    (`Recipes.CUE_SOUND`: magazen keluar / masuk / kokang = resep GDD §10 tahap 25 / 60 / 85%, kini mengikuti gerakan; baru: kantong,
+    tepuk, slide, bolt buka/tutup, tutup M249, sabuk, laras patah, selongsong terlempar, klip) & 'mag:drop' → `vfx/MagDrops.ts` (Rapier
+    dinamis DEBRIS + CCD + BodyLerp, maks XCFG.reload.dropMax 12, hilang 10 s menyusut 0.6 s; tumbukan → 'mag:land' (bunyi, ≤ 2×);
+    benda pemain lokal ikut layer badan 0.45 s (`ownHide`) → di FPS tidak ada gambar ganda dengan salinan viewmodel). WeaponSystem TIDAK
+    lagi memancarkan 'reload' untuk magazen (shotgun tabung tetap per selongsong + MiscFx 5).
+  - Online TANPA paket baru: `EF.RELOAD_EMPTY` (512) di snapshot; progres reload boneka diinterpolasi (`InterpBuffer.sample`, hanya
+    maju dalam satu reload); boneka di tiap klien memancarkan cue & magazen dari animasinya sendiri → bunyi & magazen sinkron dengan
+    tangan boneka (bukan dengan paket yang datang lebih dulu dari jeda interpolasi).
+  - ATURAN: senjata baru WAJIB punya entri `RELOAD_OF` + `item` di model (test mewajibkan); geometri benda reload jangan digabung ke
+    builder senjata; ubah urutan `CUE` = ubah kode jaringan/bunyi (jangan); pose senjata viewmodel baru diuji dengan pw/reload_look.js.
+  - Terukur (2026-12-02, Iris Xe, MEDIUM): tangkapan layar FPS u dibekukan (0.1–0.95) 13 senjata × taktis/kosong (M416, AKM, AUG,
+    P90, MP7, M870, S686, AWM, Kar98k, M249, DP-28, Glock 18C; magazen ditandai merah untuk cek terlihat/tertutup) + TPS dummy Latihan
+    (R6 sisi kiri & kanan, Venny): magazen keluar, jatuh, magazen baru masuk, tutup M249 & laras S686 bergerak, 0 error. Bot MEDIUM 90 s ×
+    3 (BH TDM, SY TDM, Lonceng Bomb): 0 anomali, frame p50 11.1 / p95 ≤ 11.4 / maks 22 ms, 0 frame > 50 ms, konsol hanya peringatan
+    D3D X4122 lama. Online host + klien SY 9/9 (reload kosong host → boneka di klien: EF.RELOAD_EMPTY, urutan cue sama, magazen jatuh &
+    menumbuk lantai di dunia klien; reload taktis klien lewat tombol R → amunisi = host, host melihat cue & magazen; 0 error).
+  - Skrip lokal (scratchpad, bisa hilang): pw/reload_look.js [id,…] [u,…] [fps|tps] (env HILITE=1 magazen merah, YAW, PITCH; progres
+    dibekukan lewat weapon.update = no-op), pw/reload_tune.js (mutasi pose langsung lewat import modul), pw/tps_look.js (dummy Latihan di
+    arah paling lapang; arah pandang = `camRig.yaw`/`pitch`, BUKAN player.yaw), pw/montage.py (lembar kontak), pw/qa_online/reload.js.
+    Dijaga tests/reloadAnim.test.ts (40 senjata × iron/optik: benda & geometri; timeline semua gaya × tuas × kosong; komit; DROP = GONE;
+    cue sekali; benda tidak melompat; bagian bergerak; bunyi per cue; WeaponSystem; snapshot & interpolasi; killcam).
 - Bot manusiawi (permintaan pengguna 2026-11-25: "bot kurang realistis", ide dari obrolan Google AI mode; disetujui "gas kerjakan semua"
   untuk 3 paket bidikan / tempur / patroli & tim). Tabel kesulitan GDD §11.5 TIDAK diubah; semua angka baru di `XCFG.bots.human`
   (+ `human.diff` per kesulitan). FSM GDD §11.2 tetap, ditambah state `EVADE`.
@@ -1569,7 +1626,7 @@
 
 ## Status
 - Fase selesai: 0–8 (MVP lengkap) + fitur pasca-MVP di atas.
-- Verifikasi otomatis: 1093 test Vitest / 58 file (test vector §16.1, validator map/nav v2 + spawn 2 lantai + atap ruang bawah, rebind/settings/
+- Verifikasi otomatis: 1107 test Vitest / 59 file (test vector §16.1, validator map/nav v2 + spawn 2 lantai + atap ruang bawah, rebind/settings/
   Eliminasi/medali, garis bidik ADS, tempo gerak/pegas/arah langkah, slot senjata/migrasi tombol/pisau/buang-ambil, keyframe pisau, kunci mouse/alt-tab/controller, crosshair kustom, bake cahaya,
   kehalusan frame/interpolasi fisika/material viewmodel, resolusi dinamis sadar refresh/batas FPS, room/lobby, codec jaringan/antrean
   perintah/interpolasi/validasi pesan host, multi-map (tests/maps.test.ts: tiap MapDef), Steel Yard (tests/steelyard.test.ts, Rapier:
@@ -1617,7 +1674,7 @@
   visual (tests/rails.test.ts), properti Lonceng = visual +
   sungai tanpa garis pandang di semua pita 0.1 u (tests/loncengShapes.test.ts), QA #2: pijakan/anti panjat (tests/climb.test.ts), alur game
   murni (tests/gameFlow.test.ts), loop tahan exception (tests/gameLoop.test.ts), epoch/tag tembakan/jatah perintah/validasi data host
-  (tests/netcode.test.ts), sesi room aman (tests/session.test.ts), hasil match beku & god offline (tests/teamRules.test.ts), UI/reset
+  (tests/netcode.test.ts), animasi reload realistis (tests/reloadAnim.test.ts), sesi room aman (tests/session.test.ts), hasil match beku & god offline (tests/teamRules.test.ts), UI/reset
   setelan/prompt (tests/uiQa.test.ts), buang/ambil senjata (tests/weaponDrops.test.ts), node awal jalur bot (tests/botTactics.test.ts)) hijau;
   typecheck & build hijau;
   di browser (slot senjata): 1/2/3/Q/scroll, tebas 45 & tusuk belakang membunuh dummy, lari pisau 8.91/12.62 u/s (×1.10), buang → jatuh &

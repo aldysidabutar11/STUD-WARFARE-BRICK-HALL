@@ -63,6 +63,7 @@ export const XCFG = {
     walkOmegaBase: 10, walkOmegaMin: 6, walkOmegaMax: 13, walkAmp: 0.6,
     sprintOmega: 13, sprintAmp: 0.9, sprintShoulderDeg: 45, sprintLeanDeg: 8,
     crouchWalkAmp: 0.2, crouchWalkOmega: 7, airLeg: 0.35,
+    // reloadSwingDeg = GDD §3 ayunan bahu kiri saat reload — TIDAK DIPAKAI sejak animasi reload realistis 2026-12-02 (tpsArm)
     holdCrossDeg: -25, neckPitchMult: 0.6, reloadSwingDeg: 50,
     throwOverPull: 200, throwOverSwing: 60, throwUnderPull: -40, throwUnderSwing: 100,
     throwPullTime: 0.15, throwSwingTime: 0.12, throwReturnTime: 0.25,
@@ -74,9 +75,13 @@ export const XCFG = {
     // ekspansi senjata: pistol (posisi pinggul + lengan dua tangan), reload selongsong, kokang pompa/bolt
     pistolHip: [0.2, -0.24, -0.6], pistolAdsZ: -0.58,
     pistolArms: { right: [0.0, -0.065, 0.02], rightDir: [0.1, -0.85, 0.5], leftDir: [-0.38, -0.8, 0.42] },
-    shellReload: { drop: 0.05, rollDeg: 18, pitchDeg: 6, handDrop: 0.05, handBack: 0.03 },
+    // reload selongsong (shotgun tabung): senjata DIANGKAT ke tengah & lubang pengisi dimiringkan ke tangan kiri (tangan dari timeline
+    // combat/reloadAnim TUBE); dulu turun 0.05 + roll 18° berlawanan → lubang pengisi & tangan di bawah tepi layar
+    shellReload: { drop: -0.11, rollDeg: -24, pitchDeg: 10, dx: -0.08, yawDeg: 16 },
     cycleRollDeg: 7, cycleDrop: 0.012, boltLift: 1.15,
     sprintYawDeg: 35, sprintPitchDeg: -20, sprintPos: [0.2, -0.4, -0.5],
+    // GDD §9 pose reload lama (turun 0.15 + roll 25°) — TIDAK DIPAKAI sejak animasi reload realistis 2026-12-02 (combat/reloadAnim,
+    // disetujui pengguna); disimpan sebagai catatan nilai GDD
     reloadDrop: 0.15, reloadRollDeg: 25,
     bobX: 0.015, bobY: 0.010, bobSprintMult: 1.6,
     swayMult: 0.0004, swayMax: 0.03, swayReturn: 10,
@@ -299,6 +304,16 @@ export const XCFG = {
     // G = buang senjata utama; hanya tim sendiri yang bisa mengambil/menukar (E). Benda fisik grup DEBRIS (tidak menahan peluru/karakter).
   drop: { throwSpeed: 5.0, throwUp: 2.5, inheritVel: 0.5, pickupRange: 2.8, pickupDyMin: -1.5, pickupDyMax: 4.5,
     lifetime: 60, max: 6, density: 1.2, friction: 0.8, restitution: 0.15, linDamp: 0.3, angDamp: 0.8, toastTime: 1.6 },
+  // Animasi reload realistis (permintaan pengguna 2026-12-02; combat/reloadAnim): magazen lama / selongsong S686 / klip Kar98k jatuh ke
+  // lantai = benda fisika (vfx/MagDrops, grup DEBRIS, terlihat semua pemain, maks `dropMax`, hilang setelah `dropLife` s — menyusut
+  // `dropShrink` s terakhir). Kecepatan awal: magazen meluncur dari lubangnya `slideOut` u/s, selongsong terlempar `ejectSpeed` + `ejectUp`,
+  // klip terpental ke kanan `clipSide`. Bunyi jatuh bila kecepatan tumbukan ≥ `landSpeed`. Viewmodel: salinan benda jatuh keluar layar
+  // (ruang kamera viewmodel, gravitasi sendiri).
+  reload: {
+    dropLife: 10, dropMax: 12, dropShrink: 0.6, density: 1.6, friction: 0.7, restitution: 0.25, linDamp: 0.15, angDamp: 0.5,
+    slideOut: 1.0, ejectSpeed: 3.2, ejectUp: 1.6, clipSide: 1.4, landSpeed: 1.2, maxLandSounds: 2, ownHide: 0.45,
+    vmFall: { life: 0.7, gravity: 6, slideOut: 0.9, ejectSpeed: 1.6, ejectUp: 0.5 },
+  },
   elim: { roundTime: 120, roundEnd: 3.5, roundsToWin: 5 },
   practice: { dummyRespawn: 2.0, moverRange: 5.0 },
   killcam: { hz: 30, history: 6, deathCam: 0.9, preDeath: 2.8, postDeath: 0.3, noReplayHold: 2.2, unitToMeter: 0.36 },

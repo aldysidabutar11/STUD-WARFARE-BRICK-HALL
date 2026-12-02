@@ -147,6 +147,8 @@ export function decodeCommands(buf: ArrayBuffer): Command[] {
 /** Bendera entitas. */
 export const EF = {
   ALIVE: 1, GROUNDED: 2, CROUCHED: 4, SPRINT: 8, ADS: 16, PROTECT: 32, RELOAD: 64, PRIMARY: 128, THROW_OVER: 256,
+  /** Reload dimulai dengan magazen kosong (animasi kokang; combat/reloadAnim). */
+  RELOAD_EMPTY: 512,
 } as const;
 
 export interface EntState {

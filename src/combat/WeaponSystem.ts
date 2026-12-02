@@ -85,13 +85,16 @@ export class WeaponSystem {
   reloadT = -1;          // waktu reload berjalan (s); −1 = tidak reload
   /** Boneka online (klien): progres reload dari snapshot host (null = hitung sendiri). */
   netReload: number | null = null;
+  /** Boneka online: reload kosong dari snapshot host (EF.RELOAD_EMPTY). */
+  netReloadEmpty = false;
+  /** Reload ini dimulai dengan magazen KOSONG (animasi: variasi kokang tuas / bolt / lepas slide — combat/reloadAnim). */
+  private emptyStart = false;
   private committed = false;
   private shotsThisPull = 0;
   private burstInProgress = false;
   private lastSprintEnd = -99;
   private wasSprinting = false;
   private emptyHoldT = 0;
-  private reloadStage = 0;
   /** Reload per selongsong: selongsong masuk & target pada reload ini. */
   private shellN = 0;
   private shellGoal = 0;
@@ -123,6 +126,8 @@ export class WeaponSystem {
   /** Memegang senjata api yang bisa menembak (bukan pisau / granat / tangan kosong). */
   get holdingGun() { return this.slot === 'pistol' || (this.slot === 'ar' && this.hasPrimary); }
   get reloading() { return this.reloadT >= 0; }
+  /** Reload yang sedang berjalan dimulai dengan magazen kosong (boneka online: dari host). */
+  get reloadEmpty() { return this.netReload !== null ? this.netReloadEmpty : this.reloadT >= 0 && this.emptyStart; }
   /** Progres reload untuk animasi: magazen = 0..1 seluruh reload; selongsong = siklus tiap selongsong. −1 = tidak reload. */
   get reloadProgress() {
     if (this.netReload !== null) return this.netReload;
@@ -177,7 +182,7 @@ export class WeaponSystem {
   startReload() {
     const g = this.gun;
     if (!this.holdingGun || this.reloadT >= 0 || g.reserve <= 0 || g.ammo >= g.def.magSize || this.equipT > 0) return;
-    this.reloadT = 0; this.committed = false; this.reloadStage = 0; this.burstInProgress = false;
+    this.reloadT = 0; this.committed = false; this.burstInProgress = false; this.emptyStart = g.ammo === 0;
     this.shellN = 0; this.shellGoal = Math.min(g.def.magSize - g.ammo, g.reserve);
     if (g.def.reload === 'shell') bus.emit('reload', { entityId: this.ownerId, stage: 0 });
   }
@@ -192,7 +197,8 @@ export class WeaponSystem {
     g.ammo += take; g.reserve -= take; this.committed = true;
   }
 
-  /** Reload berjalan: magazen (komit 80%, bunyi 3 tahap) atau per selongsong (tiap shellTime setelah shellStart). */
+  /** Reload berjalan: magazen (komit 80% — bunyi & animasi dari timeline combat/reloadAnim lewat rig karakter, 'reloadCue') atau per
+   *  selongsong (tiap shellTime setelah shellStart, event 'reload'). */
   private stepReload(dt: number) {
     const g = this.gun, d = g.def;
     this.reloadT += dt;
@@ -206,8 +212,6 @@ export class WeaponSystem {
       return;
     }
     const p = this.reloadT / d.reloadTime;
-    const stages = [0.25, 0.6, 0.85];
-    while (this.reloadStage < 3 && p >= stages[this.reloadStage]) { bus.emit('reload', { entityId: this.ownerId, stage: this.reloadStage as 0 | 1 | 2 }); this.reloadStage++; }
     if (!this.committed && p >= C.reloadCommit) this.transfer();
     if (p >= 1) { this.reloadT = -1; this.committed = false; }
   }

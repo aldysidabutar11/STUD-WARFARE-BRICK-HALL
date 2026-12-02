@@ -1,6 +1,7 @@
 // src/audio/Recipes.ts — resep sintesis prosedural (GDD §10.4). Setiap resep menulis ke `out` mulai t0, mengembalikan durasi (s).
 import type { SurfaceMaterial } from '../core/EventBus';
 import type { GunSound } from '../config/weaponsData';
+import { CUE, CUE_COUNT } from '../combat/reloadAnim';
 
 export interface SynthCtx { ac: AudioContext; noise: AudioBuffer }
 export type Recipe = (s: SynthCtx, out: AudioNode, t0: number) => number;
@@ -181,6 +182,119 @@ export const reloadStage = (stage: 0 | 1 | 2): Recipe => (s, out, t0) => {
   }
   return 0.08;
 };
+
+// ── reload realistis (combat/reloadAnim CUE): magazen keluar / masuk / kokang tetap resep GDD §10 (reloadStage 0 / 1 / 2), sisanya baru
+/** Kantong magazen di rompi: gesek kain lembut + sobekan velcro pendek. */
+export const pouch: Recipe = (s, out, t0) => {
+  noiseSrc(s, t0, 0.12).connect(filt(s, 'lowpass', 1100, 0.8)).connect(env(s, out, t0, 0.22, 0.01, 0.11));
+  for (let i = 0; i < 5; i++) {
+    const t = t0 + 0.03 + i * 0.012;
+    noiseSrc(s, t, 0.008).connect(filt(s, 'bandpass', 3200, 2.5)).connect(env(s, out, t, 0.12, 0.001, 0.007));
+  }
+  return 0.16;
+};
+
+/** Telapak menepuk dasar magazen (memastikan terkunci). */
+export const magTap: Recipe = (s, out, t0) => {
+  osc(s, 'sine', 210, 150, t0, 0.04).connect(env(s, out, t0, 0.35, 0.002, 0.04));
+  noiseSrc(s, t0, 0.025).connect(filt(s, 'bandpass', 900, 1.2)).connect(env(s, out, t0, 0.3, 0.001, 0.025));
+  return 0.06;
+};
+
+/** Slide pistol dilepas (meluncur maju menghantam): gesek logam + klak tajam. */
+export const slideRelease: Recipe = (s, out, t0) => {
+  noiseSrc(s, t0, 0.03).connect(filt(s, 'bandpass', 3000, 1.5)).connect(env(s, out, t0, 0.35, 0.001, 0.03));
+  osc(s, 'square', 2400, 1700, t0 + 0.025, 0.01).connect(env(s, out, t0 + 0.025, 0.4, 0.0005, 0.012));
+  noiseSrc(s, t0 + 0.025, 0.02).connect(filt(s, 'highpass', 2500)).connect(env(s, out, t0 + 0.025, 0.3, 0.0005, 0.02));
+  return 0.06;
+};
+
+/** Bolt dibuka (angkat + tarik) / ditutup (dorong + kunci) — dua paruh boltAction. */
+export const boltOpen: Recipe = (s, out, t0) => {
+  osc(s, 'square', 2200, 1760, t0, 0.008).connect(env(s, out, t0, 0.3, 0.001, 0.008));
+  noiseSrc(s, t0 + 0.06, 0.12).connect(filt(s, 'bandpass', 3000, 2)).connect(env(s, out, t0 + 0.06, 0.25, 0.01, 0.1));
+  return 0.2;
+};
+export const boltClose: Recipe = (s, out, t0) => {
+  noiseSrc(s, t0, 0.1).connect(filt(s, 'bandpass', 2600, 2)).connect(env(s, out, t0, 0.28, 0.01, 0.08));
+  osc(s, 'square', 1800, 1440, t0 + 0.12, 0.008).connect(env(s, out, t0 + 0.12, 0.4, 0.001, 0.008));
+  return 0.16;
+};
+
+/** Tutup pengumpan M249: buka (klik kait + derit engsel) / tutup (hantaman logam berat). */
+export const coverOpen: Recipe = (s, out, t0) => {
+  osc(s, 'square', 1900, 1500, t0, 0.008).connect(env(s, out, t0, 0.3, 0.001, 0.008));
+  osc(s, 'sawtooth', 420, 610, t0 + 0.02, 0.12).connect(filt(s, 'bandpass', 900, 3)).connect(env(s, out, t0 + 0.02, 0.08, 0.02, 0.1));
+  return 0.16;
+};
+export const coverClose: Recipe = (s, out, t0) => {
+  noiseSrc(s, t0, 0.05).connect(filt(s, 'bandpass', 1400, 1.2)).connect(env(s, out, t0, 0.55, 0.001, 0.05));
+  osc(s, 'square', 900, 620, t0, 0.02).connect(env(s, out, t0, 0.35, 0.001, 0.025));
+  osc(s, 'sine', 160, 120, t0, 0.06).connect(env(s, out, t0, 0.3, 0.002, 0.06));
+  return 0.1;
+};
+
+/** Sabuk peluru diletakkan di baki pengumpan: gemerincing mata rantai. */
+export const beltRattle: Recipe = (s, out, t0) => {
+  for (let i = 0; i < 6; i++) {
+    const t = t0 + i * 0.018 + Math.random() * 0.006, f = 2600 + Math.random() * 1400;
+    osc(s, 'square', f, f * 0.85, t, 0.004).connect(env(s, out, t, 0.12, 0.0005, 0.005));
+  }
+  return 0.14;
+};
+
+/** Laras S686 dipatahkan (klak berat + engsel) / ditutup (klak tajam). */
+export const breakOpen: Recipe = (s, out, t0) => {
+  osc(s, 'square', 1300, 900, t0, 0.012).connect(env(s, out, t0, 0.35, 0.001, 0.014));
+  noiseSrc(s, t0 + 0.01, 0.06).connect(filt(s, 'bandpass', 1100, 1.4)).connect(env(s, out, t0 + 0.01, 0.3, 0.003, 0.05));
+  return 0.09;
+};
+export const breakClose: Recipe = (s, out, t0) => {
+  noiseSrc(s, t0, 0.03).connect(filt(s, 'bandpass', 1700, 1.5)).connect(env(s, out, t0, 0.5, 0.001, 0.03));
+  osc(s, 'square', 1600, 1100, t0, 0.012).connect(env(s, out, t0, 0.45, 0.0005, 0.014));
+  return 0.06;
+};
+
+/** Ekstraktor melempar dua selongsong: dua desis pendek. */
+export const shellEject: Recipe = (s, out, t0) => {
+  for (const dt of [0, 0.03]) noiseSrc(s, t0 + dt, 0.04).connect(filt(s, 'bandpass', 2400, 1.6)).connect(env(s, out, t0 + dt, 0.22, 0.002, 0.035));
+  return 0.08;
+};
+
+/** Klip Kar98k: lima peluru didorong jempol keluar dari klip (gesek berirama). */
+export const clipPush: Recipe = (s, out, t0) => {
+  osc(s, 'square', 2100, 1800, t0, 0.006).connect(env(s, out, t0, 0.25, 0.0005, 0.007));
+  for (let i = 0; i < 5; i++) {
+    const t = t0 + 0.04 + i * 0.045;
+    noiseSrc(s, t, 0.03).connect(filt(s, 'bandpass', 2800 - i * 120, 2)).connect(env(s, out, t, 0.2, 0.002, 0.028));
+  }
+  return 0.3;
+};
+
+/** Magazen / klip jatuh menumbuk permukaan (permukaan lunak = redam), selongsong = denting kuningan. */
+export const magLand = (mat: SurfaceMaterial, speed: number, shell: boolean): Recipe => (s, out, t0) => {
+  const a = Math.min(1, speed / 6) * (shell ? 0.6 : 1);
+  if (shell) {
+    const f = 3400 + Math.random() * 900;
+    osc(s, 'triangle', f, f * 0.98, t0, 0.05).connect(env(s, out, t0, 0.25 * a, 0.0005, 0.06));
+    return 0.08;
+  }
+  const soft = mat === 'sand' || mat === 'snow' || mat === 'water' || mat === 'carpet';
+  noiseSrc(s, t0, 0.05).connect(filt(s, 'bandpass', soft ? 600 : 1500, 1.1)).connect(env(s, out, t0, 0.45 * a, 0.001, soft ? 0.05 : 0.04));
+  if (!soft) osc(s, 'square', 1100 + Math.random() * 300, 800, t0, 0.012).connect(env(s, out, t0, 0.22 * a, 0.0005, 0.015));
+  return 0.08;
+};
+
+/** Bunyi per cue reload (indeks = kode CUE). DROP tanpa bunyi di tangan — bunyinya saat benda menumbuk lantai (vfx/MagDrops). Magazen
+ *  keluar / masuk / kokang = resep GDD §10 tahap 25% / 60% / 85% (kini mengikuti gerakan). */
+export const CUE_SOUND: readonly (Recipe | null)[] = (() => {
+  const t: (Recipe | null)[] = new Array(CUE_COUNT).fill(null);
+  t[CUE.MAG_OUT] = reloadStage(0); t[CUE.POUCH] = pouch; t[CUE.MAG_IN] = reloadStage(1); t[CUE.TAP] = magTap;
+  t[CUE.CHARGE] = reloadStage(2); t[CUE.SLIDE] = slideRelease; t[CUE.BOLT_OPEN] = boltOpen; t[CUE.BOLT_CLOSE] = boltClose;
+  t[CUE.COVER_OPEN] = coverOpen; t[CUE.COVER_CLOSE] = coverClose; t[CUE.BELT] = beltRattle; t[CUE.BREAK_OPEN] = breakOpen;
+  t[CUE.BREAK_CLOSE] = breakClose; t[CUE.EJECT] = shellEject; t[CUE.CLIP] = clipPush;
+  return t;
+})();
 
 /** Pesan chat masuk: dua nada lembut pendek (tidak tertukar dengan bunyi game). */
 export const chatBlip: Recipe = (s, out, t0) => {

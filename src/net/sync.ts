@@ -63,6 +63,8 @@ export class InterpBuffer {
     out.yaw = lerpAngle(a.yaw, b.yaw, t); out.pitch = a.pitch + (b.pitch - a.pitch) * t;
     out.vx = a.vx + (b.vx - a.vx) * t; out.vz = a.vz + (b.vz - a.vz) * t;
     out.crouchT = a.crouchT + (b.crouchT - a.crouchT) * t;
+    // progres reload: maju dalam reload yang sama (siklus selongsong yang berulang / reload baru = loncat → nilai sampel)
+    if (a.reloadP >= 0 && b.reloadP >= a.reloadP) out.reloadP = a.reloadP + (b.reloadP - a.reloadP) * t;
     // fase langkah kontinu (bisa melompat bilangan bulat) → interpolasi hanya bila maju wajar
     out.stepPhase = b.stepPhase >= a.stepPhase && b.stepPhase - a.stepPhase < 4 ? a.stepPhase + (b.stepPhase - a.stepPhase) * t : b.stepPhase;
     // teleport (respawn) → jangan menggeser lewat peta

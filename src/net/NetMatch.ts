@@ -186,7 +186,7 @@ function entState(e: Entity): EntState {
   const c = e.ctrl, w = e.weapon;
   const flags = (e.alive ? EF.ALIVE : 0) | (c.grounded ? EF.GROUNDED : 0) | (c.crouched ? EF.CROUCHED : 0) | (c.sprinting ? EF.SPRINT : 0)
     | (w.adsActive ? EF.ADS : 0) | (e.protectT > 0 ? EF.PROTECT : 0) | (w.reloading ? EF.RELOAD : 0) | (w.hasPrimary ? EF.PRIMARY : 0)
-    | (e.throwOver ? EF.THROW_OVER : 0);
+    | (e.throwOver ? EF.THROW_OVER : 0) | (w.reloadEmpty ? EF.RELOAD_EMPTY : 0);
   return { id: e.id, flags, x: c.pos.x, y: c.pos.y, z: c.pos.z, yaw: e.yaw, pitch: e.pitch, vx: c.vel.x, vz: c.vel.z, hp: Math.round(e.hp),
     crouchT: c.crouchT, slot: Math.max(0, SLOTS.indexOf(w.slot)), gstate: Math.max(0, GSTATES.indexOf(e.grenadeState)), meleeKind: meleeIdx(e.meleeKind),
     meleeT: e.meleeT, reloadP: w.reloadProgress, throwAnimT: e.throwAnimT, stepPhase: c.stepPhase };
@@ -698,7 +698,7 @@ export class ClientRep {
     c.prevStepPhase = c.stepPhase = s.stepPhase;
     e.yaw = s.yaw; e.pitch = s.pitch;
     w.slot = SLOTS[s.slot] ?? 'ar'; w.hasPrimary = !!(s.flags & EF.PRIMARY); w.adsActive = !!(s.flags & EF.ADS);
-    w.reloadT = s.reloadP >= 0 ? 0 : -1; w.netReload = s.reloadP >= 0 ? s.reloadP : null;
+    w.reloadT = s.reloadP >= 0 ? 0 : -1; w.netReload = s.reloadP >= 0 ? s.reloadP : null; w.netReloadEmpty = !!(s.flags & EF.RELOAD_EMPTY);
     e.grenadeState = GSTATES[s.gstate] ?? 'NONE'; e.throwOver = !!(s.flags & EF.THROW_OVER); e.throwAnimT = s.throwAnimT;
     e.meleeKind = MKINDS[s.meleeKind] ?? 'butt'; e.meleeT = s.meleeT;
     e.hp = s.hp; e.protectT = s.flags & EF.PROTECT ? 0.5 : 0; e.char.protectT = e.protectT;
