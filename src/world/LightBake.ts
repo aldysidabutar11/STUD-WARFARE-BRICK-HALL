@@ -198,7 +198,8 @@ export interface LightSample { sky: number; bounce: number }
 
 /** Hasil bake: grid cahaya (probe) + fungsi pemanggang geometri. */
 export class LightField {
-  private fine: Grid<Uint8Array>;
+  /** Grid okupansi halus 0.5 u: hanya untuk membangun medan & AO verteks (bakeGeometry). null sesudah finish(). */
+  private fine: Grid<Uint8Array> | null;
   private solid: Grid<Uint8Array>;
   private sky!: Float32Array;
   private bounce!: Float32Array;
@@ -212,8 +213,8 @@ export class LightField {
     const t0 = performance.now();
     this.outdoor = !!src.outdoor;
     this.outside = { sky: this.outdoor ? 1 : 0, bounce: 0 };
-    this.fine = occupancy(src);
-    this.solid = coarseSolid(this.fine, src);
+    const fine = this.fine = occupancy(src);
+    this.solid = coarseSolid(fine, src);
     const sunDir = new THREE.Vector3(...src.sunDir).normalize();
     if (src.outdoor) this.bakeOutdoor(src.outdoor, sunDir);
     else if (src.indoor) this.bakeIndoor(src.indoor, sunDir);
@@ -244,7 +245,7 @@ export class LightField {
     this.sky = propagate(s, emit => { for (const [i, v] of sky) emit(i, v); }, GB.skyLambda);
     // sumber pantul: titik jatuh sinar matahari yang masuk lewat skylight (sel udara tepat sebelum menabrak permukaan)
     const bounce: [number, number][] = [];
-    const f = this.fine, p = new THREE.Vector3(), q = new THREE.Vector3();
+    const f = this.fineGrid(), p = new THREE.Vector3(), q = new THREE.Vector3();
     const ray = () => {
       for (let t = 0; t < 80; t += 0.35) {
         q.copy(p).addScaledVector(sunDir, t);
@@ -349,7 +350,7 @@ export class LightField {
 
   /** AO verteks: fraksi sampel padat di setengah bola sekitar normal (grid halus 0.5 u), dekat lebih berbobot. */
   private ao(px: number, py: number, pz: number, nx: number, ny: number, nz: number): number {
-    const f = this.fine;
+    const f = this.fine!;
     // basis tangen (normal map statis kebanyakan searah sumbu)
     let tx = 0, ty = 1, tz = 0;
     if (Math.abs(ny) > 0.9) { tx = 1; ty = 0; }
@@ -366,8 +367,18 @@ export class LightField {
     return 1 - GB.aoStrength * (occ / wsum);
   }
 
+  /** Bake selesai (Game.loadMap, sesudah def.build): grid halus dilepas (Meridian ±3 MiB, Apex ±3.4 MiB RAM; optimasi O-02).
+   *  sample() hanya memakai medan kasar → probe aktor tetap sama persis; bakeGeometry sesudah ini = galat. */
+  finish() { this.fine = null; }
+
+  private fineGrid(): Grid<Uint8Array> {
+    if (!this.fine) throw new Error('LightField: bake sudah selesai (finish) — grid halus sudah dilepas');
+    return this.fine;
+  }
+
   /** Tambahkan atribut `bake` (ao, langit, pantul) ke geometri statis (posisi/normal dunia). */
   bakeGeometry(geo: THREE.BufferGeometry) {
+    this.fineGrid();
     const p = geo.attributes.position, n = geo.attributes.normal, out = new Float32Array(p.count * 3), ls: LightSample = { sky: 0, bounce: 0 };
     for (let v = 0; v < p.count; v++) {
       const x = p.getX(v), y = p.getY(v), z = p.getZ(v), nx = n.getX(v), ny = n.getY(v), nz = n.getZ(v);

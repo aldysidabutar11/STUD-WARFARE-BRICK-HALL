@@ -31,5 +31,8 @@ describe('gerbang alat debug', () => {
     expect(game).toMatch(/const auto = DEBUG \? new URLSearchParams\(location\.search\)\.get\('autostart'\) : null;/);
     expect(game).toMatch(/if \(code === 'Backquote' && DEBUG\) \{ this\.debugPanel\.toggle\(\);/);
     expect(game.match(/debugPanel\.toggle\(\)/g)).toHaveLength(1);   // tidak ada jalan lain membuka panel
+    expect(game).toMatch(/prepass: !\(DEBUG && new URLSearchParams\(location\.search\)\.get\('prepass'\) === '0'\)/);   // ?prepass=0 (O-01)
+    expect(game).toMatch(/cull: !\(DEBUG && new URLSearchParams\(location\.search\)\.get\('cull'\) === '0'\)/);   // ?cull=0 (O-10)
+    expect(game.match(/get\('(prepass|cull)'\)/g)).toHaveLength(2);   // satu-satunya pembacaan kedua saklar uji
   });
 });

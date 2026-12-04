@@ -298,6 +298,14 @@ describe('perfLine — entri perf kotak hitam', () => {
       'stutter 0', 'memori JS 212 MB', 'geometri 301', 'tekstur 122']) expect(l).toContain(part);
     expect(l).not.toContain('teman');
     expect(l).not.toContain('akhir match');
+    expect(l).not.toContain('optimasi');                                                           // optState kosong / tidak diisi
+  });
+
+  it('jalur optimasi grafis aktif (Engine.optState, O-01 2026-12-04) dicatat sesudah tekstur bila diisi', () => {
+    expect(perfLine(snap({ opt: 'prepass, bayangan R8, ekor gabungan, AO R16F' })))
+      .toContain('tekstur 122 · optimasi prepass, bayangan R8, ekor gabungan, AO R16F');
+    expect(perfLine(snap({ opt: 'prepass MATI' }))).toContain('optimasi prepass MATI');
+    expect(perfLine(snap({ opt: '' }))).not.toContain('optimasi');
   });
 
   it('varian: GPU n/a / tidak diukur / tanpa sampel, skala tetap & perubahan, batas FPS, stutter + sebab, teman, akhir match', () => {
@@ -346,6 +354,7 @@ describe('perfLine — entri perf kotak hitam', () => {
     const big = { preset: 'MEDIUM', bufW: 3840, bufH: 2160, pixelRatio: 2, dpr: 2, cssW: 1920, cssH: 1080,
       friends: 9, final: true, memMB: 4095, geometries: 99999, textures: 99999, refreshHz: 360, gpuP90: 234.5, lastFrom: 0.6, lastTo: 0.7,
       gpu: 'stale', gpuValid: 999999, gpuDisjoint: 999999, gpuLost: 999999, refreshChanges: 999, lastWhy: 'up',   // teks sebab terpanjang
+      opt: 'prepass MATI, bayangan R8, ekor gabungan, AO R16F, viewmodel kotak, bloom di Output, culling potongan MATI',  // optState terpanjang
       win: win({ fps: 999, onTimePct: 100, p50: 250.5, p99: 250.5, low1: 3.99, cpuAvg: 123.4, cpuP90: 50.25, gpuAvg: 123.4,
         stutters: 99999, worst: 99999, lostMs: 9999999, top: 'luar-frame 99999, fisika 99999, killcam 99999, shader 99999',
         scaleChanges: 999, seconds: 9999, longFrames: 99999, longMax: 99999 }) } as const;

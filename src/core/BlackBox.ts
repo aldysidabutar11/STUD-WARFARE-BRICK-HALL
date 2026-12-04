@@ -12,8 +12,9 @@ import { HC_LEGEND } from './HitchLog';
 const KEY = 'studwarfare.blackbox.v1';
 const KEY_PREV = 'studwarfare.blackbox.prev.v1';
 const MAX = 80;
-/** Panjang maksimum pesan satu entri (entri 'perf' ±350–450 karakter, terpanjang ±590; 80 entri × 640 ≈ 51 KB sessionStorage). */
-export const MSG_MAX = 640;
+/** Panjang maksimum pesan satu entri (entri 'perf' ±350–500 karakter, terpanjang ±746 dengan daftar optimasi aktif lengkap O-01…O-11
+ *  termasuk "culling potongan MATI" O-10 — tests/hitchLog.test.ts; 80 entri × 760 ≈ 61 KB sessionStorage). */
+export const MSG_MAX = 760;
 /** Catatan stutter terakhir yang disimpan per sesi (= yang diingat HitchLog). */
 export const HITCH_MAX = XCFG.hitch.records;
 

@@ -25,6 +25,11 @@ import type { Breakables } from '../world/Breakables';
 
 export interface DebugFlags {
   god: boolean; noclip: boolean; showNav: boolean; botLabels: boolean; dmgNumbers: boolean; colliders: boolean; slowmo: boolean;
+  /** Depth prepass map (preset PBR; O-01): selalu true di situs publik — hanya panel debug / `?prepass=0` (DEBUG) yang mematikannya
+   *  untuk membandingkan performa nyala/mati di perangkat (gambar identik, CLAUDE.md "Optimasi render IDENTIK PIKSEL"). */
+  prepass: boolean;
+  /** Culling per potongan segitiga mesh map (O-10): selalu true di situs publik — hanya panel debug / `?cull=0` (DEBUG). */
+  cull: boolean;
 }
 
 /** Status multiplayer. offline = solo/latihan/room lokal; host = otoritatif (listen server); client = prediksi + snapshot. */

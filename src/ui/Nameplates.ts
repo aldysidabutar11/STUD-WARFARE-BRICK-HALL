@@ -10,7 +10,8 @@ import type { Entity } from '../entities/Entity';
 const XN = XCFG.nameplate;
 const _v = new THREE.Vector3(), _f = new THREE.Vector3(), _h = new THREE.Vector3();
 
-interface Plate { el: HTMLDivElement; bar: HTMLElement; hp: number; occl: boolean; shown: boolean }
+/** tx/ty = posisi layar terakhir yang DITULIS (sebelum toFixed) → transform hanya ditulis ulang bila berubah (optimasi O-08). */
+interface Plate { el: HTMLDivElement; bar: HTMLElement; hp: number; occl: boolean; shown: boolean; tx: number; ty: number; tf: string }
 
 export class Nameplates {
   readonly el = document.createElement('div');
@@ -19,6 +20,8 @@ export class Nameplates {
   aimedEnemy: Entity | null = null;
   private aimT = 0;
   private frame = 0;
+  /** UJI A/B (O-08): true = transform ditulis setiap frame seperti dulu. */
+  noCache = false;
 
   constructor(parent: HTMLElement) {
     this.el.className = 'plates';
@@ -34,7 +37,7 @@ export class Nameplates {
       el.className = 'plate ' + (ally ? 'ally' : 'enemy');
       el.innerHTML = `<span>${e.name}</span>${ally ? '<i><b></b></i>' : ''}`;
       this.el.appendChild(el);
-      it = { el, bar: el.querySelector('b') as HTMLElement, hp: -1, occl: false, shown: false };
+      it = { el, bar: el.querySelector('b') as HTMLElement, hp: -1, occl: false, shown: false, tx: NaN, ty: NaN, tf: '' };
       this.items.set(e.id, it);
     }
     return it;
@@ -64,7 +67,13 @@ export class Nameplates {
       _v.set(e.renderPos.x, e.renderPos.y + (e.crouched ? XN.heightCrouch : XN.height), e.renderPos.z).project(cam);
       if (_v.z > 1 || Math.abs(_v.x) > 1.05 || Math.abs(_v.y) > 1.05) { this.hide(it); continue; }
       if (!it.shown) { it.shown = true; it.el.style.display = 'block'; }
-      it.el.style.transform = `translate(${((_v.x * 0.5 + 0.5) * W).toFixed(1)}px, ${((-_v.y * 0.5 + 0.5) * H).toFixed(1)}px) translate(-50%, -100%)`;
+      // posisi sama persis → teks transform sama → tidak ditulis; posisi beda tapi teks sama (≤ 0.05 px) → tidak ditulis juga
+      const tx = (_v.x * 0.5 + 0.5) * W, ty = (-_v.y * 0.5 + 0.5) * H;
+      if (tx !== it.tx || ty !== it.ty || this.noCache) {
+        it.tx = tx; it.ty = ty;
+        const tf = `translate(${tx.toFixed(1)}px, ${ty.toFixed(1)}px) translate(-50%, -100%)`;
+        if (tf !== it.tf || this.noCache) { it.tf = tf; it.el.style.transform = tf; }
+      }
       if (ally) {
         const hp = Math.round(e.hp);
         if (hp !== it.hp) { it.hp = hp; it.bar.style.width = `${hp}%`; it.bar.classList.toggle('low', hp < 35); }

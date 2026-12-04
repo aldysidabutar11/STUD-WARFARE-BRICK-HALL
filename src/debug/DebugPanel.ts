@@ -43,9 +43,10 @@ export class DebugPanel {
   constructor(private scene: THREE.Scene, private api: DebugApi) {
     this.el.style.cssText = 'position:fixed;right:10px;top:60px;z-index:30;background:rgba(0,0,0,.78);color:#eee;font:12px/1.6 Consolas,monospace;padding:8px 10px;border-radius:4px;display:none;pointer-events:auto;min-width:230px';
     const chk = (k: keyof typeof ctx.debug, label: string) =>
-      `<label style="display:block"><input type="checkbox" data-k="${k}"${OFFLINE_CHECKS.includes(k) ? ' data-off' : ''}> ${label}</label>`;
+      `<label style="display:block"><input type="checkbox" data-k="${k}"${OFFLINE_CHECKS.includes(k) ? ' data-off' : ''}${ctx.debug[k] ? ' checked' : ''}> ${label}</label>`;
     this.el.innerHTML = `<b>DEBUG</b><br>${chk('colliders', 'Wireframe collider')}${chk('showNav', 'Overlay graf nav')}${chk('botLabels', 'Label state bot')}` +
       `${chk('dmgNumbers', 'Angka damage melayang')}${chk('noclip', 'Kamera noclip')}${chk('god', 'God mode')}${chk('slowmo', 'Slow-mo 0.25×')}` +
+      `${chk('prepass', 'Depth prepass (uji performa)')}${chk('cull', 'Culling potongan map (uji performa)')}` +
       `<button data-a="dummy" data-off>Spawn dummy jembatan 10/40/70 u</button><br><button data-a="props">Reset props</button><br>` +
       `<button data-a="stress" data-off>Stress Test (60 s)</button>` +
       `<div class="on-note" style="display:none;color:#ffcf5a;max-width:260px">Main online: god, noclip, label bot, tempo gerak, dummy &amp; Stress Test hanya offline.</div>` +

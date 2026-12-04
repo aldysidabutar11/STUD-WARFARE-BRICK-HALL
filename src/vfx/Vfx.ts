@@ -7,6 +7,7 @@ import { QUERY } from '../physics/groups';
 import type { Entity } from '../entities/Entity';
 import type { PartKey } from '../entities/BlockyCharacter';
 import { weaponModel } from '../combat/WeaponModels';
+import { DrawSpan } from './drawSpan';
 
 const X = XCFG.vfx;
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3();
@@ -20,12 +21,14 @@ const newParticle = (): Particle => ({ pos: new THREE.Vector3(), vel: new THREE.
 class ParticlePool {
   readonly mesh: THREE.InstancedMesh;
   readonly items: Particle[] = [];
+  readonly span: DrawSpan;
   private next = 0;
   constructor(scene: THREE.Scene, geo: THREE.BufferGeometry, mat: THREE.Material, n: number, readonly gravity: number, readonly fixedColor?: number) {
     this.mesh = new THREE.InstancedMesh(geo, mat, n);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.mesh.frustumCulled = false;
     for (let i = 0; i < n; i++) { this.items.push(newParticle()); this.mesh.setMatrixAt(i, ZERO); this.mesh.setColorAt(i, _c.setHex(fixedColor ?? 0xffffff)); }
+    this.span = new DrawSpan(this.mesh);
     scene.add(this.mesh);
   }
   spawn(color?: number): Particle {
@@ -34,13 +37,15 @@ class ParticlePool {
     const p = this.items[i]; p.bounces = 0; p.floor = -99; return p;
   }
   update(dt: number, bounce = false) {
-    let any = false;
+    // matriks hanya diisi di sini → sesudahnya slot bermatriks bukan-nol = slot yang hidup (spawn tidak menyentuh matriks)
+    let any = false, live = 0;
     for (let i = 0; i < this.items.length; i++) {
       const p = this.items[i];
       if (p.life <= 0) continue;
       any = true;
       p.life -= dt;
       if (p.life <= 0) { this.mesh.setMatrixAt(i, ZERO); continue; }
+      live = i + 1;
       p.vel.y += this.gravity * dt;
       p.pos.addScaledVector(p.vel, dt);
       if (p.pos.y < p.floor) {
@@ -54,8 +59,13 @@ class ParticlePool {
       this.mesh.setMatrixAt(i, _m.compose(p.pos, _q, _s));
     }
     if (any) this.mesh.instanceMatrix.needsUpdate = true;
+    this.span.set(live);
   }
-  clear() { for (let i = 0; i < this.items.length; i++) { this.items[i].life = 0; this.mesh.setMatrixAt(i, ZERO); } this.mesh.instanceMatrix.needsUpdate = true; }
+  clear() {
+    for (let i = 0; i < this.items.length; i++) { this.items[i].life = 0; this.mesh.setMatrixAt(i, ZERO); }
+    this.mesh.instanceMatrix.needsUpdate = true;
+    this.span.set(0);
+  }
 }
 
 interface Timed { obj: THREE.Object3D; life: number; max: number; kind: 'flash' | 'tracer' | 'smoke' | 'boom' }
@@ -65,6 +75,7 @@ export class Vfx {
   private debris: ParticlePool;
   private shells: ParticlePool;
   private tracers: THREE.InstancedMesh;
+  private tracerSpan: DrawSpan;
   private tracerLife: number[] = [];
   private tracerNext = 0;
   private decals: THREE.InstancedMesh;
@@ -93,6 +104,7 @@ export class Vfx {
       blending: THREE.AdditiveBlending, depthWrite: false }), X.tracerPool);
     this.tracers.instanceMatrix.setUsage(THREE.DynamicDrawUsage); this.tracers.frustumCulled = false;
     for (let i = 0; i < X.tracerPool; i++) { this.tracers.setMatrixAt(i, ZERO); this.tracerLife.push(0); }
+    this.tracerSpan = new DrawSpan(this.tracers);
     scene.add(this.tracers);
     // decal lubang peluru (FIFO sesuai preset)
     const dg = new THREE.PlaneGeometry(X.decalSize, X.decalSize);
@@ -197,6 +209,7 @@ export class Vfx {
     this.tracers.setMatrixAt(i, _m.compose(from, _q, _s.set(1, 1, len)));
     this.tracers.instanceMatrix.needsUpdate = true;
     this.tracerLife[i] = X.tracerTime;
+    if (i + 1 > this.tracerSpan.live) this.tracerSpan.set(i + 1);   // matriks tracer langsung terisi → langsung digambar
   }
 
   /** Selongsong dari ejectPort: kanan 2.5 u/s + atas 1.5 u/s + acak; 2 pantulan, umur 1.2 s. */
@@ -306,13 +319,15 @@ export class Vfx {
       (pg.attributes.aT as THREE.BufferAttribute).setX(i, this.puffLife[i] <= 0 ? 1 : 1 - this.puffLife[i] / PF.life);
     }
     if (pdirty) { pg.attributes.position.needsUpdate = true; pg.attributes.aT.needsUpdate = true; }
-    let tdirty = false;
+    let tdirty = false, tlive = 0;
     for (let i = 0; i < this.tracerLife.length; i++) {
       if (this.tracerLife[i] <= 0) continue;
       this.tracerLife[i] -= dt;
       if (this.tracerLife[i] <= 0) { this.tracers.setMatrixAt(i, ZERO); tdirty = true; }
+      else tlive = i + 1;
     }
     if (tdirty) this.tracers.instanceMatrix.needsUpdate = true;
+    this.tracerSpan.set(tlive);
     for (const f of this.flashes) if (f.life > 0) { f.life -= dt; if (f.life <= 0) f.obj.visible = false; }
     for (const s of this.smokes) if (s.life > 0) {
       s.life -= dt;
@@ -345,7 +360,16 @@ export class Vfx {
     this.decals.instanceMatrix.needsUpdate = true;
     for (let i = 0; i < this.tracerLife.length; i++) { this.tracerLife[i] = 0; this.tracers.setMatrixAt(i, ZERO); }
     this.tracers.instanceMatrix.needsUpdate = true;
+    this.tracerSpan.set(0);
   }
+
+  /** Pool instans digambar sekali lagi sesudah pemanasan shader (Game.applyVisual) — lihat DrawSpan. */
+  prepareDraw() { for (const s of this.spans()) s.rewarm(); }
+
+  /** UJI A/B (O-05, lewat __ctx saat DEBUG): on = semua instans pool digambar seperti dulu. Berlaku seketika. */
+  testFullDraw(on: boolean) { DrawSpan.full = on; for (const s of this.spans()) s.apply(); }
+
+  private spans(): DrawSpan[] { return [this.chipPool.span, this.debris.span, this.shells.span, this.tracerSpan]; }
 
   get activeParticles() { return 0; }
   get _unused() { return Y_AXIS; }

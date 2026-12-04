@@ -502,6 +502,83 @@
     v_ctx, v_warmq, v_qa_play), ab_ultra.js, perf_ultra.js, perf_hitch.js, perf_trace.js, perf_cpu.js; log di pw/verify/.
     Belum diuji di perangkat teman (890M / RTX 4060 / 165 Hz G-Sync) — butuh F3 & laporan teknis baru dari teman.
 
+- Optimasi grafis O-01…O-11 (permintaan pengguna 2026-12-03: "optimasi besar grafis tanpa mengurangi kualitas grafik" → dokumen
+  rencana dari Codex CLI atas brief Claude, `../Optimasi-Game-Aldy/output/Rencana-Optimasi-Grafis.md` — lokal, folder di sebelah repo;
+  2026-12-04 "gas kerjakan semua"). SYARAT tiap butir: gambar IDENTIK byte per byte (A/B satu halaman, frame & waktu sama, kontrol
+  negatif wajib terdeteksi); yang bergantung pembulatan perangkat keras hanya dipakai bila UJI MANDIRI per perangkat lolos
+  (`Engine.verifyPost` sekali saat memuat map; gagal → jalur lama, gambar tetap benar). Jalur yang aktif tampil di F3 & entri 'perf'
+  kotak hitam (`Engine.optState`: "optimasi prepass, bayangan R8, ekor gabungan, AO R16F, viewmodel kotak, bloom di Output, culling
+  potongan") → laporan teman menunjukkan jalur mana yang lolos di GPU-nya. Semua angka di bawah: Iris Xe, ANGLE D3D11.
+  - O-01 depth prepass TETAP NYALA (GPU Lonceng nyala vs mati: MEDIUM 4.00 vs 6.05, HIGH 7.12 vs 8.79, ULTRA 14.73 vs 17.77 ms).
+    Saklar uji per perangkat: panel debug "Depth prepass (uji performa)" / `?prepass=0` (DEBUG) → `ctx.debug.prepass` (disinkronkan
+    tiap frame ke `DepthPrepass.setEnabled`), F3 "prepass MATI". Keputusan nyala/mati per GPU menunggu laporan perangkat lain.
+  - O-02 `LightField.finish()` (Game.loadMap, sesudah def.build): grid okupansi halus 0.5 u dilepas (RAM Meridian ±3 MiB, Apex ±3.4);
+    `sample()` hanya memakai medan kasar → probe aktor sama persis; `bakeGeometry` sesudah finish = galat (sengaja).
+  - O-03 lampiran WARNA target bayangan = R8, bukan RGBA8 bawaan three (warna tidak pernah dibaca: sampler PCF membaca depthTexture,
+    cache menyalin kedalaman) → per target 4 → 1 / 16 → 4 / 64 → 16 MiB (MEDIUM 1024² / HIGH 2048² / ULTRA 4096²), 2 target per lampu
+    (peta hidup + cache) = hemat 6 / 24 / 96 MiB memori GPU. Peta hidup lampu dibuat SENDIRI tepat sebelum three (`ShadowCache.ensureLive`,
+    meniru WebGLShadowMap r186 kecuali format warna; three hanya membuat peta bila `shadow.map` null), target cache `slotTarget`; FBO R8
+    tidak lengkap → RGBA8 (`core/glCheck.rtComplete`). Uji A/B `shadowCache.testLegacyColor(on, scene)`.
+  - O-04 target AO & denoise GTAO (ULTRA) satu kanal R16F (GTAO & denoise menulis r = g = b): pembaca lewat `AO_RGB_GLSL`
+    (`AO_RGB(t)` = .rrr / .rgb), `PostFX.aoSelfTest` (isi sama ke kedua format, banding bit per bit), `testAoLegacy`. Memori ¼ (±10.7 MiB
+    di 1717×965); waktu pass AO di Iris Xe tidak berubah (0.94 vs 1.07 ms, derau) — dipertahankan untuk memori/lebar pita GPU lain.
+  - O-05 `vfx/drawSpan.ts`: pool instans (serpihan, debris, selongsong, tracer) hanya menggambar [0, hidup tertinggi + 1) — slot mati
+    bermatriks skala nol tidak menghasilkan fragmen; pool kosong tidak digambar (−1 draw per pool); sesudah tiap pemanasan pool digambar
+    SEKALI (ANGLE menunda kompilasi sampai draw). Uji A/B `vfx.testFullDraw(on)`.
+  - O-06 viewmodel ULTRA BERKOTAK: kuad pengisi, gambar viewmodel & resolve MSAA hanya di kotak layar `vmScreenRect` (+2 px; bidang
+    dekat di ruang clip, lengan yang menembus bidang dekat tetap terbatasi) lalu kotak disalin balik ke buffer AO. `vmSelfTest`: (1) resolve
+    piksel yang semua sampelnya sama = nilai itu persis (semua pola fp16), (2) resolve ber-scissor = resolve penuh di dalam kotak. Objek
+    yang tidak bisa dibatasi (skinning, instancing, morph, points/line, onBeforeRender, ShaderMaterial, suntikan verteks tak dikenal —
+    `VERTEX_SAFE_KEYS` hanya 'wskin1') → layar penuh. GPU viewmodel + salin p50 2.38 → 1.05 ms. Uji A/B `post.testVmFull(on)`.
+  - O-07 `core/warmKey.ts`: pemanasan shader (Game.requestWarm) digabung lewat microtask & DILEWATI bila sidik keadaan (generasi konteks
+    `Engine.ctxGen`, target, kabut, lingkungan, lampu, tiap material + versinya × `objFlags`, material tambahan) sudah tercakup pemanasan
+    terakhir → OK pengaturan / ganti tombol / kecerahan / keluar ke menu tidak lagi memanaskan ulang (dulu ±4.6–5.1 ms sinkron + warmDraw
+    2.6–3 ms CPU & 1.1–3.3 ms GPU; frame ULTRA 11 → 22 ms); benda / material baru selalu dipanaskan. `warmStats`, uji `testWarmAlways`.
+  - O-08 HUD & papan nama: DOM ditulis hanya bila nilainya berubah (`Hud.set` untuk killcam & vignette; `Nameplates` transform dari
+    posisi & teks terakhir; uji `noCache`).
+  - O-09 clear kanvas sebelum render dunia dilewati bila latar scene = Color (WebGLBackground three membersihkannya lagi dengan mask
+    dipaksa aktif), hanya tanpa scissor & XR. Uji `engine.testDoubleClear`.
+  - O-10 `core/ChunkCull.ts` = pembungkus `renderer.renderBufferDirect` (satu jalan three untuk pass warna, proksi prepass, bayangan,
+    normal GTAO, CubeCamera): tiap geometri statis grup map (`attach` di loadMap, `detach` sebelum dispose) dipotong CHUNK_TRIS 64
+    segitiga BERURUTAN + kotak lokal per potongan & per SUPER 16; per draw 6 bidang frustum di ruang lokal (proyeksi × invers kamera ×
+    matrixWorld) → potongan yang SELURUH kotaknya di luar satu bidang (marjin 0.05 + 1e-4·|d| ≫ galat float GPU) dilewati — semua titiknya
+    di luar bidang yang sama → GPU tidak menghasilkan fragmen → gambar identik; sisanya digambar dalam URUTAN ASLI: rentang pertama lewat
+    three, berikutnya `WEBGL_multi_draw` dengan keadaan yang masih terpasang, maks `MAX_RUNS` 4 rentang (celah terbesar yang dibuang;
+    K = 8 hanya ±0.016 ms lebih baik); tanpa ekstensi = potong awal/akhir saja ("culling awal/akhir" di F3). Cache per geometri (PVM +
+    maxRuns + marjin) → proksi prepass & normal GTAO memakai hasil pass warna. Jalur biasa bila material jamak / ShaderMaterial /
+    displacement / hook render / suntikan tak terdaftar (`VERTEX_SAFE_PARTS`, mis. farDepth SkyMark), drawRange/grup khusus, atribut
+    posisi/indeks berubah, kedalaman terbalik/logaritmik, XR. Hemat indeks 35–56% (rata sudut nav); GPU per frame: MEDIUM rata −0.16 ms
+    (Apex −0.03 … Steel Yard −0.27 … Lonceng −0.46 ms = −13%), HIGH Steel Yard / Lonceng −0.31 / −0.45 ms (−5.5 / −7.5%), ULTRA −0.36 /
+    −0.63 ms (−3 / −5%); CPU 19–54 µs per frame (hitung ulang hanya saat kamera bergerak). Bayangan: peta statis digambar sekali
+    (ShadowCache) → culling bayangan hanya saat dibangun ulang (0–6% indeks). Saklar uji `?cull=0` (DEBUG) / panel debug.
+  - O-11 komposit bloom di pass Output: blend aditif UnrealBloomPass dilewati, Output (HIGH) / Output + grading (ULTRA ekor gabungan)
+    menjumlah bloom sendiri lalu meniru simpan fp16 tujuan blend. Rumus pembulatan per perangkat (`BLOOM_VARIANTS` 0 = fp16(a + b),
+    1 = fp16(a + fp16(b)), 4 = emulasi bilangan bulat unit blend Iris Xe `blendEmuGlsl` — 0/1 beda 44 ribu / 363 ribu byte di Iris Xe)
+    dipilih `bloomSelfTest` (data semua pola fp16 + gambar sungguhan, ekor terpisah & gabungan); kontrol negatif rumus 2/3/5/6 wajib beda.
+    GPU bloom + salin + Output p50 1.27 → 1.05 ms. Uji A/B `post.testBloomBlend(on)`.
+  - ATURAN: (1) suntikan onBeforeCompile baru yang MENGGESER verteks (angin, gelombang, z dipaksa) JANGAN didaftarkan di
+    `VERTEX_SAFE_PARTS` (ChunkCull) / `VERTEX_SAFE_KEYS` (viewmodel) — tidak terdaftar = jalur biasa, aman; tests/chunkCull.test.ts
+    memindai sumber suntikan terdaftar (tanpa tulis gl_Position/transformed/mvPosition). (2) Geometri grup map dianggap statis bagi
+    ChunkCull (versi atribut berubah → jalur biasa otomatis); menggerakkan mesh lewat matriks tetap aman (PVM per draw). (3) Ubah
+    GradeShader / OutputPass → samakan `GRADE_GLSL` & sumber Output O-11 (uji mandiri gagal → jalur lama, optimasi hilang diam-diam).
+    (4) Upgrade three → tests/gfxOpt.test.ts & postfx.test.ts membandingkan asumsi dengan sumber three (WebGLShadowMap, parameter program
+    `objFlags`, GTAO/denoise, UnrealBloomPass, resolve MSAA). (5) Membaca balik peta bayangan untuk uji: depthTexture bayangan ber-
+    compareFunction (515 LessEqual) → texelFetch / sampler biasa TAK TERDEFINISI (ANGLE memberi konstanta → uji "identik" kosong) →
+    salin dulu `copyTextureToTexture` ke DepthTexture tanpa compare, lalu floatBitsToUint. (6) Label optimasi baru di `optState` →
+    cek panjang entri 'perf' (`BlackBox.MSG_MAX` 760; terpanjang ±746 dengan semua label + "MATI", tests/hitchLog.test.ts).
+  - Terukur (identik): O-03/05/08/09 7 map × 6 sudut × 4 preset 42/42 per preset + kontrol negatif + petak peta bayangan; O-04 ULTRA
+    42/42 + sabotase uji mandiri terdeteksi; O-06 9 skenario (reload, pisau, granat, pistol, ADS, lari, menoleh) × AO hidup/mati 0 byte;
+    O-11 24 arah × ekor terpisah/gabungan + menembak + ADS + tanpa AO 0 byte; O-07 benda baru tetap dipanaskan (paksa lewat = 1 program
+    baru terdeteksi), match 45 s 0 program baru; O-10 kanvas 22 464 sudut MEDIUM (semua node nav × 8 yaw × 3 pitch, 480×270) + 840 sudut
+    resolusi penuh (7 map × 4 preset × 30) 0 beda, dua kamera berselang 0, kontrol negatif 35/35, peta bayangan 1024²/2048²/4096² +
+    peta lingkungan + normal & kedalaman GTAO identik bit per bit 7 map × MEDIUM/HIGH/ULTRA (119/119, kontrol negatif terdeteksi);
+    0 error konsol. Unit: tests/gfxOpt.test.ts, tests/chunkCull.test.ts (kontrol negatif mutasi 16/16), tests/postfx.test.ts.
+  - Skrip lokal (scratchpad, bisa hilang): pw/baseline.js + bl_summary.js (pengukuran dasar untuk Codex), ab_safe.js (O-03/05/08/09),
+    ab_ao.js + perf_ao.js (O-04), ab_vm.js + vm_why.js (O-06), ab_bloom.js + blend_time.js + perf_bloom_parts.js + fit_*.js / diag_bloom*.js
+    (pencarian rumus O-11), warm_cost.js / warm_verify.js / warm_sigcost.js (O-07), o1_check.js (O-01), o10_ab.js (kanvas) / o10_deep.js
+    (bayangan, lingkungan, GTAO) / o10_perf.js / o10_cpu.js (O-10), negctl_cc.py. Belum diuji di perangkat lain (HP, Radeon 890M,
+    RTX 4060) — laporan F3 / kotak hitam teman dikumpulkan di `../Optimasi-Game-Aldy/laporan-perangkat/` (lokal).
+
 - Mode HP (permintaan pengguna 2026-11-30: "dibuka dari browser HP → tampilan & kontrol langsung versi HP" + ide gyroscope; keputusan
   pengguna: aim assist HANYA terhadap bot, room bebas campur PC + HP; "gas kerjakan semua"). Angka di `XCFG.touch`, tata letak tombol di
   `core/touchLayout.ts`, setelan di Settings (localStorage settings yang sama).
@@ -1739,7 +1816,7 @@
 
 ## Status
 - Fase selesai: 0–8 (MVP lengkap) + fitur pasca-MVP di atas.
-- Verifikasi otomatis: 1128 test Vitest / 61 file (test vector §16.1, validator map/nav v2 + spawn 2 lantai + atap ruang bawah, rebind/settings/
+- Verifikasi otomatis: 1220 test Vitest / 63 file (test vector §16.1, validator map/nav v2 + spawn 2 lantai + atap ruang bawah, rebind/settings/
   Eliminasi/medali, garis bidik ADS, tempo gerak/pegas/arah langkah, slot senjata/migrasi tombol/pisau/buang-ambil, keyframe pisau, kunci mouse/alt-tab/controller, crosshair kustom, bake cahaya,
   kehalusan frame/interpolasi fisika/material viewmodel, resolusi dinamis sadar refresh/batas FPS, room/lobby, codec jaringan/antrean
   perintah/interpolasi/validasi pesan host, multi-map (tests/maps.test.ts: tiap MapDef), Steel Yard (tests/steelyard.test.ts, Rapier:
@@ -1791,7 +1868,10 @@
   setelan/prompt (tests/uiQa.test.ts), buang/ambil senjata + skin ikut (tests/weaponDrops.test.ts), node awal jalur bot (tests/botTactics.test.ts),
   skin senjata: 24 skin, skin tetap semua benda, bot deterministik per seed, pungutan, atribut cat model, satu program shader (tests/weaponSkins.test.ts),
   watermark langit SIDABUTAR™: arah baca, penempatan 7 map, jauh dari matahari/bulan, terlihat lewat skylight BH/Meridian (Rapier), Boston di depan
-  panorama (tests/skyMark.test.ts)) hijau;
+  panorama (tests/skyMark.test.ts), optimasi grafis O-01…O-11: peta bayangan R8, clear dobel, rentang pool efek, grid bake dilepas, sidik
+  pemanasan, saklar prepass & status F3 (tests/gfxOpt.test.ts), AO R16F, viewmodel berkotak, komposit bloom di Output + emulasi blend
+  (tests/postfx.test.ts), culling potongan map: kotak, frustum, rentang = kebenaran kasar, multi-draw, jalur biasa, bukti float32,
+  penjaga sumber suntikan (tests/chunkCull.test.ts)) hijau;
   typecheck & build hijau;
   di browser (slot senjata): 1/2/3/Q/scroll, tebas 45 & tusuk belakang membunuh dummy, lari pisau 8.91/12.62 u/s (×1.10), buang → jatuh &
   diam di lantai, ambil/tukar menjaga isi magazine, musuh tidak bisa mengambil, respawn kembali ke loadout pilihan, bot granat tetap normal;

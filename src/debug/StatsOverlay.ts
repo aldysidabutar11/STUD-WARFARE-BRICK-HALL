@@ -27,6 +27,8 @@ export interface StatsSource {
   dynAuto(): boolean;
   /** Stutter dalam 60 s terakhir (HitchLog.recent). */
   stutters(): number;
+  /** Jalur optimasi grafis aktif (Engine.optState), mis. "prepass, bayangan R8, ekor gabungan, AO R16F". */
+  opt?(): string;
 }
 
 const GW = 240, GH = 44;
@@ -76,14 +78,14 @@ export class StatsOverlay {
     const panel = P.panelDiffers ? ` (panel ${(1000 / P.panelMs).toFixed(0)})` : '';
     const cap = panel + (P.div > 1 ? `  batas ${(hz / P.div).toFixed(0)}` : '')
       + (typeof floor === 'number' && floor > 0 ? `  lantai ${(1000 / floor).toFixed(0)}` : '');
-    const r = this.src.renderer, cv = r.domElement, auto = this.src.dynAuto();
+    const r = this.src.renderer, cv = r.domElement, auto = this.src.dynAuto(), opt = this.src.opt?.() ?? '';
     // target resolusi otomatis (layar refresh tinggi: ½ refresh) — tepat waktu di baris pertama tetap terhadap target tampilan
     const resT = auto && P.dynTargetDiffers ? `  target ${(1000 / P.dynTargetMs).toFixed(0)} FPS` : '';
     this.text.textContent =
       `FPS ${(1000 / avg).toFixed(0)}  layar ${hz.toFixed(0)} Hz${cap}  tepat waktu ${(P.onTimeFrac() * 100).toFixed(0)}%  ` +
       `1% low ${(1000 / Math.max(1, p99)).toFixed(0)}\n` +
       `frame ${avg.toFixed(1)} ms (p95 ${p95.toFixed(1)})  ${gpuTxt}  CPU ${this.src.cpuMs().toFixed(1)} ms\n` +
-      `${this.src.gpuName()}  ${this.src.preset()}\n` +
+      `${this.src.gpuName()}  ${this.src.preset()}${opt ? `  optimasi ${opt}` : ''}\n` +
       `render ${cv.width}×${cv.height} @${r.getPixelRatio().toFixed(2)}  skala ${auto ? 'otomatis' : 'tetap'} ` +
       `×${+this.src.dynScale().toFixed(2)}${resT}  stutter 60 s ${this.src.stutters()}\n` +
       `draw calls ${info.render.calls}  tris ${(info.render.triangles / 1000).toFixed(1)}k  geo ${info.memory.geometries}  tex ${info.memory.textures}\n` +

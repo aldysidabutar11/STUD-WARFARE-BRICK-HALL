@@ -354,7 +354,7 @@ export class Hud {
     const pw = ctx.net.role === 'client' && p && p.ping >= XCFG.net.pingWarn ? `Ping tinggi · ${p.ping} ms` : '';
     if (this.last.pingWarn !== pw) { this.last.pingWarn = pw; this.pingWarn.textContent = pw; this.pingWarn.style.display = pw ? 'block' : 'none'; }
     this.root.classList.toggle('replay', replay);
-    this.kc.style.display = replay ? 'block' : 'none';
+    this.set('kc', replay, () => (this.kc.style.display = replay ? 'block' : 'none'));
     // hitmarker & indikator arah damage
     if (this.hmT > 0) { this.hmT -= dt; if (this.hmT <= 0) this.hm.style.opacity = '0'; }
     if (this.hurtA > 0.001) { this.hurtA *= Math.exp(-3.2 * dt); this.hurt.style.opacity = this.hurtA.toFixed(3); }
@@ -388,7 +388,8 @@ export class Hud {
       (this.hp.querySelector('.bar i') as HTMLElement).style.width = `${hpv}%`;
       this.hp.classList.toggle('low', hpv < XCFG.vfx.lowHpVignette);
     });
-    this.vign.style.opacity = p.alive && p.hp < XCFG.vfx.lowHpVignette ? '1' : '0';
+    const vign = p.alive && p.hp < XCFG.vfx.lowHpVignette;
+    this.set('vign', vign, () => (this.vign.style.opacity = vign ? '1' : '0'));
     // bintang kill = streak PEMAIN (bukan rekan yang ditonton): mati → kosong
     this.killStars.update(ctx.settings.killStars, p.alive, p.streak);
     // amunisi, mode, optik, granat (pisau: tanpa angka amunisi)

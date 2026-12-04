@@ -14,7 +14,8 @@ import { HitchLog, newHitchFrame, perfLine, shortGpuName, type GpuState, type Hi
 import { GameLoop } from '../core/GameLoop';
 import { Input } from '../core/Input';
 import { PAD, keyLabel } from '../core/Bindings';
-import { bus, type GameEvents } from '../core/EventBus';
+import { bus, reportCaught, type GameEvents } from '../core/EventBus';
+import { warmCovered, type WarmSig } from '../core/warmKey';
 import { isHigh } from '../config/presets';
 import { MAPS, currentMap, isMapId, setCurrentMap, type MapDef, type MapId } from '../world/maps/registry';
 import { BOMB_MAP_IDS } from '../world/maps/types';
@@ -303,7 +304,9 @@ export class Game {
         + ` dpr ${+devicePixelRatio.toFixed(2)} · ${navigator.hardwareConcurrency || '?'} thread CPU · ${navigator.userAgent}`);
     }
     ctx.settings = this.settings;
-    ctx.debug = { god: false, noclip: false, showNav: false, botLabels: false, dmgNumbers: false, colliders: false, slowmo: false };
+    ctx.debug = { god: false, noclip: false, showNav: false, botLabels: false, dmgNumbers: false, colliders: false, slowmo: false,
+      prepass: !(DEBUG && new URLSearchParams(location.search).get('prepass') === '0'),
+      cull: !(DEBUG && new URLSearchParams(location.search).get('cull') === '0') };
     // map awal: setelan (default Brick Hall); ?map=… menimpa untuk uji
     const qMap = new URLSearchParams(location.search).get('map');
     this.urlMap = isMapId(qMap) ? qMap : null;
@@ -377,7 +380,7 @@ export class Game {
       voices: () => ctx.audio.voiceCount,
       dynScale: () => engine.dynRes.scale,
       pacing: engine.pacing, gpu: engine.gpu, cpuMs: () => this.cpuMs,
-      gpuName: () => this.gpuShort, preset: () => engine.presetName, dynAuto: () => engine.dynRes.enabled,
+      gpuName: () => this.gpuShort, preset: () => engine.presetName, dynAuto: () => engine.dynRes.enabled, opt: () => engine.optState(),
       stutters: () => this.hitch.recent(performance.now()),
       playerInfo: () => {
         const p = ctx.player;
@@ -765,6 +768,7 @@ export class Game {
       ctx.props.dispose();
       ctx.breakables.unload();
       engine.shadowCache.setStatic(null);
+      engine.chunkCull.detach();
       engine.prepass.clear();
       ctx.map.dispose();
       if (ctx.directors) for (const d of Object.values(ctx.directors)) d.reset();
@@ -777,7 +781,9 @@ export class Game {
     sc.background = new THREE.Color(A.background);           // builder luar ruang boleh menggantinya (langit)
     this.fog.color.setHex(A.fogColor); this.fog.density = A.fogDensity;
     ctx.map = def.build(sc, engine.preset, this.settings.preset, engine.maxAnisotropy);
-    engine.shadowCache.setStatic(ctx.map.group);              // isi grup map statis → bayangannya digambar sekali (ShadowCache)
+    ctx.map.light.finish();                                   // bake selesai: grid okupansi halus dilepas (probe aktor pakai medan kasar)
+    engine.shadowCache.setStatic(ctx.map.group);             // isi grup map statis → bayangannya digambar sekali (ShadowCache)
+    engine.chunkCull.attach(ctx.map.group);                   // potongan segitiga mesh statis → culling per draw (ChunkCull, O-10)
     // proksi kedalaman mesh opaque map (DepthPrepass) — hanya preset PBR: di LOW shader Lambert murah → prepass justru rugi
     // (terukur LOW GPU 1.24 → 1.41 ms; MEDIUM 5.08 → 3.61 ms)
     if (engine.gfx.pbr) engine.prepass.setup(ctx.map.group);
@@ -2100,7 +2106,7 @@ export class Game {
       resTargetMs: e.dynRes.enabled && e.pacing.dynTargetDiffers ? e.pacing.dynTargetMs : 0,   // layar ≥ 115 Hz: target resolusi ½ refresh
       lastFrom: this.hitch.lastFrom, lastTo: this.hitch.lastTo,
       memMB: mem ? mem.usedJSHeapSize / 1048576 : -1, geometries: r.info.memory.geometries, textures: r.info.memory.textures,
-      friends: ctx.net.role === 'host' ? this.host?.connected ?? 0 : -1, final,
+      friends: ctx.net.role === 'host' ? this.host?.connected ?? 0 : -1, final, opt: e.optState(),
     }));
     blackbox.setHitches(this.hitch.lines(performance.timeOrigin, t));
   }
@@ -2356,13 +2362,51 @@ export class Game {
     this.input.binds = s.binds;
     this.minimap.setVisible(s.minimap);
     ctx.debug.dmgNumbers = s.dmgNumbers || (this.inMatch && this.mode === 'practice');
-    // kompilasi shader sekarang (kabut/pantulan sudah final), bukan saat efek pertama kali muncul di tengah match
-    // (garis lintasan granat: tampil sementara agar varian instancing-nya ikut terkompilasi)
-    this.arc.prepareWarm(true);
-    const sw = skinWarmMaterials();
-    this.engine.warmup([...ctx.entities.map(e => e.char.debrisMaterial), ...BlockyCharacter.warmMaterials(), sw.world], [sw.vm]);
-    this.arc.prepareWarm(false);
+    // kompilasi shader sebelum frame berikutnya (kabut/pantulan sudah final), bukan saat efek pertama kali muncul di tengah match
+    this.requestWarm();
     if (ctx.map) this.engine.verifyPost();                    // ekor pasca-proses gabungan dipakai hanya bila identik di perangkat ini
+  }
+
+  /** Sidik pemanasan shader terakhir yang benar-benar dijalankan (null = belum pernah / konteks hilang saat itu). */
+  private warmed: WarmSig | null = null;
+  private warmQueued = false;
+  /** Hitungan pemanasan (diagnosa / uji O-07): diminta, dijalankan, dilewati karena sudah tercakup. */
+  readonly warmStats = { req: 0, run: 0, skip: 0 };
+  /** UJI A/B (O-07): true = selalu memanaskan seperti dulu (tanpa deduplikasi). */
+  testWarmAlways = false;
+
+  /**
+   * Pemanasan shader (O-07, 2026-12-04). Dulu SETIAP applyVisual — termasuk OK pengaturan, ganti tombol, keluar ke menu — mengompilasi
+   * ulang seluruh scene (±4.5–5 ms CPU Iris Xe) + warmDraw frame berikutnya (1.6–3 ms CPU, 0.7–3.3 ms GPU; ULTRA: frame 11 → 22 ms)
+   * walau tidak ada program baru. Kini: (1) permintaan digabung lewat microtask → beberapa applyVisual dalam satu tugas (loadMap →
+   * startMatch) = SATU pemanasan dengan keadaan akhir, tetap sebelum frame berikutnya; (2) dilewati bila sidik keadaan sekarang
+   * (core/warmKey: konteks, target, kabut, lingkungan, lampu, tiap material + versinya × bendera objek di scene & viewmodel, material
+   * tambahan) sudah tercakup pemanasan terakhir — objek yang dibuang tidak butuh pemanasan, yang baru / berubah selalu dipanaskan.
+   */
+  private requestWarm() {
+    this.warmStats.req++;
+    if (this.warmQueued) return;
+    this.warmQueued = true;
+    queueMicrotask(() => {
+      this.warmQueued = false;
+      try { this.warmShaders(); } catch (err) { reportCaught('pemanasan shader', err); }
+    });
+  }
+
+  private warmShaders() {
+    const sw = skinWarmMaterials();
+    const extra = [...ctx.entities.map(e => e.char.debrisMaterial), ...BlockyCharacter.warmMaterials(), sw.world], vmExtra = [sw.vm];
+    if (!this.testWarmAlways && warmCovered(this.engine.warmSignature(extra, vmExtra), this.warmed)) { this.warmStats.skip++; return; }
+    // garis lintasan granat: tampil sementara agar varian instancing-nya ikut terkompilasi
+    this.arc.prepareWarm(true);
+    let ok = false;
+    try {
+      ok = this.engine.warmup(extra, vmExtra);
+      if (ok) ctx.vfx.prepareDraw();                          // pool efek kosong digambar sekali dengan program barunya (Vfx DrawSpan)
+    } finally { this.arc.prepareWarm(false); }
+    if (!ok) return;                                          // konteks hilang: dipanaskan lagi saat pulih (generasi konteks naik)
+    this.warmStats.run++;
+    this.warmed = this.engine.warmSignature(extra, vmExtra);  // SESUDAH compile (versi material transparan dua sisi naik di dalamnya)
   }
 
   private setLoadout(lo: Loadout, v: Variant) {
@@ -2681,6 +2725,8 @@ export class Game {
     // frame ini, persis seperti dulu (scene.updateMatrixWorld three menghitung semua node)
     for (const e of ctx.entities) if (e.alive && !e.char.root.visible) e.char.root.updateMatrixWorld(true);
     skinClock(performance.now() / 1000);                    // denyut / kilat / kerlip bagian menyala skin senjata
+    if (this.engine.prepass.enabled !== ctx.debug.prepass) this.engine.prepass.setEnabled(ctx.debug.prepass);   // saklar uji O-01 (DEBUG)
+    this.engine.chunkCull.enabled = ctx.debug.cull;                                                            // saklar uji O-10 (DEBUG)
     this.engine.render();
     ctx.hud.snapFlash(this.engine.renderer.domElement);   // "bayangan" layar saat kena flash (salin kanvas tepat setelah render)
   }

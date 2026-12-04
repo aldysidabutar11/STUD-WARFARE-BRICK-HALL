@@ -565,6 +565,8 @@ export interface PerfSnap {
   floorMs?: number;
   /** Sebab perubahan skala terakhir dari resolusi dinamis (DynamicResolution.lastChange.why: late / gpu / up / probe). */
   lastWhy?: string;
+  /** Jalur optimasi grafis aktif (Engine.optState; kosong / tidak ada = tidak ditampilkan). */
+  opt?: string;
   /** Target resolusi otomatis (ms, FramePacing.dynTargetMs) bila berbeda dari target tampilan (layar ≥ highRefresh.minHz: ½ refresh);
    *  0 / tidak ada = sama dengan target tampilan atau skala tetap. */
   resTargetMs?: number;
@@ -599,6 +601,7 @@ export function perfLine(p: PerfSnap): string {
     `batas FPS ${capText(p.capDiv, p.refreshHz)}${floor > 0 ? `, lantai ${Math.round(1000 / floor)}` : ''}`, st,
     ...(w.longFrames >= 0 ? [`thread utama > 50 ms ${w.longFrames}×${w.longFrames ? ` (maks ${Math.round(w.longMax)} ms)` : ''}`] : []),
     `memori JS ${p.memMB >= 0 ? Math.round(p.memMB) + ' MB' : '?'}`, `geometri ${p.geometries}`, `tekstur ${p.textures}`,
+    ...(p.opt ? [`optimasi ${p.opt}`] : []),
     ...(p.friends >= 0 ? [`teman ${p.friends}`] : []), ...(p.final ? [`akhir match (${Math.round(w.seconds)} s)`] : []),
   ].join(' · ');
 }

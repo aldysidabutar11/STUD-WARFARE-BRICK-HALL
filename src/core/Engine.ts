@@ -9,8 +9,10 @@ import { FramePacing } from './FramePacing';
 import { GpuTimer } from './GpuTimer';
 import { ShadowCache } from './ShadowCache';
 import { DepthPrepass } from './DepthPrepass';
+import { ChunkCull } from './ChunkCull';
 import { updateVisibleMatrices } from './SceneMatrices';
 import { opaqueSort } from './renderSort';
+import { warmSig, type WarmSig } from './warmKey';
 
 /** Geometri kecil (posisi + normal + uv) untuk mengompilasi material yang belum punya mesh di scene. */
 const WARM_GEO = new THREE.BoxGeometry(0.01, 0.01, 0.01);
@@ -47,15 +49,21 @@ export class Engine {
   readonly shadowCache: ShadowCache;
   /** Depth prepass geometri statis map: tiap piksel dunia dihitung shader sekali (gambar identik). */
   readonly prepass = new DepthPrepass();
+  /** Culling per potongan segitiga mesh statis map (O-10; pembungkus renderBufferDirect, gambar identik). */
+  readonly chunkCull: ChunkCull;
   showViewmodel = false;
   /** Matriks dunia scene & viewmodel dihitung SEKALI per frame, hanya rantai yang terlihat (core/SceneMatrices; gambar identik).
    *  false = setiap renderer.render menghitung ulang semua node seperti three.js asli (KHUSUS uji A/B). */
   matrixOnce = true;
+  /** UJI A/B (O-09): true = clear kanvas sebelum render dunia selalu dijalankan seperti dulu (padahal three membersihkannya lagi). */
+  testDoubleClear = false;
   /** Konteks WebGL hilang (GPU di-reset / driver / memori): render & warmup dilewati, simulasi tetap jalan. */
   contextLost = false;
   /** Dipanggil saat konteks hilang / pulih (Game: layar "Memulihkan grafis…", tangkap ulang peta lingkungan, kotak hitam). */
   onContextLost: (() => void) | null = null;
   onContextRestored: (() => void) | null = null;
+  /** Generasi konteks WebGL (naik tiap konteks pulih). */
+  ctxGen = 0;
   maxAnisotropy = 1;
 
   constructor(readonly canvas: HTMLCanvasElement, readonly presetName: PresetName) {
@@ -73,6 +81,7 @@ export class Engine {
     this.renderer.shadowMap.enabled = this.preset.shadowMap > 0;
     this.renderer.shadowMap.type = THREE.PCFShadowMap; // PCFSoftShadowMap deprecated sejak r186
     this.shadowCache = new ShadowCache(this.renderer);
+    this.chunkCull = new ChunkCull(this.renderer);
     this.maxAnisotropy = Math.min(this.preset.anisotropy, this.renderer.capabilities.getMaxAnisotropy());
     this.gpu = new GpuTimer(this.renderer.getContext() as WebGL2RenderingContext);
     this.camera = new THREE.PerspectiveCamera(CFG.camera.baseFov, innerWidth / innerHeight, CFG.camera.near, CFG.camera.far);
@@ -92,6 +101,7 @@ export class Engine {
     canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.contextLost = true; this.onContextLost?.(); });
     canvas.addEventListener('webglcontextrestored', () => {
       this.contextLost = false;
+      this.ctxGen++;   // semua program shader hilang bersama konteks lama → sidik pemanasan (warmSignature) berubah
       this.gpu.restore(this.renderer.getContext() as WebGL2RenderingContext);
       // three membuat WebGLShadowMap baru saat konteks pulih; slot cache lama dilupakan (objek GL-nya hilang bersama konteks lama)
       this.shadowCache.reinstall();
@@ -115,8 +125,8 @@ export class Engine {
    *  jejak pisau, ...) — sebelum match. Tanpa ini program shader dibuat saat efek pertama kali muncul → satu frame macet
    *  ±40 ms (terukur: lemparan granat pertama). extra = material yang meshnya baru dibuat belakangan (balok tubuh mati).
    *  Panggil SETELAH lampu, kabut, dan peta lingkungan final (kunci program bergantung pada keadaan scene). */
-  warmup(extra: Iterable<THREE.Material> = [], vmExtra: Iterable<THREE.Material> = []) {
-    if (this.contextLost) return;
+  warmup(extra: Iterable<THREE.Material> = [], vmExtra: Iterable<THREE.Material> = []): boolean {
+    if (this.contextLost) return false;
     const r = this.renderer, prev = r.getRenderTarget();
     // pasca-proses merender ke target HDR (tanpa tone mapping, ruang warna linear) → kompilasi untuk target yang sama
     if (this.post) r.setRenderTarget(this.post.composer.readBuffer);
@@ -135,6 +145,29 @@ export class Engine {
     r.setRenderTarget(prev);
     // gambar pemanasan (varian bayangan & gambar pertama) di awal frame render berikutnya — lihat warmDraw
     if (this.warmPending) for (const m of mats) this.warmPending.add(m); else this.warmPending = mats;
+    return true;
+  }
+
+  /** Jalur optimasi grafis yang aktif di perangkat ini (diagnosa F3 & entri 'perf' kotak hitam): laporan teman langsung menunjukkan
+   *  jalur mana yang lolos uji mandiri & apakah prepass sedang dimatikan untuk uji (O-01). Kosong = tidak ada (mis. LOW). */
+  optState(): string {
+    const o: string[] = [];
+    if (this.prepass.count > 0) o.push(this.prepass.enabled ? 'prepass' : 'prepass MATI');
+    if (this.shadowCache.slim) o.push('bayangan R8');
+    const p = this.post;
+    if (p?.merged) o.push('ekor gabungan');
+    if (p?.chain.aoSlim) o.push('AO R16F');
+    if (p?.chain.vmRect) o.push('viewmodel kotak');
+    if (p?.chain.bloomMerge) o.push('bloom di Output');
+    const cc = this.chunkCull;
+    if (cc.count > 0) o.push(!cc.enabled ? 'culling potongan MATI' : cc.multi ? 'culling potongan' : 'culling awal/akhir');
+    return o.join(', ');
+  }
+
+  /** Sidik pemanasan (core/warmKey, O-07): Game melewati warmup bila sidik sekarang sudah tercakup pemanasan terakhir. Argumen =
+   *  argumen warmup. Dihitung SESUDAH warmup untuk disimpan (renderer.compile menaikkan versi material transparan dua sisi). */
+  warmSignature(extra: Iterable<THREE.Material>, vmExtra: Iterable<THREE.Material>): WarmSig {
+    return warmSig(this.renderer, this.ctxGen, !!this.post, [this.scene, this.camera, extra], [this.vmScene, this.vmCamera, vmExtra]);
   }
 
   /** Material pemanasan yang menunggu warmDraw (frame render berikutnya); null = tidak ada. */
@@ -224,10 +257,16 @@ export class Engine {
   }
   private warmNormal: THREE.MeshNormalMaterial | null = null;
 
-  /** Uji sekali per perangkat (saat memuat map): ekor pasca-proses gabungan identik dengan pass terpisah? (PostFX.selfTest) */
+  /** Uji sekali per perangkat (saat memuat map): ekor pasca-proses gabungan identik dengan pass terpisah? (PostFX.selfTest),
+   *  target AO R16F identik dengan RGBA16F? (PostFX.aoSelfTest, ULTRA), resolve MSAA viewmodel berkotak identik dengan layar penuh?
+   *  (PostFX.vmSelfTest, ULTRA) & komposit bloom di pass Output identik dengan blend aditif? (PostFX.bloomSelfTest, sesudah selfTest:
+   *  ekor yang diuji = ekor yang dipakai) — tiap optimasi hanya dipakai bila identik di perangkat ini. */
   verifyPost() {
-    if (this.contextLost || !this.post || this.post.mergedOk !== null) return;
-    this.post.selfTest(false);
+    if (this.contextLost || !this.post) return;
+    if (this.post.mergedOk === null) this.post.selfTest(false);
+    if (this.post.aoSlimOk === null) this.post.aoSelfTest();
+    if (this.post.vmRectOk === null) this.post.vmSelfTest();
+    if (this.post.bloomMergeOk === null) this.post.bloomSelfTest(false);
   }
 
   render() {
@@ -246,7 +285,10 @@ export class Engine {
     try {
       if (this.post) this.post.render(this.showViewmodel);
       else {
-        r.clear();
+        // Latar scene berupa WARNA → three membersihkan target ini sendiri di dalam render (WebGLBackground: forceClear, mask
+        // warna & kedalaman dipaksa aktif, sesudah pass bayangan yang menggambar ke target lain) → clear di sini dobel. Hanya
+        // tanpa scissor (clear three = renderer.clear dengan scissor renderer) & tanpa XR (optimasi O-09, gambar identik).
+        if (this.testDoubleClear || !(S.background as THREE.Color | null)?.isColor || r.getScissorTest() || r.xr.enabled) r.clear();
         r.render(S, this.camera);
         if (this.showViewmodel) { r.clearDepth(); r.render(V, this.vmCamera); }
       }

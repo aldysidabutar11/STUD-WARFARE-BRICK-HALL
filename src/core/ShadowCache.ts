@@ -13,12 +13,19 @@
 // Syarat (dicek, kalau tidak → jalur asli): bayangan PCF, lampu directional dengan shadow.autoUpdate, kamera bayangan tetap
 // (fitShadow), isi grup map yang melempar bayangan tidak bergerak (animasi map hanya di shader warna — bayangan memakai
 // MeshDepthMaterial sehingga memang statis). Isi grup map berubah → setStatic/invalidate.
+// Lampiran WARNA target bayangan (peta hidup lampu & cache) = R8, bukan RGBA8 bawaan three (2026-12-03, optimasi O-03): yang
+// dipakai hanya KEDALAMAN — sampler bayangan PCF membaca depthTexture (WebGLLights), cache menyalin kedalaman (blit
+// DEPTH_BUFFER_BIT) — warna tidak pernah dibaca, tetapi three selalu membuat lampiran warna. Peta 4096²: 64 → 16 MiB per target
+// (dua target per lampu). Isi kedalaman tidak bergantung format warna; FBO tidak lengkap → kembali ke RGBA8 (jalur three).
 import * as THREE from 'three';
+import { rtComplete } from './glCheck';
 
 type ShadowRender = (lights: THREE.Light[], scene: THREE.Object3D, camera: THREE.Camera) => void;
 
 const TILE = 32;
 const PAD = 2;
+/** Lampiran warna terkecil yang bisa dirender WebGL2 (R8 wajib color-renderable). */
+const SLIM: THREE.RenderTargetOptions = { format: THREE.RedFormat, type: THREE.UnsignedByteType };
 const _sphere = new THREE.Sphere();
 const _v = new THREE.Vector3();
 const _m = new THREE.Matrix4();
@@ -66,8 +73,15 @@ export class ShadowCache {
   private doneFrame = -1;
   private doneCam: THREE.Camera | null = null;
   private doneMask = 0;
+  /** Lampiran warna R8 sah di konteks ini (null = belum dicek; false = FBO tidak lengkap → RGBA8 seperti three). */
+  private slimOk: boolean | null = null;
+  /** UJI A/B: true = lampiran warna RGBA8 seperti three asli (testLegacyColor). */
+  private legacyColor = false;
 
   constructor(private readonly renderer: THREE.WebGLRenderer) { this.install(); }
+
+  /** Peta bayangan memakai lampiran warna R8 (O-03) di konteks ini (diagnosa F3 / kotak hitam). */
+  get slim(): boolean { return !this.legacyColor && this.slimOk === true; }
 
   /** Pasang di renderer.shadowMap (konstruktor). */
   install() {
@@ -83,6 +97,18 @@ export class ShadowCache {
     this.slots.clear();
     this.stale = true;
     this.doneFrame = -1;
+    this.slimOk = null;
+  }
+
+  /** UJI A/B (lewat __ctx, DEBUG): on = lampiran warna RGBA8 seperti three asli. Peta hidup lampu scene & cache dibuat ulang
+   *  pada render bayangan berikutnya (three membuat peta RGBA8 sendiri bila on). */
+  testLegacyColor(on: boolean, scene: THREE.Object3D) {
+    this.legacyColor = on;
+    scene.traverse(o => {
+      const d = o as THREE.DirectionalLight;
+      if (d.isDirectionalLight && d.shadow?.map) { d.shadow.map.dispose(); d.shadow.map = null; }
+    });
+    this.dispose();
   }
 
   private wrap() {
@@ -116,6 +142,50 @@ export class ShadowCache {
     return true;
   }
 
+  /** Peta hidup lampu directional PCF yang belum ada dibuat DI SINI dengan lampiran warna R8 — sama persis dengan
+   *  WebGLShadowMap.render three r186 (ukuran, DepthTexture UnsignedInt + DepthFormat, nama, compareFunction, filter linear,
+   *  updateProjectionMatrix) kecuali format warnanya; three lalu memakainya apa adanya (hanya membuat peta bila shadow.map null).
+   *  Dipanggil tepat sebelum orig(), yang memulihkan render target di akhir. */
+  private ensureLive(lights: THREE.Light[]) {
+    const r = this.renderer;
+    if (this.legacyColor || this.slimOk === false || r.shadowMap.type !== THREE.PCFShadowMap) return;
+    const max = r.capabilities.maxTextureSize;
+    for (const l of lights) {
+      const d = l as THREE.DirectionalLight, sh = d.shadow;
+      if (!d.isDirectionalLight || !sh || sh.map !== null || (sh.autoUpdate === false && sh.needsUpdate === false)) continue;
+      const ext = sh.getFrameExtents(), w = sh.mapSize.x * ext.x, h = sh.mapSize.y * ext.y;
+      if (!(w > 0 && h > 0 && w <= max && h <= max)) continue;          // di luar batas: three menyesuaikan ukurannya sendiri
+      const map = new THREE.WebGLRenderTarget(w, h, SLIM);
+      const dt = new THREE.DepthTexture(w, h, THREE.UnsignedIntType);
+      dt.name = d.name + '.shadowMap';
+      dt.format = THREE.DepthFormat;
+      dt.compareFunction = r.state.buffers.depth.getReversed() ? THREE.GreaterEqualCompare : THREE.LessEqualCompare;
+      dt.minFilter = THREE.LinearFilter;
+      dt.magFilter = THREE.LinearFilter;
+      map.depthTexture = dt;
+      r.initRenderTarget(map);
+      if (!rtComplete(this.renderer, map)) { map.dispose(); this.slimOk = false; return; }   // three membuat peta RGBA8 sendiri
+      this.slimOk = true;
+      sh.map = map;
+      sh.camera.updateProjectionMatrix();
+    }
+  }
+
+  /** Target cache kedalaman satu lampu (lampiran warna R8 bila sah, kalau tidak RGBA8). */
+  private slotTarget(w: number, h: number): THREE.WebGLRenderTarget {
+    const slim = !this.legacyColor && this.slimOk !== false;
+    const rt = new THREE.WebGLRenderTarget(w, h, slim ? { generateMipmaps: false, ...SLIM } : { generateMipmaps: false });
+    const dt = new THREE.DepthTexture(w, h, THREE.UnsignedIntType);
+    dt.format = THREE.DepthFormat; dt.minFilter = THREE.NearestFilter; dt.magFilter = THREE.NearestFilter;
+    rt.depthTexture = dt;
+    this.renderer.initRenderTarget(rt);
+    if (slim) {
+      if (!rtComplete(this.renderer, rt)) { rt.dispose(); this.slimOk = false; return this.slotTarget(w, h); }
+      this.slimOk = true;
+    }
+    return rt;
+  }
+
   private render(lights: THREE.Light[], scene: THREE.Object3D, camera: THREE.Camera) {
     const orig = this.orig!, r = this.renderer, sm = r.shadowMap, root = this.root;
     // jalur asli (scene lain mis. viewmodel tanpa lampu berbayangan, uji A/B, kondisi tak didukung). Cache statis di target
@@ -123,10 +193,12 @@ export class ShadowCache {
     if (!this.enabled || !root || !sm.enabled || (!sm.autoUpdate && !sm.needsUpdate) || lights.length === 0
       || sm.type !== THREE.PCFShadowMap || !this.usable(lights) || !inScene(root, scene)) {
       if (lights.length) { for (const s of this.slots.values()) s.full = true; this.doneFrame = -1; }
+      if (sm.enabled && (sm.autoUpdate || sm.needsUpdate) && lights.length) this.ensureLive(lights);
       orig(lights, scene, camera);
       return;
     }
     if (this.doneFrame === this.frame && this.doneCam === camera && this.doneMask === camera.layers.mask) return;
+    this.ensureLive(lights);
     const ls = this.lights; ls.length = 0;
     for (const l of lights) ls.push(l as THREE.DirectionalLight);
     if (!this.stale) for (const l of ls) {
@@ -141,11 +213,7 @@ export class ShadowCache {
         let s = this.slots.get(l);
         if (!s || s.rt.width !== map.width || s.rt.height !== map.height) {
           s?.rt.dispose();
-          const rt = new THREE.WebGLRenderTarget(map.width, map.height, { generateMipmaps: false });
-          const dt = new THREE.DepthTexture(map.width, map.height, THREE.UnsignedIntType);
-          dt.format = THREE.DepthFormat; dt.minFilter = THREE.NearestFilter; dt.magFilter = THREE.NearestFilter;
-          rt.depthTexture = dt;
-          r.initRenderTarget(rt);
+          const rt = this.slotTarget(map.width, map.height);
           const gw = Math.ceil(map.width / TILE);
           s = { rt, dirty: [], full: false, grid: new Uint8Array(gw * Math.ceil(map.height / TILE)), gw };
           this.slots.set(l, s);
